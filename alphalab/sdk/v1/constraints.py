@@ -1128,12 +1128,84 @@ class ConstraintCheck:
         return {name: getattr(self, name) for name in self.__dataclass_fields__}
 
 
+MAX_CHECK_RECORD_BYTES = 64_000
+PASSING_CHECKS_KEPT = 5
+
+
+def constraint_check_record(
+    checks: Iterable[ConstraintCheck],
+    *,
+    max_bytes: int = MAX_CHECK_RECORD_BYTES,
+) -> dict[str, Any]:
+    """Serialize one decision's checks within the portfolio-diagnostics byte bound.
+
+    The record keeps every check when it fits.  Otherwise it keeps every check
+    that did not pass (``fail``, ``improved``, ``not_evaluated``) plus, for each
+    ``(layer, constraint_id, stage)``, the five passing checks with the smallest
+    slack, and counts the passing checks it omitted.  Kept checks stay in their
+    input order.  If the checks that must be kept do not fit by themselves, a
+    ``ValueError`` is raised: evidence of a failure is never dropped.
+    """
+
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("max_bytes must be a positive integer")
+    items = list(checks)
+    if not all(isinstance(check, ConstraintCheck) for check in items):
+        raise TypeError("checks must be ConstraintCheck records")
+
+    record: dict[str, Any] = {
+        "checks": [check.to_dict() for check in items],
+        "truncated": False,
+        "omitted_passing_checks": 0,
+        "omitted_by_constraint": [],
+    }
+    if _record_bytes(record) <= max_bytes:
+        return record
+
+    keep = {index for index, check in enumerate(items) if check.status != "pass"}
+    passing: dict[tuple[str, str, str], list[int]] = {}
+    for index, check in enumerate(items):
+        if check.status == "pass":
+            passing.setdefault((check.layer, check.constraint_id, check.stage), []).append(index)
+    omitted: list[dict[str, Any]] = []
+    for (layer, constraint_id, stage), indexes in sorted(passing.items()):
+        ranked = sorted(indexes, key=lambda index: (items[index].slack, items[index].subject))
+        keep.update(ranked[:PASSING_CHECKS_KEPT])
+        dropped = len(ranked) - len(ranked[:PASSING_CHECKS_KEPT])
+        if dropped:
+            omitted.append(
+                {"layer": layer, "constraint_id": constraint_id, "stage": stage, "omitted": dropped}
+            )
+    record = {
+        "checks": [items[index].to_dict() for index in sorted(keep)],
+        "truncated": True,
+        "omitted_passing_checks": sum(item["omitted"] for item in omitted),
+        "omitted_by_constraint": omitted,
+    }
+    size = _record_bytes(record)
+    if size > max_bytes:
+        raise ValueError(
+            f"constraint checks that must be kept need {size} bytes, above the {max_bytes}-byte bound"
+        )
+    return record
+
+
+def _record_bytes(value: Any) -> int:
+    # Measured exactly as PortfolioDecision diagnostics are (model._json_copy),
+    # so a record that fits here also fits when stored with a decision.
+    return len(
+        json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True).encode("utf-8")
+    )
+
+
 __all__ = [
     "BENCHMARK_SUM_TOLERANCE",
     "CONSTRAINT_KINDS",
     "DEFAULT_TOLERANCE",
     "ERROR_CODES",
+    "MAX_CHECK_RECORD_BYTES",
     "MAX_TOLERANCE",
+    "PASSING_CHECKS_KEPT",
     "SCHEMA_VERSION",
     "UNCLASSIFIED_GROUP",
     "BenchmarkDeviationConstraint",
@@ -1149,6 +1221,7 @@ __all__ = [
     "RiskModelSpec",
     "bound_slack",
     "canonical_json",
+    "constraint_check_record",
     "constraint_data_from_frames",
     "risk_model_covariance",
     "risk_model_covariances",
