@@ -799,6 +799,27 @@ portfolio diagnostics. When per-security subjects would exceed it, the record
 keeps every failing check plus the five smallest-slack passing checks for each
 constraint, and records the count of omitted passing checks.
 
+`constraint_check_record(checks)` in `alphalab/sdk/v1/constraints.py` produces
+that record, and every component that stores checks uses it:
+
+```python
+{
+    "checks": [...],                  # ConstraintCheck.to_dict() records, in input order
+    "truncated": bool,
+    "omitted_passing_checks": int,
+    "omitted_by_constraint": [         # one entry per constraint with omissions
+        {"layer": str, "constraint_id": str, "stage": str, "omitted": int},
+    ],
+}
+```
+
+Size is measured as the UTF-8 length of `json.dumps(record, sort_keys=True,
+ensure_ascii=False)`, the same measure as portfolio diagnostics. Every check
+whose status is not `pass` is kept; "for each constraint" means each
+`(layer, constraint_id, stage)`, and ties in slack are broken by subject. If the
+checks that must be kept exceed the bound by themselves, the function raises
+`ValueError` instead of dropping evidence of a failure.
+
 ### 14.4 Input Data and Point-in-Time Rules
 
 Constraint inputs reuse two existing runtime datasets and the existing
