@@ -210,6 +210,38 @@ def test_portfolio_context_returns_the_core_built_data() -> None:
     assert from_context.data_version == _build("2026-06-30").data_version
 
 
+def test_shared_fixture_frames_reproduce_the_worked_example(three_asset_constraint_case) -> None:
+    case = three_asset_constraint_case
+    symbols = list(case["symbols"])
+    codes = case["group_codes"]
+    expected = case["expected"]
+
+    data = constraint_data_from_frames(case["as_of"], **case["frames"])
+
+    # Same snapshots as the ready-made fixture data, with groups as provider codes.
+    ready = case["data"]
+    assert dict(data.classifications[CLASSIFICATION].groups) == {
+        symbol: codes[group] for symbol, group in ready.classifications["test_scheme:1"].groups.items()
+    }
+    assert dict(data.benchmarks["IDX"].weights) == dict(ready.benchmarks["IDX"].weights)
+    validate_constraint_data(case["coded_constraint_set"], data, symbols)
+
+    risk_model = case["coded_constraint_set"].constraints[2].risk_model
+    covariance = risk_model_covariance(case["returns"], symbols, risk_model, as_of=case["as_of"])
+    np.testing.assert_allclose(covariance.to_numpy(), case["annual_covariance"], atol=1e-12)
+
+    weights = np.array([case["weights"][symbol] for symbol in symbols])
+    sigma = covariance.to_numpy()
+    variance = float(weights @ sigma @ weights)
+    contributions = dict(zip(symbols, weights * (sigma @ weights) / variance))
+    assert np.sqrt(variance) == pytest.approx(expected["portfolio_volatility"], abs=5e-5)
+    for symbol, value in expected["risk_contribution"].items():
+        assert contributions[symbol] == pytest.approx(value, abs=5e-5)
+    groups = data.classifications[CLASSIFICATION].groups
+    tech = sum(value for symbol, value in contributions.items() if groups[symbol] == codes["TECH"])
+    assert tech == pytest.approx(expected["tech_risk_contribution"], abs=5e-5)
+
+
 def test_quality_and_sdk_agree_on_classification_field_names() -> None:
     assert CLASSIFICATION_FIELD_PATTERN.pattern == _CLASSIFICATION_PATTERN.pattern
 

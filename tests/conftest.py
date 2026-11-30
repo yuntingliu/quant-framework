@@ -93,15 +93,82 @@ def three_asset_constraint_case():
             )
         },
     )
+    annual_covariance = np.outer(volatility, volatility) * correlation
+
+    # The same example as raw runtime frames, for tests of the full data path:
+    # frames -> constraint_data_from_frames / risk_model_covariance -> checks.
+    # Industry groups are numeric codes as stored in rq.daily_factors.
+    import pandas as pd
+
+    group_codes = {"TECH": "62", "FIN": "40"}
+    classification = "citics_2019:1"
+    coded_constraint_set = PortfolioConstraintSet(
+        constraints=(
+            GroupWeightConstraint(
+                id="tech_cap",
+                classification=classification,
+                groups=(group_codes["TECH"],),
+                upper=0.60,
+            ),
+            BenchmarkDeviationConstraint(
+                id="industry_active",
+                benchmark="IDX",
+                classification=classification,
+                max_abs_deviation=0.05,
+                max_staleness_days=31,
+            ),
+            RiskBudgetConstraint(
+                id="tech_risk",
+                classification=classification,
+                groups=(group_codes["TECH"],),
+                upper=0.40,
+                risk_model=RiskModelSpec(lookback=60, minimum_observations=40),
+            ),
+        )
+    )
+    frames = {
+        "daily_factors": pd.DataFrame(
+            {
+                "date": pd.Timestamp(as_of),
+                "symbol": list(symbols),
+                "field": classification,
+                "value": [62.0, 62.0, 40.0],
+            }
+        ),
+        "index_components": pd.DataFrame(
+            {
+                "date": pd.Timestamp(as_of),
+                "index_symbol": "IDX",
+                "symbol": list(symbols),
+                "weight": [0.20, 0.30, 0.50],
+            }
+        ),
+    }
+    # 60 daily returns whose sample covariance, annualized by 252, equals
+    # annual_covariance exactly: whiten random draws to identity sample
+    # covariance, then colour them with the Cholesky factor of the target.
+    draws = np.random.default_rng(19).standard_normal((60, 3))
+    draws -= draws.mean(axis=0)
+    white = draws @ np.linalg.inv(np.linalg.cholesky(np.cov(draws, rowvar=False))).T
+    daily = white @ np.linalg.cholesky(annual_covariance / 252.0).T
+    returns = pd.DataFrame(
+        daily,
+        index=pd.bdate_range(end=pd.Timestamp(as_of), periods=60),
+        columns=list(symbols),
+    )
     return {
         "as_of": as_of,
         "symbols": symbols,
         "constraint_set": constraint_set,
         "data": data,
+        "group_codes": group_codes,
+        "coded_constraint_set": coded_constraint_set,
+        "frames": frames,
+        "returns": returns,
         # Target weights leave 5% cash; current holdings are the pre-trade book.
         "weights": {"AAA": 0.40, "BBB": 0.30, "CCC": 0.25},
         "current_weights": {"AAA": 0.25, "BBB": 0.25, "CCC": 0.45},
-        "annual_covariance": np.outer(volatility, volatility) * correlation,
+        "annual_covariance": annual_covariance,
         "expected": {
             "group_weight": {"TECH": 0.70, "FIN": 0.25},
             "benchmark_deviation": {"TECH": 0.20, "FIN": -0.25},

@@ -90,17 +90,25 @@ User modules MUST import supported objects from one versioned facade:
 
 ```python
 from alphalab.sdk.v1 import (
+    BenchmarkDeviationConstraint,
+    ConstraintCheck,
     Daily,
     Event,
     ExecutionContext,
     ExecutionPolicy,
     FactorContext,
+    GroupWeightConstraint,
     Monthly,
     Parameter,
+    PortfolioConstraintData,
+    PortfolioConstraintError,
+    PortfolioConstraintSet,
     PortfolioOptimizationError,
     PortfolioOptimizationResult,
     PortfolioContext,
     PortfolioDecision,
+    RiskBudgetConstraint,
+    RiskModelSpec,
     SignalContext,
     SignalResult,
     State,
@@ -140,7 +148,7 @@ A module MAY declare literal capability requirements:
 DATA_REQUIREMENTS = {
     "bars": ["open", "high", "low", "close", "volume", "amount"],
     "fundamentals": ["roe", "market_cap"],
-    "daily_factors": ["roe"],
+    "daily_factors": ["roe", "citics_2019:1"],  # a field "<source>:<level>" is an industry classification
     "index_components": ["000300.SH"],
 }
 
