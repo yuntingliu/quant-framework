@@ -695,7 +695,7 @@ GroupWeightConstraint(
 
 BenchmarkDeviationConstraint(
     id: str,
-    benchmark: str,                   # index symbol, for example "000300.XSHG"
+    benchmark: str,                   # framework index symbol, for example "000300.SH"
     classification: str | None,       # None: per-security active weight
     groups: Sequence[str] | None,     # None: every group or security
     max_abs_deviation: float,         # |w - b| limit
@@ -801,39 +801,105 @@ constraint, and records the count of omitted passing checks.
 
 ### 14.4 Input Data and Point-in-Time Rules
 
-The adapters in `alphalab/dataio/` build `PortfolioConstraintData` from the
-runtime store for a decision date. They are plain functions of
-`(constraint set, as_of, data engine)`, so the optimizer path and the core
-verifier call the same code and receive identical data.
+Constraint inputs reuse two existing runtime datasets and the existing
+`DATA_REQUIREMENTS` keys; there is no separate constraint dataset.
+
+| Input | Stored in | Declared with | Synced by the research recipe when |
+| --- | --- | --- | --- |
+| Industry classification | `rq.daily_factors`, field `"<source>:<level>"`, value = numeric group code | `DATA_REQUIREMENTS["daily_factors"]` | `CONSTRAINT_CLASSIFICATIONS` lists the identifier |
+| Benchmark weights | `rq.index_components`, column `weight` | `DATA_REQUIREMENTS["index_components"]` | `INDEX_WEIGHTS = True` |
+| Returns for risk budgets | `rq.bars` (adjusted close) | `DATA_REQUIREMENTS["bars"]` | always |
+
+`constraint_data_from_frames(as_of, daily_factors=..., index_components=...)`
+in `alphalab/sdk/v1/constraints.py` builds `PortfolioConstraintData` from those
+loaded frames. It includes every loaded classification and every benchmark with
+synced weights, not only those a particular rule set needs. Strategy code
+obtains the result from `PortfolioContext.constraint_data()`; the target and
+planned checks call the same function on the same frames. Equal frames and an
+equal date therefore give equal data and an equal `data_version`. Project-layer
+rules are declared outside strategy code, so the core adds the classifications
+and benchmarks they name (`PortfolioConstraintSet.classifications` and
+`.benchmarks`) to the data it loads.
 
 **Industry classification.** A classification is identified as
-`"<source>:<level>"`. Its snapshot is the latest classification record with an
-effective date no later than `as_of`. The RQ instrument reference rows that
-currently carry an `industry` column are retrieved at sync time and stamped with
-that retrieval date as `snapshot_date`. They describe the present, not
-history, and MUST NOT serve as historical classification data. Strict
-backtests therefore require a dated classification dataset. The candidate RQ
-source is `rq.get_instrument_industry(..., date=...)`; account permissions and
-the exact signature must be verified before the recipe is published.
-In `illustrative` runs only, a current snapshot MAY be used if every resulting
-check carries the reason code `CURRENT_CLASSIFICATION_SNAPSHOT` and the Run
-records the warning.
+`"<source>:<level>"`, for example `"citics_2019:1"`, and its groups are the
+provider's numeric industry codes written as strings (`"62"`). Each symbol takes
+its latest code on or before `as_of`; the snapshot's effective date is the
+latest of those dates. The recipe calls
+`rq.get_instrument_industry(symbols, source, level, date=snapshot_date)`, which
+returns the classification in force on that date, at each index snapshot date
+(the sync start, each calendar month end, and the sync end). Only `citics_2019`,
+`citics`, and `gildata` are dated in RQData; Shenwan has only a current mapping.
+`citics_2019` was published in December 2019, and its earlier values are
+assigned retroactively by the provider. Classification rows are snapshots, so
+the daily-factor gap check does not apply to them.
 
-**Benchmark weights.** The current `index_components` dataset records
-membership without weights, so benchmark deviation needs a new dated index
-weight dataset. The candidate RQ source is `rq.index_weights(...)`, subject to
-the same verification. The snapshot is the latest weight date no later than
-`as_of`. A snapshot older than `max_staleness_days` calendar days fails. The
-adapter converts percentages to fractions. Weights MUST be finite and
-non-negative and sum to `1 +/- 1e-3`. The adapter never renormalizes a sum that
-falls outside that band. Benchmark members outside the strategy universe keep
-their benchmark weight, so they contribute negative active weight.
+The RQ instrument reference rows that carry an `industry` column are retrieved
+at sync time and stamped with that retrieval date as `snapshot_date`. They
+describe the present, not history, and MUST NOT serve as historical
+classification data. In `illustrative` runs only, a current snapshot MAY be
+used if every resulting check carries the reason code
+`CURRENT_CLASSIFICATION_SNAPSHOT` and the Run records the warning; SDK v1 does
+not implement this fallback yet.
 
-**Returns for risk budgets.** The covariance for a risk budget is computed from
-adjusted daily returns over the `lookback` sessions ending at `as_of`, with the
-estimator and repair rules named by `RiskModelSpec`. The specification is part
-of the constraint, so the core rebuilds the same covariance without reading
-optimizer internals.
+Strategy code may name groups through its own constants. The `citics_2019`
+level-1 codes are:
+
+| Code | Industry | Code | Industry | Code | Industry |
+| --- | --- | --- | --- | --- | --- |
+| `10` | 石油石化 | `27` | 电力设备及新能源 | `40` | 银行 |
+| `11` | 煤炭 | `28` | 国防军工 | `41` | 非银行金融 |
+| `12` | 有色金属 | `30` | 汽车 | `42` | 房地产 |
+| `20` | 电力及公用事业 | `31` | 商贸零售 | `43` | 综合金融 |
+| `21` | 钢铁 | `32` | 消费者服务 | `50` | 交通运输 |
+| `22` | 基础化工 | `33` | 家电 | `60` | 电子 |
+| `23` | 建筑 | `34` | 纺织服装 | `61` | 通信 |
+| `24` | 建材 | `35` | 医药 | `62` | 计算机 |
+| `25` | 轻工制造 | `36` | 食品饮料 | `63` | 传媒 |
+| `26` | 机械 | `37` | 农林牧渔 | `70` | 综合 |
+
+For example:
+
+```python
+COMPUTERS, ELECTRONICS = "62", "60"  # citics_2019 level 1
+
+TECH_CAP = GroupWeightConstraint(
+    id="tech_cap",
+    classification="citics_2019:1",
+    groups=(COMPUTERS, ELECTRONICS),
+    upper=0.30,
+)
+```
+
+Level-2 and level-3 codes come from `rq.get_industry_mapping("citics_2019")`.
+
+**Benchmark weights.** Benchmarks use the framework index symbol, for example
+`"000300.SH"`. The recipe stores the official monthly weights from
+`rq.index_weights(index, date=month_end)` on calendar month-end snapshots;
+other snapshot dates carry membership only. The provider returns fractions,
+which are stored unchanged. A benchmark's snapshot is the latest weighted
+snapshot on or before `as_of`, so the weights used mid-month are those of the
+previous month end, and around the June and December index reviews they can
+list the previous members for a few weeks. A snapshot older than
+`max_staleness_days` calendar days fails; with monthly weights, rules should
+allow at least 35 days. Weights MUST be finite and non-negative and sum to
+`1 +/- 1e-3`. A snapshot in which any member lacks a weight therefore fails;
+the adapter never renormalizes. Benchmark members outside the strategy
+universe keep their benchmark weight, so they contribute negative active
+weight. Turning on `INDEX_WEIGHTS` does not add weights to dates synced
+earlier; those dates need one sync with `FORCE = True`.
+
+**Returns for risk budgets.** `risk_model_covariance(returns, symbols,
+risk_model, as_of=...)` computes the covariance for a risk budget from adjusted
+daily returns. The window is the last `lookback` sessions on or before
+`as_of`, chosen by date regardless of row order. Within that window, sessions
+missing a return for any required symbol are dropped and are not replaced by
+older sessions; fewer than `minimum_observations` complete sessions raise
+`CONSTRAINT_DATA_MISSING`. The sample covariance is annualized and, when it is
+not positive definite, its eigenvalues are raised to
+`max(1e-10 * largest eigenvalue, 1e-12)`. The specification is part of the
+constraint, so the optimizer and the core build the same covariance with this
+function without reading each other's internals.
 
 **Validation errors.** Snapshot construction rejects malformed, duplicated,
 and future records. `validate_constraint_data(constraint_set, data, symbols)`

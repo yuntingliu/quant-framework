@@ -1,8 +1,12 @@
-"""Portfolio constraint objects and input validation for Strategy SDK v1.
+"""Portfolio constraint objects, input data, and input validation for Strategy SDK v1.
 
 The normative semantics are section 14 of ``docs/02_STRATEGY_SDK_V1_CONTRACT.md``.
 Constraints are plain data from a closed set of kinds; this module never evaluates
-portfolio weights against them.
+portfolio weights against them.  It also builds the dated inputs those checks
+need, from frames the core has already loaded: ``constraint_data_from_frames``
+for classifications and benchmark weights, and ``risk_model_covariance`` for
+risk budgets.  The strategy, the target check, and the planned check call these
+same functions, so they see identical inputs.
 """
 
 from __future__ import annotations
@@ -11,10 +15,14 @@ import datetime as dt
 import hashlib
 import json
 import math
+import numbers
 import re
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, ClassVar, Iterable, Mapping, Sequence, Union
+
+import numpy as np
+import pandas as pd
 
 SCHEMA_VERSION = 1
 DEFAULT_TOLERANCE = 1e-6
@@ -715,7 +723,8 @@ class PortfolioConstraintData:
         if snapshot is None:
             raise PortfolioConstraintError(
                 "CONSTRAINT_DATA_MISSING",
-                f"classification {classification} is not loaded",
+                f"classification {classification} is not loaded; declare it in "
+                "DATA_REQUIREMENTS['daily_factors'] and sync it with the data recipe",
                 constraint_id=constraint_id,
             )
         result: dict[str, str] = {}
@@ -766,7 +775,8 @@ def validate_constraint_data(
             if snapshot is None:
                 raise PortfolioConstraintError(
                     "CONSTRAINT_DATA_MISSING",
-                    f"benchmark {constraint.benchmark} is not loaded",
+                    f"benchmark {constraint.benchmark} weights are not loaded; declare it in "
+                    "DATA_REQUIREMENTS['index_components'] and sync index weights",
                     constraint_id=constraint.id,
                 )
             age = (data.as_of - snapshot.effective_date).days
@@ -785,6 +795,226 @@ def validate_constraint_data(
                 missing_policy=constraint.missing_policy,
                 constraint_id=constraint.id,
             )
+
+
+CLASSIFICATION_SOURCE_DATASET = "rq.daily_factors"
+BENCHMARK_SOURCE_DATASET = "rq.index_components"
+
+
+def constraint_data_from_frames(
+    as_of: Any,
+    *,
+    daily_factors: pd.DataFrame | None = None,
+    index_components: pd.DataFrame | None = None,
+) -> PortfolioConstraintData:
+    """Build the constraint data visible at ``as_of`` from loaded runtime frames.
+
+    Classifications are the ``daily_factors`` fields named ``<source>:<level>``,
+    whose values are numeric group codes; each symbol takes its latest code on
+    or before ``as_of``.  Benchmarks are the ``index_components`` indexes that
+    carry a ``weight`` column; each uses its latest weighted snapshot on or
+    before ``as_of``.
+
+    Every loaded classification and benchmark is included, whether or not a
+    particular rule set needs it.  The strategy, the target check, and the
+    planned check therefore build identical data, and an identical
+    ``data_version``, from the same frames and date.
+    """
+
+    decision_date = _date(as_of, "as_of")
+    cutoff = pd.Timestamp(decision_date)
+    classifications: dict[str, ClassificationSnapshot] = {}
+    factors = _dated_frame(daily_factors, ("date", "symbol", "field", "value"), "daily factors")
+    if factors is not None:
+        factors = factors.loc[factors["date"].le(cutoff) & factors["value"].notna()]
+        fields = factors["field"].astype(str)
+        for classification in sorted(
+            field for field in fields.unique() if _CLASSIFICATION_PATTERN.match(field)
+        ):
+            rows = factors.loc[fields.eq(classification)].sort_values(
+                ["date", "symbol"], kind="mergesort"
+            )
+            latest = rows.drop_duplicates("symbol", keep="last")
+            classifications[classification] = ClassificationSnapshot(
+                classification=classification,
+                effective_date=latest["date"].max(),
+                groups={
+                    symbol: _group_code(value, classification, symbol)
+                    for symbol, value in zip(latest["symbol"], latest["value"])
+                },
+                source_version=CLASSIFICATION_SOURCE_DATASET,
+            )
+
+    benchmarks: dict[str, BenchmarkSnapshot] = {}
+    components = _dated_frame(
+        index_components, ("date", "index_symbol", "symbol"), "index components"
+    )
+    if components is not None and "weight" in components:
+        weights = pd.to_numeric(components["weight"], errors="coerce")
+        weighted = components.assign(weight=weights).loc[
+            components["date"].le(cutoff) & weights.notna()
+        ]
+        for benchmark, rows in weighted.groupby("index_symbol", sort=True):
+            latest_date = rows["date"].max()
+            snapshot = rows.loc[rows["date"].eq(latest_date)]
+            benchmarks[str(benchmark)] = BenchmarkSnapshot(
+                benchmark=str(benchmark),
+                effective_date=latest_date,
+                weights=list(zip(snapshot["symbol"], snapshot["weight"].astype(float).tolist())),
+                source_version=BENCHMARK_SOURCE_DATASET,
+            )
+
+    return PortfolioConstraintData(
+        as_of=decision_date, classifications=classifications, benchmarks=benchmarks
+    )
+
+
+def risk_model_covariance(
+    returns: pd.DataFrame,
+    symbols: Iterable[str],
+    risk_model: RiskModelSpec,
+    *,
+    as_of: Any,
+    periods_per_year: int = 252,
+) -> pd.DataFrame:
+    """Return the labelled covariance a risk-budget constraint is checked with.
+
+    ``returns`` holds adjusted daily returns, one row per session and one column
+    per symbol.  The window is the last ``risk_model.lookback`` sessions on or
+    before ``as_of``, chosen by date whatever the row order.  Only rows within
+    that window with a return for every requested symbol count towards
+    ``risk_model.minimum_observations``; incomplete rows are dropped, never
+    replaced by older sessions.  A matrix that is not positive semidefinite is
+    repaired by raising its eigenvalues to a small floor.
+    """
+
+    if not isinstance(risk_model, RiskModelSpec):
+        raise TypeError("risk_model must be a RiskModelSpec")
+    if not isinstance(returns, pd.DataFrame):
+        raise TypeError("returns must be a pandas DataFrame indexed by session date")
+    if isinstance(periods_per_year, bool) or not isinstance(periods_per_year, int) or periods_per_year < 1:
+        raise ValueError("periods_per_year must be a positive integer")
+    names = [_symbol(symbol) for symbol in symbols]
+    if not names or len(set(names)) != len(names):
+        raise ValueError("risk model symbols must be unique and non-empty")
+
+    frame = returns.copy()
+    index = pd.to_datetime(frame.index, errors="coerce")
+    if index.isna().any() or index.duplicated().any():
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID", "returns must have unique, valid session dates"
+        )
+    frame.index = index.normalize()
+    columns = [str(column).strip().upper() for column in frame.columns]
+    if len(set(columns)) != len(columns):
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID", "returns columns must be unique symbols"
+        )
+    frame.columns = columns
+    missing = sorted(set(names) - set(columns))
+    if missing:
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_MISSING",
+            f"returns are missing symbols required by the risk model: {missing}",
+            subject=missing[0],
+        )
+
+    cutoff = pd.Timestamp(_date(as_of, "as_of"))
+    window = (
+        frame.loc[frame.index <= cutoff, names]
+        .sort_index(kind="mergesort")
+        .tail(risk_model.lookback)
+        .apply(pd.to_numeric, errors="coerce")
+    )
+    if np.isinf(window.to_numpy(dtype=float)).any():
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID", "returns contain infinite values"
+        )
+    complete = window.dropna(how="any")
+    if len(complete) < risk_model.minimum_observations:
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_MISSING",
+            f"risk model needs {risk_model.minimum_observations} complete sessions within "
+            f"the last {risk_model.lookback} sessions; got {len(complete)}",
+        )
+
+    covariance = complete.cov().to_numpy(dtype=float) * float(periods_per_year)
+    covariance = (covariance + covariance.T) / 2.0
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    floor = max(float(eigenvalues.max()) * 1e-10, 1e-12)
+    if float(eigenvalues.min()) < floor:
+        covariance = eigenvectors @ np.diag(np.maximum(eigenvalues, floor)) @ eigenvectors.T
+        covariance = (covariance + covariance.T) / 2.0
+    return pd.DataFrame(covariance, index=names, columns=names)
+
+
+def risk_model_covariances(
+    constraint_sets: Iterable[PortfolioConstraintSet | None],
+    returns: pd.DataFrame,
+    symbols: Iterable[str],
+    *,
+    as_of: Any,
+    periods_per_year: int = 252,
+) -> dict[RiskModelSpec, pd.DataFrame]:
+    """Build one covariance per distinct ``RiskModelSpec`` used by the given sets."""
+
+    names = list(symbols)
+    specs = {
+        constraint.risk_model
+        for constraint_set in constraint_sets
+        if constraint_set is not None
+        for constraint in constraint_set.constraints
+        if isinstance(constraint, RiskBudgetConstraint)
+    }
+    return {
+        spec: risk_model_covariance(
+            returns, names, spec, as_of=as_of, periods_per_year=periods_per_year
+        )
+        for spec in sorted(specs, key=lambda item: (item.lookback, item.minimum_observations))
+    }
+
+
+def _dated_frame(
+    value: pd.DataFrame | None, required: Sequence[str], label: str
+) -> pd.DataFrame | None:
+    if value is None:
+        return None
+    if not isinstance(value, pd.DataFrame):
+        raise TypeError(f"{label} must be a pandas DataFrame")
+    if value.empty:
+        return None
+    missing = sorted(set(required) - set(value.columns))
+    if missing:
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID", f"{label} are missing columns: {missing}"
+        )
+    frame = value.copy()
+    frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+    if frame["date"].isna().any():
+        raise PortfolioConstraintError("CONSTRAINT_DATA_INVALID", f"{label} contain invalid dates")
+    for column in ("symbol", "index_symbol"):
+        if column in frame:
+            frame[column] = frame[column].astype(str).str.strip().str.upper()
+    return frame
+
+
+def _group_code(value: Any, classification: str, symbol: str) -> str:
+    """Render a numeric provider group code, for example ``62.0`` -> ``"62"``."""
+
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID",
+            f"classification {classification} code for {symbol} is not a number",
+            subject=symbol,
+        )
+    number = float(value)
+    if not math.isfinite(number) or not number.is_integer() or number < 0:
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID",
+            f"classification {classification} code for {symbol} must be a non-negative integer",
+            subject=symbol,
+        )
+    return str(int(number))
 
 
 def bound_slack(actual: float, lower: float | None, upper: float | None) -> float:
@@ -919,5 +1149,8 @@ __all__ = [
     "RiskModelSpec",
     "bound_slack",
     "canonical_json",
+    "constraint_data_from_frames",
+    "risk_model_covariance",
+    "risk_model_covariances",
     "validate_constraint_data",
 ]

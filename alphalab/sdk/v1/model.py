@@ -13,6 +13,8 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import pandas as pd
 
+from alphalab.sdk.v1.constraints import PortfolioConstraintData, constraint_data_from_frames
+
 JsonObject = dict[str, Any]
 MAX_STATE_BYTES = 64_000
 
@@ -625,7 +627,22 @@ class SignalContext(StrategyContext):
 
 
 class PortfolioContext(StrategyContext):
-    pass
+    def constraint_data(self) -> PortfolioConstraintData:
+        """Return the portfolio-constraint inputs known at ``as_of``.
+
+        The result contains every classification declared in
+        ``DATA_REQUIREMENTS["daily_factors"]`` (fields named ``<source>:<level>``)
+        and every benchmark declared in ``DATA_REQUIREMENTS["index_components"]``
+        whose weights were synced.  The core rebuilds the same data with the same
+        function, so passing it to ``optimize_portfolio(...)`` gives the optimizer
+        exactly the inputs the core later checks against.
+        """
+
+        return constraint_data_from_frames(
+            self._as_of,
+            daily_factors=self._daily_factors,
+            index_components=self._index_components,
+        )
 
 
 class ExecutionContext(StrategyContext):

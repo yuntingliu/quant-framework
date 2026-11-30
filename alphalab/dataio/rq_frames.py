@@ -201,8 +201,14 @@ def normalize_rq_index_components(
     *,
     index_symbol: str,
     snapshot_date: str,
+    weights: Any = None,
 ) -> pd.DataFrame:
-    """Normalize one dated ``rq.index_components`` response."""
+    """Normalize one dated ``rq.index_components`` response.
+
+    ``weights`` is an optional ``rq.index_weights`` response for the same date.
+    When supplied, the output gains a ``weight`` column of fractions; members
+    without a provider weight keep a missing value rather than an invented one.
+    """
 
     if raw is None:
         values: list[str] = []
@@ -219,13 +225,90 @@ def normalize_rq_index_components(
         values = [str(value) for value in raw if value is not None]
     date = pd.Timestamp(snapshot_date).normalize()
     index = to_framework_symbol(str(index_symbol))
-    return pd.DataFrame(
+    output = pd.DataFrame(
         {
             "date": [date] * len(values),
             "index_symbol": [index] * len(values),
             "symbol": [to_framework_symbol(value) for value in values],
         }
     ).drop_duplicates(["date", "index_symbol", "symbol"])
+    if weights is not None:
+        output["weight"] = output["symbol"].map(_index_weight_map(weights)).astype(float)
+    return output
+
+
+def _index_weight_map(raw: Any) -> dict[str, float]:
+    if isinstance(raw, pd.DataFrame):
+        frame = _reset(raw)
+        columns = _columns(frame)
+        symbol_column = columns.get("order_book_id") or columns.get("symbol")
+        weight_column = columns.get("weight")
+        if symbol_column is None or weight_column is None:
+            raise DataValidationError("RQ index weights do not include order_book_id and weight")
+        series = pd.Series(frame[weight_column].to_numpy(), index=frame[symbol_column])
+    elif isinstance(raw, pd.Series):
+        series = raw
+    else:
+        raise DataValidationError("RQ index weights must be a Series or DataFrame")
+    values = pd.to_numeric(series, errors="coerce")
+    symbols = [to_framework_symbol(str(value)) for value in series.index]
+    if len(set(symbols)) != len(symbols):
+        raise DataValidationError("RQ index weights list a security more than once")
+    return {symbol: float(value) for symbol, value in zip(symbols, values) if pd.notna(value)}
+
+
+_INDUSTRY_CODE_COLUMNS = {
+    1: "first_industry_code",
+    2: "second_industry_code",
+    3: "third_industry_code",
+}
+
+
+def normalize_rq_instrument_industry(
+    raw: Any,
+    *,
+    classification: str,
+    snapshot_date: str,
+) -> pd.DataFrame:
+    """Normalize ``rq.get_instrument_industry`` into dated daily-factor rows.
+
+    ``classification`` is ``"<source>:<level>"``, for example ``"citics_2019:1"``.
+    The rows use the ``rq.daily_factors`` contract with that identifier as the
+    field and the provider's numeric industry code as the value.  Securities the
+    provider leaves unclassified are omitted.
+    """
+
+    identifier = str(classification).strip()
+    source, separator, level_text = identifier.partition(":")
+    if not separator or not source or not level_text.isdigit():
+        raise ValueError("classification must look like '<source>:<level>'")
+    code_column = _INDUSTRY_CODE_COLUMNS.get(int(level_text))
+    if code_column is None:
+        raise ValueError("industry classification level must be 1, 2, or 3")
+    columns = ["date", "symbol", "field", "value"]
+    frame = _reset(pd.DataFrame(raw)) if raw is not None else pd.DataFrame()
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    names = _columns(frame)
+    symbol_column = names.get("order_book_id") or names.get("symbol")
+    if symbol_column is None or code_column not in names:
+        raise DataValidationError(
+            f"RQ industry response does not include order_book_id and {code_column}"
+        )
+    result = pd.DataFrame(
+        {
+            "date": pd.Timestamp(snapshot_date).normalize(),
+            "symbol": frame[symbol_column].map(to_framework_symbol),
+            "field": identifier,
+            "value": pd.to_numeric(frame[names[code_column]], errors="coerce"),
+        }
+    )
+    return (
+        result.dropna(subset=["symbol", "value"])
+        .drop_duplicates(["date", "symbol", "field"], keep="last")
+        .sort_values(["date", "symbol"])
+        .reset_index(drop=True)
+    )
 
 
 def normalize_rq_financials(raw: Any, fields: Iterable[str]) -> pd.DataFrame:
@@ -468,6 +551,7 @@ __all__ = [
     "normalize_rq_daily_factor",
     "normalize_rq_financials",
     "normalize_rq_index_components",
+    "normalize_rq_instrument_industry",
     "normalize_rq_instruments",
     "normalize_rq_market_state",
     "normalize_rq_suspension",
