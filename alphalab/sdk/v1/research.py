@@ -310,7 +310,7 @@ def optimize_portfolio(
                     max_turnover,
                     portfolio_constraints=constraint_problem.solver_constraints,
                 )
-                solver = "SLSQP_projection"
+                solver = "SLSQP"
         else:
             covariance, covariance_diagnostics = _regularized_covariance(
                 frame, int(periods_per_year)

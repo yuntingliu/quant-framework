@@ -1,0 +1,967 @@
+{
+ "cases": {
+  "equal_weight/capped": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": null,
+    "dropped_symbols": [],
+    "expected_turnover": 0.9999999999999999,
+    "max_turnover": null,
+    "max_weight": 0.2,
+    "method": "equal_weight",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": null,
+     "S1": null,
+     "S2": null,
+     "S3": null,
+     "S4": null,
+     "S5": null
+    },
+    "solver": "closed_form",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.16666666666666666,
+    "S1": 0.16666666666666666,
+    "S2": 0.16666666666666666,
+    "S3": 0.16666666666666666,
+    "S4": 0.16666666666666666,
+    "S5": 0.16666666666666666
+   }
+  },
+  "equal_weight/default": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": null,
+    "dropped_symbols": [],
+    "expected_turnover": 0.9999999999999999,
+    "max_turnover": null,
+    "max_weight": 1.0,
+    "method": "equal_weight",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": null,
+     "S1": null,
+     "S2": null,
+     "S3": null,
+     "S4": null,
+     "S5": null
+    },
+    "solver": "closed_form",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.16666666666666666,
+    "S1": 0.16666666666666666,
+    "S2": 0.16666666666666666,
+    "S3": 0.16666666666666666,
+    "S4": 0.16666666666666666,
+    "S5": 0.16666666666666666
+   }
+  },
+  "equal_weight/missing_rows": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": null,
+    "dropped_symbols": [],
+    "expected_turnover": 0.9999999999999999,
+    "max_turnover": null,
+    "max_weight": 0.35,
+    "method": "equal_weight",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": null,
+     "S1": null,
+     "S2": null,
+     "S3": null,
+     "S4": null,
+     "S5": null
+    },
+    "solver": "closed_form",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.16666666666666666,
+    "S1": 0.16666666666666666,
+    "S2": 0.16666666666666666,
+    "S3": 0.16666666666666666,
+    "S4": 0.16666666666666666,
+    "S5": 0.16666666666666666
+   }
+  },
+  "equal_weight/partial_gross": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": null,
+    "dropped_symbols": [],
+    "expected_turnover": 0.7999999999999999,
+    "max_turnover": null,
+    "max_weight": 0.25,
+    "method": "equal_weight",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": null,
+     "S1": null,
+     "S2": null,
+     "S3": null,
+     "S4": null,
+     "S5": null
+    },
+    "solver": "closed_form",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 0.8
+   },
+   "weights": {
+    "S0": 0.13333333333333333,
+    "S1": 0.13333333333333333,
+    "S2": 0.13333333333333333,
+    "S3": 0.13333333333333333,
+    "S4": 0.13333333333333333,
+    "S5": 0.13333333333333333
+   }
+  },
+  "equal_weight/turnover": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": null,
+    "dropped_symbols": [],
+    "expected_turnover": 0.20000000000000034,
+    "max_turnover": 0.2,
+    "max_weight": 0.4,
+    "method": "equal_weight",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": null,
+     "S1": null,
+     "S2": null,
+     "S3": null,
+     "S4": null,
+     "S5": null
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.2999999999999998,
+    "S1": 0.29999999999999993,
+    "S2": 0.06666666666666674,
+    "S3": 0.06666666666666675,
+    "S4": 0.0666666666666668,
+    "S5": 0.20000000000000004
+   }
+  },
+  "hrp/capped": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 0.2,
+    "method": "hrp",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.15037056031692492,
+     "S1": 0.1576931074962412,
+     "S2": 0.21241074193527928,
+     "S3": 0.1471951678653734,
+     "S4": 0.1439832054767023,
+     "S5": 0.18834721690947898
+    },
+    "solver": "hierarchical_clustering+SLSQP_projection",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.15875784848504956,
+    "S1": 0.15650417013300638,
+    "S2": 0.2,
+    "S3": 0.14100347847372996,
+    "S4": 0.1437345029082142,
+    "S5": 0.2
+   }
+  },
+  "hrp/default": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 1.0,
+    "method": "hrp",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.13085084223724988,
+     "S1": 0.13743190755851314,
+     "S2": 0.23001837110301698,
+     "S3": 0.12780467070193055,
+     "S4": 0.12606268868169881,
+     "S5": 0.24783151971759057
+    },
+    "solver": "hierarchical_clustering+SLSQP_projection",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.14082455574006827,
+    "S1": 0.13857087740384155,
+    "S2": 0.2165085546720123,
+    "S3": 0.1230701856848127,
+    "S4": 0.12580121020522725,
+    "S5": 0.2552246162940379
+   }
+  },
+  "hrp/missing_rows": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.0019013819152820252,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 0.35,
+    "method": "hrp",
+    "observations": 115,
+    "risk_contributions": {
+     "S0": 0.1282814033648423,
+     "S1": 0.1333318718397898,
+     "S2": 0.1266703257910344,
+     "S3": 0.12822266109315064,
+     "S4": 0.23021522337133368,
+     "S5": 0.2532785145398492
+    },
+    "solver": "hierarchical_clustering+SLSQP_projection",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.14248935989193479,
+    "S1": 0.1335275447389488,
+    "S2": 0.12383572786918551,
+    "S3": 0.12284259213485654,
+    "S4": 0.22177587117032782,
+    "S5": 0.2555289041947466
+   }
+  },
+  "hrp/partial_gross": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.8000000000000002,
+    "max_turnover": null,
+    "max_weight": 0.25,
+    "method": "hrp",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.13085084223448165,
+     "S1": 0.137431907538366,
+     "S2": 0.23001837111983658,
+     "S3": 0.12780467075458715,
+     "S4": 0.12606268864008802,
+     "S5": 0.24783151971264067
+    },
+    "solver": "hierarchical_clustering+SLSQP_projection",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 0.8
+   },
+   "weights": {
+    "S0": 0.11265964459011892,
+    "S1": 0.11085670190782307,
+    "S2": 0.17320684374981637,
+    "S3": 0.09845614858707157,
+    "S4": 0.10064096813265366,
+    "S5": 0.20417969303251648
+   }
+  },
+  "hrp/turnover": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.20000000000000007,
+    "max_turnover": 0.2,
+    "max_weight": 0.4,
+    "method": "hrp",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.31082184431653853,
+     "S1": 0.3198696129394669,
+     "S2": 0.13038372266500248,
+     "S3": 0.033040277443188215,
+     "S4": 0.03331662884649896,
+     "S5": 0.17256791378930497
+    },
+    "solver": "hierarchical_clustering+SLSQP_projection",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.301126839158727,
+    "S1": 0.29887316084127286,
+    "S2": 0.1280485730085494,
+    "S3": 0.03461020130820082,
+    "S4": 0.03734122568324974,
+    "S5": 0.20000000000000004
+   }
+  },
+  "max_sharpe/capped": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.9999999999999997,
+    "max_turnover": null,
+    "max_weight": 0.2,
+    "method": "max_sharpe",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.19483285083344912,
+     "S1": 0.20586837611086722,
+     "S2": 0.21197007067211934,
+     "S3": 8.208086485873927e-17,
+     "S4": 0.20142878880189133,
+     "S5": 0.1858999135816729
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.1999999999999998,
+    "S1": 0.2,
+    "S2": 0.2,
+    "S4": 0.1999999999999999,
+    "S5": 0.19999999999999987
+   }
+  },
+  "max_sharpe/default": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0000000000000004,
+    "max_turnover": null,
+    "max_weight": 1.0,
+    "method": "max_sharpe",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.05043312282896714,
+     "S1": 0.0,
+     "S2": 0.9495668771710327,
+     "S3": 2.1050844462375575e-16,
+     "S4": 0.0,
+     "S5": 0.0
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.06805835138660307,
+    "S2": 0.9319416486133972
+   }
+  },
+  "max_sharpe/missing_rows": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.0019013819152820252,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 0.35,
+    "method": "max_sharpe",
+    "observations": 115,
+    "risk_contributions": {
+     "S0": 0.3428451501080318,
+     "S1": 0.0,
+     "S2": 0.37064335506977564,
+     "S3": 1.7696925060195472e-17,
+     "S4": 0.28651149482219257,
+     "S5": 0.0
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.35,
+    "S2": 0.3499999999999998,
+    "S4": 0.3000000000000004
+   }
+  },
+  "max_sharpe/partial_gross": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.8,
+    "max_turnover": null,
+    "max_weight": 0.25,
+    "method": "max_sharpe",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.30639724987210265,
+     "S1": 0.022341046096776257,
+     "S2": 0.3301368914895461,
+     "S3": 2.940081555012674e-16,
+     "S4": 0.3094117957465501,
+     "S5": 0.03171301679502446
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 0.8
+   },
+   "weights": {
+    "S0": 0.2499999999999998,
+    "S1": 0.019042332386484534,
+    "S2": 0.24999999999999956,
+    "S4": 0.2499999999999999,
+    "S5": 0.03095766761351605
+   }
+  },
+  "max_sharpe/turnover": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.20000000000000007,
+    "max_turnover": 0.2,
+    "max_weight": 0.4,
+    "method": "max_sharpe",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.4237007238165617,
+     "S1": 0.20526737150315233,
+     "S2": 0.20458540411983386,
+     "S3": 3.288235278173894e-16,
+     "S4": 1.5638809577065975e-16,
+     "S5": 0.16644650056045163
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.4,
+    "S1": 0.19999999999999984,
+    "S2": 0.19999999999999948,
+    "S5": 0.19999999999999993
+   }
+  },
+  "minimum_variance/capped": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 0.2,
+    "method": "minimum_variance",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.19427706211873116,
+     "S1": 0.20587469102041425,
+     "S2": 0.10217462382851288,
+     "S3": 0.10405074893027119,
+     "S4": 0.2044557742508842,
+     "S5": 0.1891670998511864
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.19999999999999998,
+    "S1": 0.19999999999999996,
+    "S2": 0.09909025473122426,
+    "S3": 0.10090974526877582,
+    "S4": 0.2,
+    "S5": 0.2
+   }
+  },
+  "minimum_variance/default": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 1.0,
+    "method": "minimum_variance",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.2947206952690531,
+     "S1": 0.1423089733185825,
+     "S2": 0.04606549215144282,
+     "S3": 0.041990450339245276,
+     "S4": 0.14243686828595886,
+     "S5": 0.33247752063571734
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.29472042503935447,
+    "S1": 0.14230897351542884,
+    "S2": 0.04606557256673078,
+    "S3": 0.04199048845416517,
+    "S4": 0.14243632480864613,
+    "S5": 0.3324782156156747
+   }
+  },
+  "minimum_variance/missing_rows": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.0019013819152820252,
+    "dropped_symbols": [],
+    "expected_turnover": 0.9999999999999999,
+    "max_turnover": null,
+    "max_weight": 0.35,
+    "method": "minimum_variance",
+    "observations": 115,
+    "risk_contributions": {
+     "S0": 0.33279313216183704,
+     "S1": 0.08011815571966956,
+     "S2": 0.061588142742655755,
+     "S3": 0.0369261453798624,
+     "S4": 0.16985035252044095,
+     "S5": 0.3187240714755343
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.3327930783835345,
+    "S1": 0.08011815689176371,
+    "S2": 0.06158817046874476,
+    "S3": 0.036926132801802874,
+    "S4": 0.1698503183183957,
+    "S5": 0.31872414313575836
+   }
+  },
+  "minimum_variance/partial_gross": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.8,
+    "max_turnover": null,
+    "max_weight": 0.25,
+    "method": "minimum_variance",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.29667227088703857,
+     "S1": 0.14372636859156285,
+     "S2": 0.04867836023108761,
+     "S3": 0.04781370382816835,
+     "S4": 0.15318408042401377,
+     "S5": 0.30992521603812895
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 0.8
+   },
+   "weights": {
+    "S0": 0.23645226993823745,
+    "S1": 0.11455207876233434,
+    "S2": 0.038797387498450124,
+    "S3": 0.03810824185871947,
+    "S4": 0.12209002194225861,
+    "S5": 0.25
+   }
+  },
+  "minimum_variance/turnover": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.2,
+    "max_turnover": 0.2,
+    "max_weight": 0.4,
+    "method": "minimum_variance",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.3740977613230984,
+     "S1": 0.2507147822896122,
+     "S2": 0.0,
+     "S3": 0.0,
+     "S4": 0.09089347980410496,
+     "S5": 0.2842939765831844
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.3592415962436665,
+    "S1": 0.24075840375633356,
+    "S4": 0.09690460274572557,
+    "S5": 0.3030953972542744
+   }
+  },
+  "risk_parity/capped": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 0.2,
+    "method": "risk_parity",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.16666644142500825,
+     "S1": 0.16666678978094135,
+     "S2": 0.16666683630923682,
+     "S3": 0.1666668839577259,
+     "S4": 0.1666665687563029,
+     "S5": 0.16666647977078494
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.17437657891450237,
+    "S1": 0.1645379737256569,
+    "S2": 0.15873864233227533,
+    "S3": 0.15863428634986565,
+    "S4": 0.1652141449962421,
+    "S5": 0.17849837368145766
+   }
+  },
+  "risk_parity/default": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 1.0,
+    "method": "risk_parity",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.16666644142500825,
+     "S1": 0.16666678978094135,
+     "S2": 0.16666683630923682,
+     "S3": 0.1666668839577259,
+     "S4": 0.1666665687563029,
+     "S5": 0.16666647977078494
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.17437657891450237,
+    "S1": 0.1645379737256569,
+    "S2": 0.15873864233227533,
+    "S3": 0.15863428634986565,
+    "S4": 0.1652141449962421,
+    "S5": 0.17849837368145766
+   }
+  },
+  "risk_parity/missing_rows": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.0019013819152820252,
+    "dropped_symbols": [],
+    "expected_turnover": 1.0,
+    "max_turnover": null,
+    "max_weight": 0.35,
+    "method": "risk_parity",
+    "observations": 115,
+    "risk_contributions": {
+     "S0": 0.16666645456044044,
+     "S1": 0.16666682366153968,
+     "S2": 0.16666673633586832,
+     "S3": 0.16666698449499523,
+     "S4": 0.1666665411264178,
+     "S5": 0.16666645982073852
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.17663397510876966,
+    "S1": 0.16119564644408818,
+    "S2": 0.1590741022442649,
+    "S3": 0.1583954603820959,
+    "S4": 0.16673044910187274,
+    "S5": 0.1779703667189086
+   }
+  },
+  "risk_parity/partial_gross": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.8,
+    "max_turnover": null,
+    "max_weight": 0.25,
+    "method": "risk_parity",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.16666665632316843,
+     "S1": 0.16666663340164425,
+     "S2": 0.16666664370845985,
+     "S3": 0.1666666762554446,
+     "S4": 0.16666670707783468,
+     "S5": 0.1666666832334483
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 0.8
+   },
+   "weights": {
+    "S0": 0.13950142984502203,
+    "S1": 0.1316302598340527,
+    "S2": 0.12699077171677048,
+    "S3": 0.12690727442563737,
+    "S4": 0.13217141282384745,
+    "S5": 0.14279885135467
+   }
+  },
+  "risk_parity/turnover": {
+   "diagnostics": {
+    "converged": true,
+    "covariance_adjusted": false,
+    "covariance_min_eigenvalue_before": 0.002013813958641622,
+    "dropped_symbols": [],
+    "expected_turnover": 0.19999999999999996,
+    "max_turnover": 0.2,
+    "max_weight": 0.4,
+    "method": "risk_parity",
+    "observations": 120,
+    "risk_contributions": {
+     "S0": 0.3152174569375824,
+     "S1": 0.3162675501208227,
+     "S2": 0.06582442275482737,
+     "S3": 0.0672773752022743,
+     "S4": 0.05985148316843164,
+     "S5": 0.17556171181606173
+    },
+    "solver": "SLSQP",
+    "symbols": [
+     "S0",
+     "S1",
+     "S2",
+     "S3",
+     "S4",
+     "S5"
+    ],
+    "target_gross": 1.0
+   },
+   "weights": {
+    "S0": 0.30483634132361315,
+    "S1": 0.2951636586763871,
+    "S2": 0.06561869638777144,
+    "S3": 0.0689379272221693,
+    "S4": 0.065443376390059,
+    "S5": 0.20000000000000012
+   }
+  }
+ },
+ "source": "upstream/main 1925602"
+}
