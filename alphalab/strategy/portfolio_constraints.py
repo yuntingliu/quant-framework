@@ -373,11 +373,15 @@ def planned_constraint_evidence(
     project_constraints: PortfolioConstraintSet | None,
     inputs: ConstraintInputs | None,
     as_of: Any,
+    returns_through: Any | None = None,
 ) -> dict[str, Any] | None:
     """Run the planned-weight check with execution-date core inputs.
 
     Risk models cover every security held before or after the trades, so an
     exiting position is part of both the pre-trade and planned evaluation.
+    ``returns_through`` is the last date whose returns are known when the
+    orders execute (the previous session for an open execution); it defaults
+    to ``as_of``.
     """
 
     layers = [project_constraints, decision.constraints]
@@ -392,7 +396,9 @@ def planned_constraint_evidence(
         {symbol for symbol, weight in current_weights.items() if weight != 0.0}
         | {symbol for symbol, weight in planned_weights.items() if weight != 0.0}
     )
-    estimates = inputs.risk_models(layers, held, as_of)
+    estimates = inputs.risk_models(
+        layers, held, as_of if returns_through is None else returns_through
+    )
     checks = verify_planned_portfolio_constraints(
         decision,
         planned_weights,

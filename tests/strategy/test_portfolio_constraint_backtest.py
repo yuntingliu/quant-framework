@@ -148,3 +148,52 @@ def test_infeasible_strategy_rules_fail_with_optimizer_suggestions(tmp_path, con
         assert item["bound"] == "upper" and item["suggested"] > item["current"]
         by_option[item["option"]] = by_option.get(item["option"], 0.0) + item["change"]
     assert by_option and all(total == pytest.approx(0.40, abs=2e-4) for total in by_option.values())
+
+
+def test_benchmark_members_outside_the_universe_keep_their_classification(constraint_backtest_kit) -> None:
+    import pandas as pd
+
+    from alphalab.sdk.v1.constraints import constraint_data_from_frames
+    from alphalab.strategy.engine import _prepare_data
+
+    class MemberEngine(constraint_backtest_kit.engine):
+        """The benchmark also holds EEE, a bank that is not in the run's universe."""
+
+        def get_daily_factors(self, symbols, fields, start_date, end_date, **kwargs):
+            frame = super().get_daily_factors(symbols, fields, start_date, end_date, **kwargs)
+            extra = pd.DataFrame(
+                [
+                    {"date": date, "symbol": "EEE", "field": "citics_2019:1", "value": 40.0}
+                    for date in self.snapshot_dates
+                ]
+            )
+            # Like the runtime store: only the requested symbols come back.
+            frame = pd.concat([frame, extra], ignore_index=True)
+            return frame.loc[frame["symbol"].isin(symbols)].reset_index(drop=True)
+
+        def get_index_components(self, index_symbols, start_date, end_date, **kwargs):
+            frame = super().get_index_components(index_symbols, start_date, end_date, **kwargs)
+            frame = frame.assign(weight=frame["weight"] * 0.9)
+            extra = frame.drop_duplicates("date").assign(symbol="EEE", weight=0.1)
+            return pd.concat([frame, extra], ignore_index=True)
+
+    package = {
+        "data_requirements": {
+            "bars": ["open", "high", "low", "close", "volume", "amount"],
+            "daily_factors": ["citics_2019:1"],
+            "index_components": ["IDX"],
+        }
+    }
+    prepared = _prepare_data(
+        MemberEngine(), package, pd.Timestamp("2024-01-01"), pd.Timestamp("2024-08-30")
+    )
+
+    assert "EEE" not in prepared.all_symbols
+    data = constraint_data_from_frames(
+        "2024-06-28",
+        daily_factors=prepared.daily_factors,
+        index_components=prepared.index_components,
+    )
+    # Industry-level benchmark weights can count EEE as a bank.
+    assert dict(data.classifications["citics_2019:1"].groups)["EEE"] == "40"
+    assert data.benchmarks["IDX"].weights["EEE"] == pytest.approx(0.1)

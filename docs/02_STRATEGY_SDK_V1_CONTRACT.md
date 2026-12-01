@@ -860,6 +860,12 @@ rules are declared outside strategy code, so the core adds the classifications
 and benchmarks they name (`PortfolioConstraintSet.classifications` and
 `.benchmarks`) to the data it loads.
 
+Industry-level benchmark deviation needs the group of every benchmark member,
+not only of the securities in the run's universe. The research recipe therefore
+syncs classifications for the synced stocks and every member of
+`INDEX_SYMBOLS`, and the core loads the classification fields of benchmark
+members outside the universe alongside the universe's daily factors.
+
 **Industry classification.** A classification is identified as
 `"<source>:<level>"`, for example `"citics_2019:1"`, and its groups are the
 provider's numeric industry codes written as strings (`"62"`). Each symbol takes
@@ -1173,7 +1179,9 @@ book on the execution date's data. Executable holdings are fractions of the
 pre-trade NAV that sized the orders. Costs shape those quantities; the later
 charge to cash scales every weight alike, like price drift, and is not itself
 a violation. Otherwise a plan whose target sits on a bound would be blocked by
-its own commission.
+its own commission. Risk windows end on the last return known when the orders
+execute: the previous session for an open execution, the execution date for a
+close execution.
 
 | Planned check | Result |
 | --- | --- |

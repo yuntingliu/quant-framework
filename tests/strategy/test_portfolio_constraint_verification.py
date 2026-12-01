@@ -413,3 +413,71 @@ def test_execution_rechecks_weights_after_transaction_costs(three_asset_constrai
     assert audit["portfolio_constraints"]["stage"] == "planned"
     assert values["AAA"] == pytest.approx(600_000.0)
     assert cash < 400_000.0  # the commission was charged
+
+
+@pytest.mark.parametrize(("field", "expected_end"), [("open", "2026-06-29"), ("close", "2026-06-30")])
+def test_planned_risk_window_ends_on_the_last_return_known_at_execution(
+    field: str, expected_end: str
+) -> None:
+    from alphalab.sdk.v1 import RiskBudgetConstraint, RiskModelSpec
+    from alphalab.strategy.portfolio_constraints import ConstraintInputs
+
+    sessions = pd.bdate_range(end="2026-06-30", periods=80)
+    symbols = ("AAA", "BBB", "CCC")
+    bars = pd.DataFrame(
+        [
+            {
+                "date": date,
+                "symbol": symbol,
+                "close": 10.0 * (1.0 + 0.01 * ((position * (k + 2)) % 7 - 3) / 3) ** 0.5,
+                "open": 10.0,
+                "volume": 1_000_000.0,
+                "amount": 10_000_000.0,
+            }
+            for position, date in enumerate(sessions)
+            for k, symbol in enumerate(symbols)
+        ]
+    )
+    factors = pd.DataFrame(
+        [
+            {"date": sessions[0], "symbol": symbol, "field": "citics_2019:1", "value": code}
+            for symbol, code in zip(symbols, (62.0, 62.0, 40.0), strict=True)
+        ]
+    )
+    rules = PortfolioConstraintSet(
+        constraints=(
+            RiskBudgetConstraint(
+                id="tech_risk",
+                classification="citics_2019:1",
+                groups=("62",),
+                upper=0.99,
+                risk_model=RiskModelSpec(lookback=60, minimum_observations=40),
+            ),
+        )
+    )
+    date = sessions[-1]
+    rows = bars.loc[bars["date"].eq(date)].copy()
+    _values, _cash, _entries, audit = _execute_target(
+        {
+            "decision": {"target_weights": {"AAA": 0.3, "BBB": 0.3, "CCC": 0.4}},
+            "policy": {"max_participation_rate": 1.0},
+        },
+        {},
+        1_000_000.0,
+        {},
+        rows,
+        1_000_000.0,
+        field=field,
+        project={"settings": {"portfolio_constraints": rules.to_dict()}},
+        strict_execution_data=False,
+        session=None,
+        as_of=date,
+        event=f"session_{field}",
+        execution_data_fill=False,
+        constraint_inputs=ConstraintInputs(daily_factors=factors, bars=bars),
+    )
+
+    (window,) = audit["portfolio_constraints"]["risk_models"]
+    # Orders at the open cannot know today's close; at the close they can.
+    assert window["window_end"] == expected_end
+    assert window["window_sessions"] == 60

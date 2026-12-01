@@ -141,7 +141,9 @@ passing checks it omitted, and raises rather than drop evidence of a failure.
 1. **Load.** `run_strategy_backtest` merges the strategy's `DATA_REQUIREMENTS`
    with `constraint_requirements` of the project rules, so project rules load
    their classifications and benchmarks even when the strategy declares none.
-   The API locks the same datasets.
+   The API locks the same datasets. For benchmark members outside the
+   universe, the classification fields are loaded too, so industry-level
+   benchmark weights count every member.
 2. **Decide.** In the worker, `PortfolioContext.constraint_data()` returns the
    data for the decision date from `ConstraintInputs`. The strategy may call
    `optimize_portfolio(..., constraints=..., constraint_data=...)`. The
@@ -156,7 +158,9 @@ passing checks it omitted, and raises rather than drop evidence of a failure.
    as for any decision.
 5. **Planned check.** `_execute_target` checks the executable holdings,
    measured against the pre-trade NAV that sized the orders, with the engine's
-   own `ConstraintInputs`. A plan passes if every check passes or every violated
+   own `ConstraintInputs`; risk windows end on the previous session for an
+   open execution, because today's close is not yet known. A plan passes if
+   every check passes or every violated
    check moves strictly closer to its bound (`improved`). Otherwise the plan is
    not booked: holdings, cash and cost basis stay as they were, the symbols are
    recorded under the `portfolio_constraint` rejection reason, turnover and costs

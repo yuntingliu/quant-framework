@@ -348,7 +348,7 @@ CONSTRAINT_CLASSIFICATIONS = ("citics_2019:1",)  # dated industry codes
 INDEX_WEIGHTS = True                             # official month-end index weights
 ```
 
-- Classifications are written to `rq.daily_factors` under a field of the same name, at each index snapshot date. RQData keeps dated history for `citics_2019`, `citics`, and `gildata`; `citics_2019` values before December 2019 are assigned retroactively by the provider.
+- Classifications are written to `rq.daily_factors` under a field of the same name, at each index snapshot date, for the synchronized stocks and for every member of `INDEX_SYMBOLS`, so industry-level benchmark deviation works when only part of the market is synchronized. RQData keeps dated history for `citics_2019`, `citics`, and `gildata`; `citics_2019` values before December 2019 are assigned retroactively by the provider.
 - Index weights are added as a `weight` column on month-end `rq.index_components` snapshots for `INDEX_SYMBOLS`. Every member must have a weight, and the weights must sum to 1 within 0.001.
 - Turning on `INDEX_WEIGHTS` does not add weights to dates that were already synchronized. Run one synchronization with `FORCE = True` for those dates.
 

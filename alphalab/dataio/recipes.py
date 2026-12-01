@@ -203,6 +203,9 @@ def _quarter(value):
             if not daily_factor.empty:
                 context.publish("rq.daily_factors", daily_factor)
 
+    # Industry-level benchmark deviation needs the group of every benchmark
+    # member, not only of the synchronized stocks.
+    index_members = set()
     for index_symbol in INDEX_SYMBOLS:
         component_start = start if FORCE else (
             context.watermark(
@@ -227,8 +230,13 @@ def _quarter(value):
                 weights=raw_weights,
             )
             if not components.empty:
+                index_members.update(components["symbol"])
                 context.publish("rq.index_components", components)
 
+    classified_order_book_ids = sorted(
+        set(stock_order_book_ids)
+        | set(rq_order_book_ids(sorted(index_members)) if index_members else ())
+    )
     for classification in CONSTRAINT_CLASSIFICATIONS:
         industry_source, _, industry_level = classification.partition(":")
         industry_start = start if FORCE else (
@@ -236,7 +244,7 @@ def _quarter(value):
             or start
         )
         for snapshot_date in _component_dates(industry_start, end):
-            for batch in _batches(stock_order_book_ids, 1000):
+            for batch in _batches(classified_order_book_ids, 1000):
                 raw_industry = rq.get_instrument_industry(
                     batch,
                     source=industry_source,

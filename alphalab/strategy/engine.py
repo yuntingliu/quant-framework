@@ -957,6 +957,26 @@ def _prepare_data(
             raise MissingDataError(
                 f"data profile is missing required index components: {missing_indexes}"
             )
+    # Industry-level benchmark deviation needs the group of every benchmark
+    # member, including members outside the run's universe.  Only the
+    # classification fields (``<source>:<level>``) are loaded for them.
+    classification_fields = [field for field in daily_factor_fields if ":" in field]
+    member_symbols = (
+        sorted(set(index_components["symbol"].dropna().astype(str)) - set(symbols))
+        if classification_fields and "symbol" in index_components
+        else []
+    )
+    if member_symbols:
+        member_factors = engine.get_daily_factors(
+            member_symbols,
+            classification_fields,
+            start.strftime("%Y-%m-%d"),
+            end.strftime("%Y-%m-%d"),
+            strict=False,
+            use_cache=False,
+        )
+        if not member_factors.empty:
+            daily_factors = pd.concat([daily_factors, member_factors], ignore_index=True)
     return PreparedRunData(
         sessions=sessions,
         bars=bars,
@@ -1470,6 +1490,11 @@ def _execute_target(
             project_constraints=project_constraint_set(project.get("settings")),
             inputs=constraint_inputs,
             as_of=as_of,
+            # At the open, today's close is unknown: risk windows end on the
+            # previous session.  At the close, today's return is known.
+            returns_through=(
+                pd.Timestamp(as_of) - pd.offsets.Day(1) if field == "open" else as_of
+            ),
         )
     except PortfolioConstraintViolation as violation:
         # Pre-trade risk control (contract 14.6): a plan that worsens a violated

@@ -91,11 +91,11 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 
 ## 一次回测从头到尾
 
-1. **加载。** `run_strategy_backtest` 把策略的 `DATA_REQUIREMENTS` 和项目规则的 `constraint_requirements` 合并，所以即使策略什么都没声明，项目规则需要的行业分类和基准也会被加载。API 锁定的是同一批数据集。
+1. **加载。** `run_strategy_backtest` 把策略的 `DATA_REQUIREMENTS` 和项目规则的 `constraint_requirements` 合并，所以即使策略什么都没声明，项目规则需要的行业分类和基准也会被加载。API 锁定的是同一批数据集。对于不在股票池里的基准成分股，也会加载它们的行业分类字段，所以按行业统计基准权重时能算上全部成分股。
 2. **决策。** 在工作进程里，`PortfolioContext.constraint_data()` 从 `ConstraintInputs` 取出决策日的数据。策略可以调用 `optimize_portfolio(..., constraints=..., constraint_data=...)`。最小方差、风险平价、最大夏普把规则直接加进 SLSQP；等权和 HRP 先算出不带约束的目标，再投影到满足规则的、离目标最近的权重。优化器随后用 `evaluate_constraints` 复查结果，没通过就拒绝返回。
 3. **目标检查。** `_validate_decision` 用工作进程的 `ConstraintInputs`，按两层规则检查决策权重。不通过则以 `SdkRuntimeError` 结束运行，`details` 里带有完整的检查记录。
 4. **确定下单数量。** 引擎照常处理交易状态、容量、现金和成本。
-5. **计划检查。** `_execute_target` 用引擎自己的 `ConstraintInputs` 检查可执行的持仓，占比以确定下单数量时用的下单前净值为分母。所有检查都通过，或者每条违规的检查都严格更接近边界（`improved`），计划就通过。否则计划不入账：持仓、现金和成本价保持原样，相关证券记入 `portfolio_constraint` 拒单原因，换手率和成本记为零，策略收到的是 `rejection` 事件而不是 `fill`。回测继续进行。
+5. **计划检查。** `_execute_target` 用引擎自己的 `ConstraintInputs` 检查可执行的持仓，占比以确定下单数量时用的下单前净值为分母；开盘执行时当天收盘价还不知道，所以风险窗口截止到前一个交易日。所有检查都通过，或者每条违规的检查都严格更接近边界（`improved`），计划就通过。否则计划不入账：持仓、现金和成本价保持原样，相关证券记入 `portfolio_constraint` 拒单原因，换手率和成本记为零，策略收到的是 `rejection` 事件而不是 `fill`。回测继续进行。
 6. **记录。** `_portfolio_constraint_record` 汇总检查记录，为每个不同的 `data_version` 重建一次数据，并报告版本不一致的日期。
 
 ## 失败类型和出现位置
