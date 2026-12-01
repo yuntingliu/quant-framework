@@ -635,12 +635,11 @@ result records fitted coefficients, sample size, exclusions, and fit quality.
 
 ### 14.1 Portfolio Constraints
 
-> Design status: draft for implementation. Sections 14.1 to 14.8 define the
-> constraint objects, input data, and calculation semantics. Section 14.9
-> reserves the optimizer interface and section 14.10 the core verification and
-> result contract; both are completed by their implementation changes. The
-> delivery plan is
-> [13_PORTFOLIO_CONSTRAINTS_WORK_PLAN.md](13_PORTFOLIO_CONSTRAINTS_WORK_PLAN.md).
+> Status: implemented. Sections 14.1 to 14.8 define the constraint objects,
+> input data, and calculation semantics; section 14.9 the optimizer interface;
+> section 14.10 the core verification and result contract. Module ownership,
+> data flow, and current limits are described in
+> [Portfolio constraints architecture](13_PORTFOLIO_CONSTRAINTS.md).
 
 Portfolio constraints extend the single-name, gross, cash, and turnover limits
 above with three constraint kinds:
