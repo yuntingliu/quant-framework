@@ -119,7 +119,7 @@ export function ConstraintRunPanel({ summary, rows }: { summary: PortfolioConstr
       <Metric label="目标违规检查" value={String(failedTargets)} />
       <Metric label="被拦下的执行计划" value={`${summary.planned.blocked}/${summary.planned.plans}`} />
       <Metric label="改善中的执行计划" value={String(summary.planned.improved)} />
-      <Metric label="冻结的约束资料" value={String(summary.data_snapshots)} />
+      <Metric label="核对的数据版本" value={String(summary.data_versions)} />
       <Metric label="协方差修复" value={String(summary.covariance_repairs)} />
     </div>
     {summary.data_version_mismatches.length ? <div className="workbench-message error">引擎重建的约束资料与策略进程不一致（{summary.data_version_mismatches.length} 个日期），请检查数据。</div> : null}

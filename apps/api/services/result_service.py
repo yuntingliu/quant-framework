@@ -388,15 +388,10 @@ def get_backtest_event_page(
     collections = {
         "executions": executions,
         "events": events,
-        # Constraint evidence: target checks on decision events, planned checks
-        # on executions, and the frozen constraint-data snapshots.
+        # Constraint evidence: target checks on decision events and planned
+        # checks on executions.
         "constraints": [
-            *(
-                item
-                for item in events
-                if item.get("portfolio_constraints")
-                or item.get("kind") == "constraint_data_snapshot"
-            ),
+            *(item for item in events if item.get("portfolio_constraints")),
             *(
                 {
                     "kind": "planned_constraint_check",

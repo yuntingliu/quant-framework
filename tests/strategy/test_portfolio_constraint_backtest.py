@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from alphalab.sdk.v1.constraints import PortfolioConstraintData, PortfolioConstraintSet
+from alphalab.sdk.v1.constraint_math import evaluate_constraints
+from alphalab.sdk.v1.constraints import PortfolioConstraintSet
 from alphalab.strategy.engine import run_strategy_backtest
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
@@ -48,21 +49,39 @@ def test_constrained_strategy_is_optimized_rechecked_and_recorded(tmp_path, meth
     ).constraint_set_sha256
     assert summary["strategy_constraint_set_sha256"] == [strategy_hash]
 
-    # Every target decision carries core evidence whose data the engine froze.
+    # Every check names its data version; rebuilding the data from the same
+    # tables reproduces that version, so the checks can be re-run independently.
     decisions = [event for event in result.diagnostics["events"] if event.get("portfolio_constraints")]
-    snapshots = {
-        event["data_version"]: event
-        for event in result.diagnostics["events"]
-        if event.get("kind") == "constraint_data_snapshot"
-    }
-    assert decisions and summary["data_snapshots"] == len(snapshots)
+    assert not any(event.get("kind") == "constraint_data_snapshot" for event in result.diagnostics["events"])
+    versions = {event["portfolio_constraints"]["data_version"] for event in decisions}
+    planned = [row for row in result.executions if row.get("portfolio_constraints")]
+    versions |= {row["portfolio_constraints"]["data_version"] for row in planned}
+    assert decisions and planned and summary["data_versions"] == len(versions)
     assert summary["data_version_mismatches"] == []
     for event in decisions:
         evidence = event["portfolio_constraints"]
         assert evidence["stage"] == "target"
-        frozen = PortfolioConstraintData.from_dict(snapshots[evidence["data_version"]]["data"])
-        assert frozen.data_version == evidence["data_version"]
-        assert dict(frozen.classifications["citics_2019:1"].groups)["AAA"] == "62"
+        rebuilt = kit.rebuilt_constraint_data(evidence["as_of"])
+        assert rebuilt.data_version == evidence["data_version"]
+        assert dict(rebuilt.classifications["citics_2019:1"].groups)["AAA"] == "62"
+    strategy_set = PortfolioConstraintSet.from_dict(
+        {"constraints": [{"kind": "group_weight", "id": "tech_cap", "classification": "citics_2019:1", "groups": ["62"], "upper": 0.30}]}
+    )
+    for row in planned:
+        evidence = row["portfolio_constraints"]
+        rebuilt = kit.rebuilt_constraint_data(evidence["as_of"])
+        assert rebuilt.data_version == evidence["data_version"]
+        recomputed = evaluate_constraints(
+            strategy_set, rebuilt, row["executed_weights"], layer="strategy", stage="planned"
+        )
+        recorded = {
+            (check["constraint_id"], check["subject"]): check["actual"]
+            for check in evidence["checks"]["checks"]
+            if check["layer"] == "strategy"
+        }
+        assert recomputed and set(recorded) == {(check.constraint_id, check.subject) for check in recomputed}
+        for check in recomputed:
+            assert recorded[(check.constraint_id, check.subject)] == pytest.approx(check.actual, abs=1e-12)
 
     # Booked weights respect the cap at every rebalance.
     for row in result.executions:

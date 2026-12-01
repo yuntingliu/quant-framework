@@ -393,6 +393,19 @@ def _project_rule(upper: float) -> dict:
     }
 
 
+def _rebuilt_constraint_data(as_of):
+    """Rebuild a run's constraint data from a fresh copy of the engine's tables."""
+
+    from alphalab.sdk.v1.constraints import constraint_data_from_frames
+
+    engine = ConstraintDataEngine()
+    return constraint_data_from_frames(
+        as_of,
+        daily_factors=engine.get_daily_factors(SYMBOLS, ["citics_2019:1"], None, None),
+        index_components=engine.get_index_components(["IDX"], None, None),
+    )
+
+
 @pytest.fixture
 def constraint_backtest_kit():
     """Engine class, strategy sources, and project-rule builder for constraint runs."""
@@ -404,5 +417,6 @@ def constraint_backtest_kit():
         strategy=_strategy,
         equal_weight_strategy=_equal_weight_strategy,
         project_rule=_project_rule,
+        rebuilt_constraint_data=_rebuilt_constraint_data,
         symbols=SYMBOLS,
     )

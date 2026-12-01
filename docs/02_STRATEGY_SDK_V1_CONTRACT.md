@@ -1190,13 +1190,20 @@ ledger. Missing execution-date data fails the run.
 benchmark snapshot dates, the bounded checks, `binding`,
 `unclassified_symbols`, and `risk_models`. Each execution audit row carries the
 planned evidence and `plan_blocked`. For every distinct `data_version`, the
-engine rebuilds the data from its own frames and stores one
-`constraint_data_snapshot` event with the complete `PortfolioConstraintData`;
-a different rebuilt version is listed in `data_version_mismatches` with warning
+engine rebuilds the data from its own frames and compares versions; a different
+rebuilt version is listed in `data_version_mismatches` with warning
 `PORTFOLIO_CONSTRAINT_DATA_MISMATCH`. `run_diagnostics.portfolio_constraints`
 summarizes the rule hashes, check counts by status, planned plans passed,
 improved, and blocked, blocked plan dates, binding limits, unclassified
-securities, covariance repairs, and snapshot count.
+securities, covariance repairs, and the number of data versions verified.
+
+A Run records data versions, not copies of the data. Anyone can rebuild the
+data for a check's `as_of` from the same runtime store with
+`constraint_data_from_frames`, confirm the `data_version`, and re-run the check.
+After the store is updated, a rebuilt version that differs is detected, not
+substituted. Keeping the original data restorable across store updates is the
+job of the research data snapshots and manifests in issue #15, which share
+unchanged data between runs; a Run does not store its own copy.
 
 **API and workbench.** The backtest summary includes the run summary and
 `portfolio_constraint_rejection_count`. `GET /backtests/{id}/events?kind=constraints`

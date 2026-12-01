@@ -666,10 +666,9 @@ def run_strategy_backtest(
             "CUSTOM_EXECUTION_DATA_FILL: project Python filled "
             f"{execution_fill_count} missing execution-state values"
         )
-    constraint_summary, constraint_snapshots, constraint_warnings = _portfolio_constraint_record(
+    constraint_summary, constraint_warnings = _portfolio_constraint_record(
         event_diagnostics, executions, constraint_inputs, project
     )
-    event_diagnostics.extend(constraint_snapshots)
     warnings.update(constraint_warnings)
     execution_summary = _aggregate_execution_summary(executions)
     execution_state_source_counts = _aggregate_execution_state_sources(executions)
@@ -2204,13 +2203,14 @@ def _portfolio_constraint_record(
     executions: Sequence[Mapping[str, Any]],
     inputs: ConstraintInputs,
     project: Mapping[str, Any],
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
-    """Summarize a run's constraint evidence and freeze the data it used.
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Summarize a run's constraint evidence and cross-check its data versions.
 
-    Each distinct ``data_version`` gets one ``constraint_data_snapshot`` event
-    holding the complete ``PortfolioConstraintData``, so a frozen Run can be
-    re-checked without the runtime store.  The engine rebuilds each snapshot from
-    the same frames as the worker; a different version is reported, not hidden.
+    For each distinct ``data_version`` the engine rebuilds the constraint data
+    from its own frames; a different version is reported, not hidden.  The
+    recorded versions identify the data, so anyone can rebuild it from the same
+    store and re-run the checks.  Freezing the data itself across later store
+    updates belongs to the research snapshots of issue #15, not to each Run.
     """
 
     project_set = project_constraint_set(project.get("settings"))
@@ -2225,7 +2225,7 @@ def _portfolio_constraint_record(
         if execution.get("portfolio_constraints")
     ]
     if project_set is None and not target and not planned:
-        return None, [], []
+        return None, []
 
     def status_counts(records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
         counts = {"pass": 0, "fail": 0, "improved": 0, "not_evaluated": 0}
@@ -2236,26 +2236,17 @@ def _portfolio_constraint_record(
             counts["pass"] += int(checks.get("omitted_passing_checks") or 0)
         return counts
 
-    snapshots: list[dict[str, Any]] = []
-    stored: set[str] = set()
+    verified: set[str] = set()
     mismatches: list[dict[str, Any]] = []
     for _date, record in [*target, *planned]:
         version, as_of = record.get("data_version"), record.get("as_of")
-        if not version or not as_of or version in stored:
+        if not version or not as_of or version in verified:
             continue
-        data = inputs.data(as_of)
-        if data.data_version != version:
-            mismatches.append({"as_of": as_of, "recorded": version, "rebuilt": data.data_version})
+        rebuilt = inputs.data(as_of).data_version
+        if rebuilt != version:
+            mismatches.append({"as_of": as_of, "recorded": version, "rebuilt": rebuilt})
             continue
-        stored.add(version)
-        snapshots.append(
-            {
-                "kind": "constraint_data_snapshot",
-                "date": as_of,
-                "data_version": version,
-                "data": data.to_dict(),
-            }
-        )
+        verified.add(version)
 
     blocked = [(date, record) for date, record in planned if record.get("plan_blocked")]
     binding: dict[str, int] = {}
@@ -2314,7 +2305,7 @@ def _portfolio_constraint_record(
         "binding": dict(sorted(binding.items(), key=lambda item: (-item[1], item[0]))[:20]),
         "unclassified_symbols": {key: sorted(value)[:50] for key, value in sorted(unclassified.items())},
         "covariance_repairs": repairs,
-        "data_snapshots": len(snapshots),
+        "data_versions": len(verified),
         "data_version_mismatches": mismatches[:20],
     }
     warnings: list[str] = []
@@ -2328,7 +2319,7 @@ def _portfolio_constraint_record(
             "PORTFOLIO_CONSTRAINT_DATA_MISMATCH: the engine rebuilt different constraint data "
             f"for {len(mismatches)} decision dates"
         )
-    return summary, snapshots, warnings
+    return summary, warnings
 
 
 def _aggregate_execution_summary(executions: Sequence[Mapping[str, Any]]) -> dict[str, int]:

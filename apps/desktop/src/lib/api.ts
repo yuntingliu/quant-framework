@@ -147,7 +147,7 @@ export interface PortfolioConstraintRunSummary {
   binding: Record<string, number>
   unclassified_symbols: Record<string, string[]>
   covariance_repairs: number
-  data_snapshots: number
+  data_versions: number
   data_version_mismatches: Array<Record<string, string>>
 }
 

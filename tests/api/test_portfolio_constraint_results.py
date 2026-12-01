@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 
-from alphalab.sdk.v1.constraints import PortfolioConstraintData, PortfolioConstraintSet
+from alphalab.sdk.v1.constraints import PortfolioConstraintSet
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from apps.api.services import result_service, strategy_service
 from apps.api.services.backtest_job_service import BacktestJobManager
@@ -115,14 +115,16 @@ def test_project_backtest_exposes_constraint_evidence_through_the_api(
     assert page is not None
     rows = page["rows"]
     targets = [row for row in rows if (row.get("portfolio_constraints") or {}).get("stage") == "target"]
-    snapshots = {row["data_version"]: row for row in rows if row.get("kind") == "constraint_data_snapshot"}
     planned = [row for row in rows if row.get("kind") == "planned_constraint_check"]
-    assert targets and snapshots and planned
+    assert targets and planned
+    assert not any(row.get("kind") == "constraint_data_snapshot" for row in rows)
+    assert constraints["data_versions"] >= 1 and constraints["data_version_mismatches"] == []
     for row in targets:
         evidence = row["portfolio_constraints"]
-        # Fingerprints stay readable, so a frozen Run can be re-checked.
+        # Fingerprints stay readable, so a stored Run can be re-checked against
+        # data rebuilt from the same store.
         assert FINGERPRINT.fullmatch(evidence["data_version"])
         assert FINGERPRINT.fullmatch(evidence["constraint_set_sha256"]["project"])
-        frozen = PortfolioConstraintData.from_dict(snapshots[evidence["data_version"]]["data"])
-        assert frozen.data_version == evidence["data_version"]
+        rebuilt = kit.rebuilt_constraint_data(evidence["as_of"])
+        assert rebuilt.data_version == evidence["data_version"]
     assert all(not row["plan_blocked"] for row in planned)
