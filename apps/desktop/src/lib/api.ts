@@ -71,6 +71,96 @@ export interface BacktestRunResult {
   provenance: ResearchProvenance
 }
 
+/** One evaluated portfolio constraint (contract section 14.3). */
+export interface ConstraintCheckRow {
+  layer: "project" | "strategy"
+  constraint_id: string
+  kind: string
+  stage: "optimizer" | "target" | "planned"
+  subject: string
+  actual: number | null
+  reference?: number | null
+  lower: number | null
+  upper: number | null
+  slack: number | null
+  status: "pass" | "fail" | "improved" | "not_evaluated"
+  reason_code?: string | null
+  message?: string | null
+}
+
+/** A decision's checks bounded to the diagnostics size limit. */
+export interface ConstraintCheckRecord {
+  checks: ConstraintCheckRow[]
+  truncated: boolean
+  omitted_passing_checks: number
+  omitted_by_constraint: Array<{ layer: string; constraint_id: string; stage: string; omitted: number }>
+}
+
+/** Core evidence for one target or planned check. */
+export interface ConstraintEvidence {
+  stage: "target" | "planned"
+  as_of: string
+  data_version?: string
+  constraint_set_sha256?: { project: string | null; strategy: string | null }
+  benchmarks?: Record<string, string>
+  checks: ConstraintCheckRecord | null
+  binding?: Array<{ layer: string; constraint_id: string; subject: string; slack: number }>
+  unclassified_symbols?: Record<string, string[]>
+  risk_models?: Array<Record<string, unknown>>
+  plan_blocked?: boolean
+  code?: string
+  message?: string
+}
+
+/** One adjustment the user may choose; the optimizer never applies it. */
+export interface ConstraintSuggestion {
+  option: number
+  constraint_id: string
+  subject: string | null
+  bound: string
+  current: number
+  suggested: number
+  change: number
+}
+
+/** Structured failure from a constraint check, constraint data, or the optimizer. */
+export interface ConstraintFailure {
+  code: string
+  message?: string
+  stage?: string
+  as_of?: string | null
+  checks?: ConstraintCheckRecord | null
+  conflicting_constraints?: string[]
+  suggestions?: ConstraintSuggestion[]
+  solver?: Record<string, unknown> | null
+  constraint_id?: string | null
+  subject?: string | null
+}
+
+/** Run-level summary stored with a frozen Run. */
+export interface PortfolioConstraintRunSummary {
+  project_constraint_set_sha256: string | null
+  strategy_constraint_set_sha256: string[]
+  target: { decisions: number; checks: Record<string, number> }
+  planned: { plans: number; blocked: number; improved: number; passed: number; checks: Record<string, number> }
+  blocked_plans: Array<{ date: string; failing: string[] }>
+  binding: Record<string, number>
+  unclassified_symbols: Record<string, string[]>
+  covariance_repairs: number
+  data_snapshots: number
+  data_version_mismatches: Array<Record<string, string>>
+}
+
+/** A row of the ``constraints`` events page. */
+export interface ConstraintEventRow {
+  kind?: string
+  date?: string
+  decision_date?: string
+  data_version?: string
+  plan_blocked?: boolean
+  portfolio_constraints?: ConstraintEvidence
+}
+
 export interface BacktestJob {
   id: string
   job_id: string
@@ -676,6 +766,19 @@ function timeoutSignal(signal: AbortSignal | undefined, timeoutMs: number | unde
   }
 }
 
+/** An API failure that keeps the server's structured ``detail`` for callers that render it. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly detail: unknown
+
+  constructor(message: string, status: number, detail: unknown) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+    this.detail = detail
+  }
+}
+
 async function fetchJSON<T>(url: string, options?: ApiRequestInit): Promise<T> {
   const { timeoutMs, signal, ...fetchOptions } = options ?? {}
   const requestSignal = timeoutSignal(signal ?? undefined, timeoutMs)
@@ -692,16 +795,16 @@ async function fetchJSON<T>(url: string, options?: ApiRequestInit): Promise<T> {
       const error = await response.json().catch(() => null)
       const detail = error?.detail ?? error?.message
       if (typeof detail === "string") {
-        throw new Error(detail || fallback)
+        throw new ApiError(detail || fallback, response.status, detail)
       }
       if (detail && typeof detail === "object") {
         const message = typeof detail.message === "string"
           ? detail.message
           : fallback
         const suffix = detail.error ? `: ${detail.error}` : ""
-        throw new Error(`${message}${suffix}`)
+        throw new ApiError(`${message}${suffix}`, response.status, detail)
       }
-      throw new Error(fallback)
+      throw new ApiError(fallback, response.status, null)
     }
     if (response.status === 204) return undefined as T
     return response.json() as Promise<T>
