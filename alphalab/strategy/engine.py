@@ -16,7 +16,13 @@ from alphalab.sdk.v1.constraint_math import CovarianceByModel
 from alphalab.sdk.v1.constraints import PortfolioConstraintData
 from alphalab.sdk.v1.model import PortfolioDecision
 from alphalab.strategy.config import ExecutionSpec
-from alphalab.strategy.portfolio_constraints import verify_planned_portfolio_constraints
+from alphalab.strategy.portfolio_constraints import (
+    ConstraintInputs,
+    PortfolioConstraintViolation,
+    constraint_requirements,
+    planned_constraint_evidence,
+    project_constraint_set,
+)
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkExecutionSession
 
@@ -31,6 +37,7 @@ _EXECUTION_COUNTER_FIELDS = (
     "limit_down_rejection_count",
     "capacity_rejection_count",
     "cash_rejection_count",
+    "portfolio_constraint_rejection_count",
 )
 
 
@@ -79,6 +86,7 @@ def preview_strategy(
         package,
         as_of - pd.Timedelta(max(lookback * 2, 365), unit="D"),
         as_of,
+        extra_requirements=_project_constraint_requirements(project),
     )
     available = _available_symbols(prepared.instruments, as_of, _rows_on(prepared.bars, as_of))
     payload = _static_payload(prepared)
@@ -321,6 +329,7 @@ def run_strategy_backtest(
         start - pd.Timedelta(max(lookback * 2, 365), unit="D"),
         end,
         execution_data_policy=execution_data_policy,
+        extra_requirements=_project_constraint_requirements(project),
     )
     sessions = tuple(value for value in prepared.sessions if start <= value <= end)
     if len(sessions) < 2:
@@ -369,6 +378,12 @@ def run_strategy_backtest(
         pd.Timestamp(date): frame.drop_duplicates("symbol", keep="last").set_index("symbol")
         for date, frame in prepared.bars.groupby("date")
     }
+    # Planned checks use the same frames, and so the same data, as the worker.
+    constraint_inputs = ConstraintInputs(
+        daily_factors=prepared.daily_factors,
+        index_components=prepared.index_components,
+        bars=prepared.bars,
+    )
     state: dict[str, Any] = {}
     last_decision: dict[str, Any] | None = None
     pending_open: dict[str, Any] | None = None
@@ -457,6 +472,7 @@ def run_strategy_backtest(
                     execution_data_fill=(
                         has_execution_data_fill and execution_data_policy == "strict"
                     ),
+                    constraint_inputs=constraint_inputs,
                 )
                 execution_fill_count, execution_fill_fields = _record_execution_data_audit(
                     audit,
@@ -552,6 +568,7 @@ def run_strategy_backtest(
                     execution_data_fill=(
                         has_execution_data_fill and execution_data_policy == "strict"
                     ),
+                    constraint_inputs=constraint_inputs,
                 )
                 execution_fill_count, execution_fill_fields = _record_execution_data_audit(
                     audit,
@@ -649,6 +666,11 @@ def run_strategy_backtest(
             "CUSTOM_EXECUTION_DATA_FILL: project Python filled "
             f"{execution_fill_count} missing execution-state values"
         )
+    constraint_summary, constraint_snapshots, constraint_warnings = _portfolio_constraint_record(
+        event_diagnostics, executions, constraint_inputs, project
+    )
+    event_diagnostics.extend(constraint_snapshots)
+    warnings.update(constraint_warnings)
     execution_summary = _aggregate_execution_summary(executions)
     execution_state_source_counts = _aggregate_execution_state_sources(executions)
     execution_fidelity = _execution_fidelity_summary(executions)
@@ -703,6 +725,7 @@ def run_strategy_backtest(
             },
             "execution_summary": execution_summary,
             "execution_fidelity": execution_fidelity,
+            "portfolio_constraints": constraint_summary,
             "signal_evidence": {
                 "rows": signal_evidence_rows,
                 "periods": len(signal_evidence_rows),
@@ -735,7 +758,12 @@ def _prepare_data(
     end: pd.Timestamp,
     *,
     execution_data_policy: str = "none",
+    extra_requirements: Mapping[str, Sequence[str]] | None = None,
 ) -> PreparedRunData:
+    """Load one run's data.  ``extra_requirements`` adds what project-layer
+    portfolio constraints need beyond the strategy's DATA_REQUIREMENTS."""
+
+    requirements = _merged_requirements(package.get("data_requirements") or {}, extra_requirements)
     if execution_data_policy not in {"none", "strict", "illustrative"}:
         raise ValueError("execution_data_policy must be none, strict, or illustrative")
     # RQ ``all_instruments`` is an instrument master stamped with its retrieval
@@ -774,7 +802,7 @@ def _prepare_data(
     symbols = tuple(sorted(instruments["symbol"].dropna().unique()))
     declared_bar_fields = list(
         dict.fromkeys(
-            package.get("data_requirements", {}).get("bars")
+            requirements.get("bars")
             or ["open", "high", "low", "close", "volume", "amount"]
         )
     )
@@ -863,14 +891,14 @@ def _prepare_data(
             bars[field] = numeric.where(valid, pd.NA)
     sessions = tuple(pd.DatetimeIndex(bars["date"].dropna().unique()).sort_values())
 
-    instrument_fields = list(package.get("data_requirements", {}).get("instruments") or ())
+    instrument_fields = list(requirements.get("instruments") or ())
     missing_instruments = sorted(set(instrument_fields) - set(instruments.columns))
     if missing_instruments:
         raise MissingDataError(
             f"data profile is missing required instrument fields: {missing_instruments}"
         )
 
-    fundamental_fields = list(package.get("data_requirements", {}).get("fundamentals") or ())
+    fundamental_fields = list(requirements.get("fundamentals") or ())
     fundamentals = pd.DataFrame()
     if fundamental_fields:
         fundamentals = engine.get_fundamentals(
@@ -888,7 +916,7 @@ def _prepare_data(
                 f"data profile is missing required fundamental fields: {missing_fundamentals}"
             )
 
-    daily_factor_fields = list(package.get("data_requirements", {}).get("daily_factors") or ())
+    daily_factor_fields = list(requirements.get("daily_factors") or ())
     daily_factors = pd.DataFrame()
     if daily_factor_fields:
         daily_factors = engine.get_daily_factors(
@@ -908,7 +936,7 @@ def _prepare_data(
                 f"data profile is missing required daily factors: {missing_daily_factors}"
             )
 
-    requested_indexes = list(package.get("data_requirements", {}).get("index_components") or ())
+    requested_indexes = list(requirements.get("index_components") or ())
     index_components = pd.DataFrame()
     if requested_indexes:
         index_components = engine.get_index_components(
@@ -939,6 +967,23 @@ def _prepare_data(
         index_components=index_components,
         all_symbols=symbols,
     )
+
+
+def _merged_requirements(
+    base: Mapping[str, Sequence[str]],
+    extra: Mapping[str, Sequence[str]] | None,
+) -> dict[str, list[str]]:
+    merged = {key: list(values or ()) for key, values in base.items()}
+    for key, values in (extra or {}).items():
+        current = merged.setdefault(key, [])
+        current.extend(value for value in values if value not in current)
+    return merged
+
+
+def _project_constraint_requirements(project: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Data the project-layer portfolio constraints need, in DATA_REQUIREMENTS form."""
+
+    return constraint_requirements([project_constraint_set(project.get("settings"))])
 
 
 def _static_payload(prepared: PreparedRunData) -> dict[str, Any]:
@@ -1258,6 +1303,7 @@ def _execute_target(
     as_of: pd.Timestamp,
     event: str,
     execution_data_fill: bool,
+    constraint_inputs: ConstraintInputs | None = None,
     constraint_data: PortfolioConstraintData | Mapping[str, Any] | None = None,
     constraint_covariances: CovarianceByModel | None = None,
 ) -> tuple[dict[str, float], float, dict[str, float], dict[str, Any]]:
@@ -1326,6 +1372,7 @@ def _execute_target(
         "limit_down": set(),
         "capacity": set(),
         "cash": set(),
+        "portfolio_constraint": set(),
     }
     for symbol in set(requested_target) | set(current):
         delta = float(requested_target.get(symbol, 0.0)) - float(current.get(symbol, 0.0))
@@ -1399,19 +1446,47 @@ def _execute_target(
     planned_nav = nav - total_cost
     if planned_nav <= 0:
         raise ValueError("execution costs exhausted portfolio NAV")
-    verify_planned_portfolio_constraints(
-        PortfolioDecision(
-            target_weights=requested_target,
-            constraints=decision.get("constraints"),
-            constraint_data_version=decision.get("constraint_data_version"),
-        ),
-        {symbol: value / planned_nav for symbol, value in next_values.items()},
-        current,
-        project_constraints=project.get("settings", {}).get("portfolio_constraints"),
-        constraint_data=constraint_data,
-        covariance_by_model=constraint_covariances,
-        as_of=as_of,
-    )
+    if constraint_inputs is None and constraint_data is not None:
+        constraint_inputs = ConstraintInputs.supplied(constraint_data, constraint_covariances)
+    constraint_record: dict[str, Any] | None = None
+    try:
+        constraint_record = planned_constraint_evidence(
+            PortfolioDecision(
+                target_weights=requested_target,
+                constraints=decision.get("constraints"),
+                constraint_data_version=decision.get("constraint_data_version"),
+            ),
+            # Executable holdings as fractions of the pre-trade NAV that sized the
+            # orders.  Costs already shaped those quantities (cash limits); the
+            # later charge to cash scales every weight alike, like price drift,
+            # and is not itself a constraint violation (contract 14.6, 14.10).
+            dict(executed),
+            current,
+            project_constraints=project_constraint_set(project.get("settings")),
+            inputs=constraint_inputs,
+            as_of=as_of,
+        )
+    except PortfolioConstraintViolation as violation:
+        # Pre-trade risk control (contract 14.6): a plan that worsens a violated
+        # check or creates a new violation is not booked.  The book stays at its
+        # pre-trade state through the engine's ordinary rejection path.
+        constraint_record = {
+            **violation.to_dict(),
+            "stage": "planned",
+            "as_of": pd.Timestamp(as_of).date().isoformat(),
+            "plan_blocked": True,
+        }
+        rejection_symbols["portfolio_constraint"] = {
+            symbol
+            for symbol in set(requested_target) | set(current)
+            if abs(float(requested_target.get(symbol, 0.0)) - float(current.get(symbol, 0.0)))
+            > 1e-12
+        }
+        executed = dict(current)
+        successful_trade_count = 0
+        audit = {**audit, "total_cost": 0.0}
+        next_values = {symbol: float(value) for symbol, value in asset_values.items()}
+        next_cash = float(cash_value)
     next_entries = dict(entry_prices)
     price_map = _prices(rows, field)
     for symbol in set(current) | set(executed):
@@ -1475,6 +1550,9 @@ def _execute_target(
             "limit_down_rejection_count": len(rejection_symbols["limit_down"]),
             "capacity_rejection_count": len(rejection_symbols["capacity"]),
             "cash_rejection_count": len(rejection_symbols["cash"]),
+            "portfolio_constraint_rejection_count": len(rejection_symbols["portfolio_constraint"]),
+            "portfolio_constraints": constraint_record,
+            "plan_blocked": bool(constraint_record and constraint_record.get("plan_blocked")),
             "rejection_symbols": {
                 reason: sorted(symbols) for reason, symbols in rejection_symbols.items() if symbols
             },
@@ -1502,6 +1580,11 @@ def _compact_event_diagnostic(
         "invoked": list(value.get("invoked") or ()),
         "state_sha256": value.get("state_sha256"),
         "decision_reason": (value.get("decision") or {}).get("reason"),
+        **(
+            {"portfolio_constraints": value["portfolio_constraints"]}
+            if value.get("portfolio_constraints")
+            else {}
+        ),
     }
 
 
@@ -2093,6 +2176,138 @@ def _apply_execution_constraints(
         "capacity_rejection_symbols": sorted(capacity_rejections),
         "cash_rejection_symbols": sorted(cash_rejections),
     }
+
+
+def _portfolio_constraint_record(
+    events: Sequence[Mapping[str, Any]],
+    executions: Sequence[Mapping[str, Any]],
+    inputs: ConstraintInputs,
+    project: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
+    """Summarize a run's constraint evidence and freeze the data it used.
+
+    Each distinct ``data_version`` gets one ``constraint_data_snapshot`` event
+    holding the complete ``PortfolioConstraintData``, so a frozen Run can be
+    re-checked without the runtime store.  The engine rebuilds each snapshot from
+    the same frames as the worker; a different version is reported, not hidden.
+    """
+
+    project_set = project_constraint_set(project.get("settings"))
+    target = [
+        (event.get("date"), event["portfolio_constraints"])
+        for event in events
+        if event.get("portfolio_constraints")
+    ]
+    planned = [
+        (execution.get("entry_date"), execution["portfolio_constraints"])
+        for execution in executions
+        if execution.get("portfolio_constraints")
+    ]
+    if project_set is None and not target and not planned:
+        return None, [], []
+
+    def status_counts(records: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+        counts = {"pass": 0, "fail": 0, "improved": 0, "not_evaluated": 0}
+        for record in records:
+            checks = record.get("checks") or {}
+            for check in checks.get("checks") or ():
+                counts[str(check.get("status"))] = counts.get(str(check.get("status")), 0) + 1
+            counts["pass"] += int(checks.get("omitted_passing_checks") or 0)
+        return counts
+
+    snapshots: list[dict[str, Any]] = []
+    stored: set[str] = set()
+    mismatches: list[dict[str, Any]] = []
+    for _date, record in [*target, *planned]:
+        version, as_of = record.get("data_version"), record.get("as_of")
+        if not version or not as_of or version in stored:
+            continue
+        data = inputs.data(as_of)
+        if data.data_version != version:
+            mismatches.append({"as_of": as_of, "recorded": version, "rebuilt": data.data_version})
+            continue
+        stored.add(version)
+        snapshots.append(
+            {
+                "kind": "constraint_data_snapshot",
+                "date": as_of,
+                "data_version": version,
+                "data": data.to_dict(),
+            }
+        )
+
+    blocked = [(date, record) for date, record in planned if record.get("plan_blocked")]
+    binding: dict[str, int] = {}
+    unclassified: dict[str, set[str]] = {}
+    repairs = 0
+    for _date, record in [*target, *planned]:
+        for item in record.get("binding") or ():
+            key = f"{item['layer']}/{item['constraint_id']}/{item['subject']}"
+            binding[key] = binding.get(key, 0) + 1
+        for classification, symbols in (record.get("unclassified_symbols") or {}).items():
+            unclassified.setdefault(classification, set()).update(symbols)
+        repairs += sum(
+            1 for model in record.get("risk_models") or () if model.get("covariance_repaired")
+        )
+    planned_status = {
+        "plans": len(planned),
+        "blocked": len(blocked),
+        "improved": sum(
+            1
+            for _date, record in planned
+            if not record.get("plan_blocked")
+            and any(
+                check.get("status") == "improved"
+                for check in (record.get("checks") or {}).get("checks") or ()
+            )
+        ),
+    }
+    planned_status["passed"] = planned_status["plans"] - planned_status["blocked"] - planned_status["improved"]
+    summary = {
+        "project_constraint_set_sha256": (
+            project_set.constraint_set_sha256 if project_set is not None else None
+        ),
+        "strategy_constraint_set_sha256": sorted(
+            {
+                record["constraint_set_sha256"]["strategy"]
+                for _date, record in target
+                if (record.get("constraint_set_sha256") or {}).get("strategy")
+            }
+        ),
+        "target": {"decisions": len(target), "checks": status_counts([r for _d, r in target])},
+        "planned": {
+            **planned_status,
+            "checks": status_counts([r for _d, r in planned if not r.get("plan_blocked")]),
+        },
+        "blocked_plans": [
+            {
+                "date": date,
+                "failing": [
+                    f"{check['layer']}/{check['constraint_id']}/{check['subject']}"
+                    for check in (record.get("checks") or {}).get("checks") or ()
+                    if check.get("status") not in {"pass", "improved"}
+                ][:10],
+            }
+            for date, record in blocked[:20]
+        ],
+        "binding": dict(sorted(binding.items(), key=lambda item: (-item[1], item[0]))[:20]),
+        "unclassified_symbols": {key: sorted(value)[:50] for key, value in sorted(unclassified.items())},
+        "covariance_repairs": repairs,
+        "data_snapshots": len(snapshots),
+        "data_version_mismatches": mismatches[:20],
+    }
+    warnings: list[str] = []
+    if blocked:
+        warnings.append(
+            f"PORTFOLIO_CONSTRAINT_BLOCKS: {len(blocked)} execution plans would have worsened or "
+            "created a constraint violation and were not booked"
+        )
+    if mismatches:
+        warnings.append(
+            "PORTFOLIO_CONSTRAINT_DATA_MISMATCH: the engine rebuilt different constraint data "
+            f"for {len(mismatches)} decision dates"
+        )
+    return summary, snapshots, warnings
 
 
 def _aggregate_execution_summary(executions: Sequence[Mapping[str, Any]]) -> dict[str, int]:
