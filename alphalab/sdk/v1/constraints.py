@@ -71,6 +71,16 @@ class PortfolioConstraintError(ValueError):
         self.constraint_id = constraint_id
         self.subject = subject
 
+    def to_dict(self) -> dict[str, Any]:
+        """Structured, JSON-ready form for run records, the API, and the workbench."""
+
+        return {
+            "code": self.code,
+            "message": str(self),
+            "constraint_id": self.constraint_id,
+            "subject": self.subject,
+        }
+
 
 def _spec_error(message: str, constraint_id: str | None = None) -> PortfolioConstraintError:
     return PortfolioConstraintError("CONSTRAINT_SPEC_INVALID", message, constraint_id=constraint_id)
@@ -869,6 +879,14 @@ def constraint_data_from_frames(
     )
 
 
+@dataclass(frozen=True)
+class RiskModelEstimate:
+    """A risk-budget covariance plus the record of how it was estimated."""
+
+    covariance: pd.DataFrame
+    diagnostics: Mapping[str, Any]
+
+
 def risk_model_covariance(
     returns: pd.DataFrame,
     symbols: Iterable[str],
@@ -879,13 +897,32 @@ def risk_model_covariance(
 ) -> pd.DataFrame:
     """Return the labelled covariance a risk-budget constraint is checked with.
 
+    See ``estimate_risk_model``, which also returns the estimation diagnostics.
+    """
+
+    return estimate_risk_model(
+        returns, symbols, risk_model, as_of=as_of, periods_per_year=periods_per_year
+    ).covariance
+
+
+def estimate_risk_model(
+    returns: pd.DataFrame,
+    symbols: Iterable[str],
+    risk_model: RiskModelSpec,
+    *,
+    as_of: Any,
+    periods_per_year: int = 252,
+) -> RiskModelEstimate:
+    """Estimate the covariance for one ``RiskModelSpec`` and record how.
+
     ``returns`` holds adjusted daily returns, one row per session and one column
     per symbol.  The window is the last ``risk_model.lookback`` sessions on or
     before ``as_of``, chosen by date whatever the row order.  Only rows within
     that window with a return for every requested symbol count towards
     ``risk_model.minimum_observations``; incomplete rows are dropped, never
-    replaced by older sessions.  A matrix that is not positive semidefinite is
-    repaired by raising its eigenvalues to a small floor.
+    replaced by older sessions.  A matrix that is not positive definite is
+    repaired by raising its eigenvalues to a small floor.  The diagnostics record
+    the window, the dropped sessions, and whether a repair was applied.
     """
 
     if not isinstance(risk_model, RiskModelSpec):
@@ -941,11 +978,62 @@ def risk_model_covariance(
     covariance = complete.cov().to_numpy(dtype=float) * float(periods_per_year)
     covariance = (covariance + covariance.T) / 2.0
     eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    minimum_before = float(eigenvalues.min())
     floor = max(float(eigenvalues.max()) * 1e-10, 1e-12)
-    if float(eigenvalues.min()) < floor:
+    repaired = minimum_before < floor
+    if repaired:
         covariance = eigenvectors @ np.diag(np.maximum(eigenvalues, floor)) @ eigenvectors.T
         covariance = (covariance + covariance.T) / 2.0
-    return pd.DataFrame(covariance, index=names, columns=names)
+    dropped = window.index.difference(complete.index)
+    diagnostics = {
+        "risk_model": risk_model.to_dict(),
+        "as_of": cutoff.date().isoformat(),
+        "symbols": len(names),
+        "window_start": window.index.min().date().isoformat(),
+        "window_end": window.index.max().date().isoformat(),
+        "window_sessions": int(len(window)),
+        "complete_sessions": int(len(complete)),
+        "dropped_incomplete_sessions": [value.date().isoformat() for value in dropped[:20]],
+        "dropped_incomplete_session_count": int(len(dropped)),
+        "periods_per_year": periods_per_year,
+        "covariance_repaired": repaired,
+        "minimum_eigenvalue_before": minimum_before,
+        "eigenvalue_floor": floor if repaired else None,
+    }
+    return RiskModelEstimate(
+        covariance=pd.DataFrame(covariance, index=names, columns=names),
+        diagnostics=diagnostics,
+    )
+
+
+def _risk_models(constraint_sets: Iterable[PortfolioConstraintSet | None]) -> list[RiskModelSpec]:
+    specs = {
+        constraint.risk_model
+        for constraint_set in constraint_sets
+        if constraint_set is not None
+        for constraint in constraint_set.constraints
+        if isinstance(constraint, RiskBudgetConstraint)
+    }
+    return sorted(specs, key=lambda item: (item.lookback, item.minimum_observations))
+
+
+def estimate_risk_models(
+    constraint_sets: Iterable[PortfolioConstraintSet | None],
+    returns: pd.DataFrame,
+    symbols: Iterable[str],
+    *,
+    as_of: Any,
+    periods_per_year: int = 252,
+) -> dict[RiskModelSpec, RiskModelEstimate]:
+    """Estimate one risk model per distinct ``RiskModelSpec`` used by the given sets."""
+
+    names = list(symbols)
+    return {
+        spec: estimate_risk_model(
+            returns, names, spec, as_of=as_of, periods_per_year=periods_per_year
+        )
+        for spec in _risk_models(constraint_sets)
+    }
 
 
 def risk_model_covariances(
@@ -958,20 +1046,73 @@ def risk_model_covariances(
 ) -> dict[RiskModelSpec, pd.DataFrame]:
     """Build one covariance per distinct ``RiskModelSpec`` used by the given sets."""
 
-    names = list(symbols)
-    specs = {
-        constraint.risk_model
-        for constraint_set in constraint_sets
-        if constraint_set is not None
-        for constraint in constraint_set.constraints
-        if isinstance(constraint, RiskBudgetConstraint)
-    }
     return {
-        spec: risk_model_covariance(
-            returns, names, spec, as_of=as_of, periods_per_year=periods_per_year
-        )
-        for spec in sorted(specs, key=lambda item: (item.lookback, item.minimum_observations))
+        spec: estimate.covariance
+        for spec, estimate in estimate_risk_models(
+            constraint_sets, returns, symbols, as_of=as_of, periods_per_year=periods_per_year
+        ).items()
     }
+
+
+def returns_from_bars(bars: pd.DataFrame, *, field: str = "close") -> pd.DataFrame:
+    """Daily simple returns, one row per session and one column per symbol.
+
+    ``bars`` are runtime bars with ``date``, ``symbol``, and the adjusted
+    ``field``.  A missing price leaves a missing return on that session and the
+    next; nothing is filled.  This is the single definition the core uses.
+    Strategy code gets the same values from
+    ``context.history(field, ...).pct_change(fill_method=None)``; pandas'
+    default ``pct_change()`` pads missing prices and reports a zero return instead.
+    """
+
+    if not isinstance(bars, pd.DataFrame):
+        raise TypeError("bars must be a pandas DataFrame")
+    if bars.empty:
+        return pd.DataFrame()
+    missing = sorted({"date", "symbol", field} - set(bars.columns))
+    if missing:
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_MISSING", f"bars are missing columns needed for returns: {missing}"
+        )
+    frame = bars.loc[:, ["date", "symbol", field]].copy()
+    frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+    frame["symbol"] = frame["symbol"].astype(str).str.strip().str.upper()
+    frame[field] = pd.to_numeric(frame[field], errors="coerce")
+    prices = (
+        frame.dropna(subset=["date"])
+        .drop_duplicates(["date", "symbol"], keep="last")
+        .pivot(index="date", columns="symbol", values=field)
+        .sort_index()
+    )
+    prices = prices.where(prices > 0)
+    return prices.pct_change(fill_method=None).iloc[1:]
+
+
+def unclassified_symbols(
+    constraint_sets: Iterable[PortfolioConstraintSet | None],
+    data: PortfolioConstraintData,
+    symbols: Iterable[str],
+) -> dict[str, list[str]]:
+    """Symbols placed in the reserved unclassified group, by classification.
+
+    Only constraints with ``missing_policy="unclassified_group"`` place a
+    security there; the result lets run records name those securities.
+    """
+
+    requested = sorted({_symbol(symbol) for symbol in symbols})
+    result: dict[str, set[str]] = {}
+    for constraint_set in constraint_sets:
+        if constraint_set is None:
+            continue
+        for constraint in constraint_set.constraints:
+            if constraint.classification is None or constraint.missing_policy != "unclassified_group":
+                continue
+            snapshot = data.classifications.get(constraint.classification)
+            groups = snapshot.groups if snapshot is not None else {}
+            missing = [symbol for symbol in requested if symbol not in groups]
+            if missing:
+                result.setdefault(constraint.classification, set()).update(missing)
+    return {key: sorted(value) for key, value in sorted(result.items())}
 
 
 def _dated_frame(
@@ -1190,6 +1331,36 @@ def constraint_check_record(
     return record
 
 
+# A passing check is "binding" when it lies within this distance of a bound.
+BINDING_SLACK = 1e-4
+
+
+def binding_checks(checks: Iterable[ConstraintCheck], *, limit: int = 20) -> list[dict[str, Any]]:
+    """Passing checks within ``BINDING_SLACK`` of a bound, tightest first.
+
+    These are the limits that shape an allocation: relaxing them could change
+    the weights, while the other checks have room to spare.
+    """
+
+    binding = sorted(
+        (
+            check
+            for check in checks
+            if check.status == "pass" and check.slack is not None and check.slack <= BINDING_SLACK
+        ),
+        key=lambda check: (check.slack, check.layer, check.constraint_id, check.subject),
+    )
+    return [
+        {
+            "layer": check.layer,
+            "constraint_id": check.constraint_id,
+            "subject": check.subject,
+            "slack": check.slack,
+        }
+        for check in binding[:limit]
+    ]
+
+
 def _record_bytes(value: Any) -> int:
     # Measured exactly as PortfolioDecision diagnostics are (model._json_copy),
     # so a record that fits here also fits when stored with a decision.
@@ -1200,6 +1371,7 @@ def _record_bytes(value: Any) -> int:
 
 __all__ = [
     "BENCHMARK_SUM_TOLERANCE",
+    "BINDING_SLACK",
     "CONSTRAINT_KINDS",
     "DEFAULT_TOLERANCE",
     "ERROR_CODES",
@@ -1218,12 +1390,18 @@ __all__ = [
     "PortfolioConstraintError",
     "PortfolioConstraintSet",
     "RiskBudgetConstraint",
+    "RiskModelEstimate",
     "RiskModelSpec",
+    "binding_checks",
     "bound_slack",
     "canonical_json",
     "constraint_check_record",
     "constraint_data_from_frames",
+    "estimate_risk_model",
+    "estimate_risk_models",
+    "returns_from_bars",
     "risk_model_covariance",
     "risk_model_covariances",
+    "unclassified_symbols",
     "validate_constraint_data",
 ]
