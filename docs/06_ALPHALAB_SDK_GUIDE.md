@@ -145,7 +145,7 @@ The SDK also provides explicit portfolio optimization:
 
 ```python
 history = context.history("close", window=121, symbols=signal.selected)
-returns = history.pct_change().dropna()
+returns = history.pct_change(fill_method=None).dropna()
 optimized = optimize_portfolio(
     returns,
     method="risk_parity",  # equal_weight / minimum_variance / hrp / max_sharpe
@@ -268,9 +268,28 @@ RULES = PortfolioConstraintSet(
 @portfolio(id="constrained")
 def constrained(context, signal, state):
     data = context.constraint_data()
-    industries = data.classifications["citics_2019:1"].groups  # symbol -> industry code
-    ...
+    history = context.history("close", window=121, symbols=signal.selected)
+    returns = history.pct_change(fill_method=None).iloc[1:]  # keep missing prices missing
+    optimized = optimize_portfolio(
+        returns,
+        method="minimum_variance",
+        max_weight=0.10,
+        constraints=RULES,
+        constraint_data=data,
+    )
+    return PortfolioDecision(
+        target_weights=optimized.weights,
+        constraints=RULES,
+        constraint_data_version=data.data_version,
+        diagnostics=dict(optimized.diagnostics),
+        state=state,
+    )
 ```
+
+- Pass `constraints` and `constraint_data` together. Every method enforces the rules; `equal_weight` and `hrp` move to the nearest weights that satisfy them. `diagnostics` records every check, the limits the allocation sits on (`binding_constraints`), and how risk models were estimated.
+- Use `pct_change(fill_method=None)`: the core computes risk budgets the same way, and pandas' default fills a missing price with a zero return.
+- If the rules cannot hold together, `PortfolioOptimizationError` has `code="CONSTRAINTS_INFEASIBLE"`, the conflicting rules, and adjustment options such as "raise `tech_cap` to 35%" or "raise `max_turnover` to 10%". Each option suffices alone; nothing is changed automatically. The preview and the failed backtest show them.
+- The core re-checks every target. A target that breaks a project or strategy rule fails the backtest with the failing checks. At execution, a plan that a price limit or suspension would leave further from a rule, or newly in breach, is not booked; the backtest continues and records it under the "组合约束" tab.
 
 - Groups are the provider's industry codes written as strings. The level-1 code table is in section 14.4 of `docs/02_STRATEGY_SDK_V1_CONTRACT.md`; naming codes with constants keeps rules readable.
 - `context.constraint_data()` is available in `@portfolio`. It returns the classifications and benchmark weights known at the decision date, for every input declared in `DATA_REQUIREMENTS`. The core checks targets against the same data.
