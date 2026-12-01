@@ -82,6 +82,9 @@ export function ReportEvidencePanel({ result }: { result: AgentResearchResult })
           {reference.kind === "data_manifest" && reference.status === "verified" && reference.details?.datasets && <p>
             {reference.details.datasets.join(" · ")} · {reference.details.partition_count} {zh ? "个数据分区" : "data partitions"}
           </p>}
+          {reference.kind === "backtest" && reference.details?.total_return != null && <p>
+            {reference.details.start_date} – {reference.details.end_date} · {zh ? "累计收益" : "Total return"} {(reference.details.total_return * 100).toFixed(2)}%
+          </p>}
           {reference.issues?.map(issue => <p key={issue.kind}>{zh
             ? `回测冻结的${issue.kind === "strategy_package" ? "策略" : "验证"}版本为 ${issue.actual_revision ? `v${issue.actual_revision}` : "未知"}，请核对报告的版本引用。`
             : issue.message}</p>)}</div>

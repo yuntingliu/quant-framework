@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,9 @@ from jsonschema import Draft202012Validator
 
 from apps.api.services import report_reference_service
 
+_DRAFT_MARKER = "<!-- alphalab-report-draft -->"
+_REPORT_RECEIPT = re.compile(r"\n?<!-- alphalab-report-v1 ([a-f0-9]{64}) -->\s*\Z")
+_REPORT_DESCRIPTION = "AlphaLab quantitative report"
 _OUTPUT_SCHEMA = Path(__file__).resolve().parents[3] / "integrations/conexus/alphalab-research-agent/workspace-output.schema.json"
 _OUTPUT_NODES = {
     "decisionNotebook": "alphalab-decision-notebook-v1",
@@ -85,14 +89,14 @@ def prepare_workspace_outputs(
             semantic_errors.append("set_focus requires a project, backtest, symbol, or date")
     if semantic_errors:
         return _invalid(list(dict.fromkeys(semantic_errors)))
-    if result["kind"] == "document" and result.get("references"):
+    if result["kind"] == "document" and (result.get("references") or ("references" in result and result.get("projectId"))):
         project_id = result.get("projectId")
         if not project_id:
             return _invalid(["projectId is required when a report contains evidence references"])
         try:
             if reserve_references:
                 reference_validation = report_reference_service.store().reserve(
-                    result["reportId"], request_id, project_id, result["references"]
+                    result["reportId"], request_id, project_id, result["references"], report=result
                 )
             else:
                 reference_validation = report_reference_service.store().validate(
@@ -109,20 +113,15 @@ def prepare_workspace_outputs(
         {"kind": "patch", "node_id": node_id, "set": {"content": content[key], "data": outputs[key]}}
         for key, node_id in _OUTPUT_NODES.items()
     ]
-    if reference_validation:
-        metadata = {
-            key: value
-            for key, value in result.items()
-            if key not in {"version", "requestId", "kind", "reportId", "title", "description", "generatedAt", "columns", "rows", "charts"}
-        }
-        metadata["provenance"] = {
-            "projectId": reference_validation["project_id"],
-            "references": reference_validation["references"],
-        }
+    if reference_validation and reserve_references:
+        receipt = reference_validation["receipt"]
         operations.append({
-            "kind": "patch",
-            "node_id": result["reportId"],
-            "set": {"data": metadata},
+            "kind": "patch", "node_id": result["reportId"],
+            "set": {
+                "description": _REPORT_DESCRIPTION,
+                "contentPatch": {"operation": "replace", "find": _DRAFT_MARKER,
+                                 "replace": f"<!-- alphalab-report-v1 {receipt} -->"},
+            },
         })
     return {
         "status": "succeeded",
@@ -146,6 +145,17 @@ def validate_workspace_delivery(workspace: dict[str, Any]) -> dict[str, Any]:
     """Gate browser delivery even when an Agent bypasses output preparation."""
 
     nodes = {node["id"]: node for node in workspace.get("nodes", [])}
+    for node in nodes.values():
+        if node.get("type") not in {"note", "document"} or node.get("description") != _REPORT_DESCRIPTION:
+            continue
+        values = node.get("values", {})
+        markdown = values.get("content")
+        match = _REPORT_RECEIPT.search(markdown) if isinstance(markdown, str) else None
+        if match:
+            metadata = report_reference_service.store().published_metadata(node["id"], match[1])
+            if metadata:
+                values["data"] = {**(values.get("data") or {}), **metadata}
+                values["content"] = markdown[:match.start()]
     if not all(node_id in nodes for node_id in _OUTPUT_NODES.values()):
         return workspace
     outputs = {key: nodes[node_id].get("values", {}).get("data") for key, node_id in _OUTPUT_NODES.items()}
@@ -163,7 +173,9 @@ def validate_workspace_delivery(workspace: dict[str, Any]) -> dict[str, Any]:
         report = nodes.get(result["reportId"])
         if not report or report.get("type") not in {"note", "document"} or report.get("description") != "AlphaLab quantitative report" or not report.get("values", {}).get("content"):
             prepared = _invalid(["workspaceResult must reference an existing AlphaLab report Document"])
-        elif prepared.get("reference_validation"):
+        elif (report.get("values", {}).get("data") or {}).get("requestId", request_id) != request_id:
+            prepared = _invalid(["A published report belongs to its original request; create a new report draft"])
+        elif prepared.get("reference_validation") and "provenance" not in (report.get("values", {}).get("data") or {}):
             values = report.get("values", {})
             data = dict(values.get("data") or {})
             provenance = dict(data.get("provenance") or {})

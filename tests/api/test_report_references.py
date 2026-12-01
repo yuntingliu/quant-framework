@@ -173,8 +173,19 @@ def test_prepare_outputs_reserves_verified_references(stores, monkeypatch):
     assert result["status"] == "succeeded"
     assert result["reference_validation"]["status"] == "verified"
     assert result["operations"][-1]["node_id"] == "report-1"
-    assert result["operations"][-1]["set"]["data"]["provenance"]["projectId"] == "research"
-    assert result["operations"][-1]["set"]["data"]["sources"] == ["fixture-source"]
+    patch = result["operations"][-1]["set"]
+    assert patch["description"] == "AlphaLab quantitative report"
+    assert patch["contentPatch"]["find"] == "<!-- alphalab-report-draft -->"
+    receipt = result["reference_validation"]["receipt"]
+    assert all(row["status"] == "reserved" for row in store.list_reservations("report-1"))
+    assert store.published_metadata("another-report", receipt) is None
+    node = {"id": "report-1", "type": "note", "description": patch["description"],
+            "values": {"content": "# Momentum\n" + patch["contentPatch"]["replace"]}}
+    validate_workspace_delivery({"nodes": [node]})
+    assert node["values"]["content"] == "# Momentum"
+    assert node["values"]["data"]["sources"] == ["fixture-source"]
+    assert node["values"]["data"]["provenance"]["projectId"] == "research"
+    assert all(row["status"] == "confirmed" for row in store.list_reservations("report-1"))
     assert len(store.list_reservations("report-1")) == 5
 
 
@@ -219,3 +230,20 @@ def test_delivery_links_verified_metadata_without_writing(stores, monkeypatch):
     assert provenance["projectId"] == "research"
     assert len(provenance["references"]) == 5
     assert store.list_reservations("report-1") == []
+
+
+def test_only_committed_receipt_confirms_even_if_preparation_is_retried(stores, monkeypatch):
+    store, saved = stores
+    monkeypatch.setattr(report_reference_service, "store", lambda: store)
+    outputs = output_payload(saved)
+    abandoned = prepare_workspace_outputs("req-1", outputs)["reference_validation"]
+    outputs["workspaceResult"]["references"] = [{"kind": "backtest", "id": "run-1"}]
+    committed = prepare_workspace_outputs("req-1", outputs)["reference_validation"]
+    retried = prepare_workspace_outputs("req-1", outputs)["reference_validation"]
+    assert retried["receipt"] == committed["receipt"] != abandoned["receipt"]
+    for _ in range(2):
+        data = store.published_metadata("report-1", committed["receipt"])
+        assert data["references"] == outputs["workspaceResult"]["references"]
+    rows = store.list_reservations("report-1")
+    assert [row["id"] for row in rows if row["status"] == "confirmed"] == [committed["reservations"][0]["id"]]
+    assert any(row["status"] == "reserved" for row in rows)

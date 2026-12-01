@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS report_reference_reservations (
     created_at TEXT DEFAULT (datetime('now')),
     confirmed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS report_publications (
+    receipt TEXT PRIMARY KEY,
+    report_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    reservations_json TEXT NOT NULL,
+    confirmed INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS idx_report_reference_reservations_report
     ON report_reference_reservations(report_id, status);
 """
@@ -115,13 +123,15 @@ class ReportReferenceStore:
                 elif kind == "backtest":
                     row = alphalab.execute(
                         """SELECT id, strategy_revision, strategy_source_sha256, validation_revision,
-                                  validation_source_sha256, config_yaml, provenance_json
+                                  validation_source_sha256, config_yaml, provenance_json,
+                                  start_date, end_date, n_periods, total_return, max_drawdown
                            FROM backtests WHERE id=? AND strategy_project_id=?""",
                         (reference.get("id"), project_id),
                     ).fetchone()
                     if row:
                         item.update(self._verified(f"Backtest {reference['id']}", row["id"]))
                         item["details"] = {
+                            **{key: row[key] for key in ("start_date", "end_date", "n_periods", "total_return", "max_drawdown")},
                             "strategy_revision": row["strategy_revision"],
                             "validation_revision": row["validation_revision"],
                             "strategy_source_sha256": row["strategy_source_sha256"],
@@ -203,8 +213,9 @@ class ReportReferenceStore:
                 reasons.append({"kind": f"{code_kind}_package", "actual_revision": frozen_revision,
                                 "message": f"Backtest uses {code_kind} revision {actual}, which is not among the matching report references."})
 
-    def reserve(self, report_id: str, request_id: str, project_id: str, references: list[dict[str, Any]]) -> dict[str, Any]:
-        with self._connect(self.alphalab_path) as connection:
+    def reserve(self, report_id: str, request_id: str, project_id: str, references: list[dict[str, Any]],
+                *, report: dict[str, Any] | None = None) -> dict[str, Any]:
+        with closing(self._connect(self.alphalab_path)) as connection, connection:
             connection.executescript(_SCHEMA)
             columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(report_reference_reservations)")
@@ -231,7 +242,40 @@ class ReportReferenceStore:
                 else:
                     reservation_id = row["id"]
                 reservations.append({"id": reservation_id, "kind": reference["kind"], "status": row["status"] if row else "reserved"})
-            return {**validated, "reservations": reservations}
+            result = {**validated, "reservations": reservations}
+            if report is not None:
+                metadata = {**report, "provenance": {"projectId": project_id, "references": validated["references"]}}
+                encoded = json.dumps(metadata, sort_keys=True, ensure_ascii=False)
+                receipt = hashlib.sha256(encoded.encode()).hexdigest()
+                ids = json.dumps([item["id"] for item in reservations])
+                connection.execute(
+                    """INSERT OR IGNORE INTO report_publications
+                       (receipt, report_id, request_id, metadata_json, reservations_json) VALUES (?, ?, ?, ?, ?)""",
+                    (receipt, report_id, request_id, encoded, ids),
+                )
+                result["receipt"] = receipt
+            return result
+
+    def published_metadata(self, report_id: str, receipt: str) -> dict[str, Any] | None:
+        """Reconcile the exact receipt read back from the durable Host Document."""
+        if not self.alphalab_path.is_file():
+            return None
+        with closing(self._connect(self.alphalab_path, readonly=True)) as reader:
+            if not reader.execute("SELECT 1 FROM sqlite_master WHERE name='report_publications'").fetchone():
+                return None
+            row = reader.execute(
+                "SELECT * FROM report_publications WHERE report_id=? AND receipt=?", (report_id, receipt)
+            ).fetchone()
+        if row is None:
+            return None
+        if not row["confirmed"]:
+            with closing(self._connect(self.alphalab_path)) as writer, writer:
+                writer.executemany(
+                    """UPDATE report_reference_reservations SET status='confirmed', confirmed_at=datetime('now')
+                       WHERE id=? AND status='reserved'""", [(key,) for key in json.loads(row["reservations_json"])],
+                )
+                writer.execute("UPDATE report_publications SET confirmed=1 WHERE receipt=?", (receipt,))
+        return json.loads(row["metadata_json"])
 
     def confirm(self, report_id: str, request_id: str) -> None:
         with self._connect(self.alphalab_path) as connection:

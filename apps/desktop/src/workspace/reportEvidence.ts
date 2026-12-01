@@ -23,6 +23,9 @@ export interface ReportReference {
     validation_revision?: number
     strategy_source_sha256?: string
     validation_source_sha256?: string
+    start_date?: string | null
+    end_date?: string | null
+    total_return?: number | null
     config_yaml?: string
   }
 }
