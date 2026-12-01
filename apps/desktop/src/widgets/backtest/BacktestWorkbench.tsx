@@ -3,6 +3,8 @@ import { CheckCircle2, Code2, Database, History, Play, RefreshCw, Save, ShieldCh
 
 import { CumulativeReturnsChart, DrawdownChart } from "@/components/charts"
 import { PythonEditor } from "@/components/python"
+import { ConstraintFailurePanel, ConstraintRunPanel } from "@/components/shared/PortfolioConstraints"
+import { constraintFailure } from "@/lib/portfolioConstraints"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useStrategySdk } from "@/contexts/StrategySdkContext"
@@ -17,6 +19,8 @@ import {
   type BacktestRobustness,
   type BacktestSignalDiagnostics,
   type BacktestValidation,
+  type ConstraintEventRow,
+  type PortfolioConstraintRunSummary,
 } from "@/lib/api"
 import { Widget } from "@/widgets/Widget"
 import { BacktestCompareWidget } from "./BacktestCompare"
@@ -45,7 +49,7 @@ interface ValidationWorkspace {
   editable: boolean
   inspection: { entrypoints: ValidationEntrypoint[] }
 }
-type ValidationTab = "performance" | "signals" | "attribution" | "validation" | "robustness" | "history" | "compare"
+type ValidationTab = "performance" | "signals" | "attribution" | "validation" | "constraints" | "robustness" | "history" | "compare"
 
 const PARAMETER_LABELS: Record<string, string> = {
   periods_per_year: "年化周期",
@@ -109,6 +113,8 @@ export function ValidationWorkbenchWidget() {
   const [attribution, setAttribution] = useState<BacktestAttribution | null>(null)
   const [robustness, setRobustness] = useState<BacktestRobustness | null>(null)
   const [frozenValidation, setFrozenValidation] = useState<BacktestValidation | null>(null)
+  const [constraintSummary, setConstraintSummary] = useState<PortfolioConstraintRunSummary | null>(null)
+  const [constraintRows, setConstraintRows] = useState<ConstraintEventRow[]>([])
   const [busy, setBusy] = useState(false)
   const [loadingResult, setLoadingResult] = useState(false)
   const [error, setError] = useState("")
@@ -198,6 +204,7 @@ export function ValidationWorkbenchWidget() {
   const currentRunId = runs.find((run) => run.id === selectedBacktest && (run.project_id || run.strategy_id) === projectId)?.id
   useEffect(() => {
     setAnalysis(null); setSignals(null); setAttribution(null); setRobustness(null); setFrozenValidation(null)
+    setConstraintSummary(null); setConstraintRows([])
     if (!currentRunId) {
       setLoadingResult(false)
       return
@@ -210,7 +217,9 @@ export function ValidationWorkbenchWidget() {
       api.get<BacktestAttribution>(`/backtests/${currentRunId}/attribution`),
       api.get<BacktestRobustness>(`/backtests/${currentRunId}/robustness`),
       api.get<BacktestValidation>(`/backtests/${currentRunId}/validation`),
-    ]).then(([analysisResult, signalResult, attributionResult, robustnessResult, validationResult]) => {
+      api.get<{ portfolio_constraints?: PortfolioConstraintRunSummary | null }>(`/backtests/${currentRunId}/summary`),
+      api.get<{ rows: ConstraintEventRow[] }>(`/backtests/${currentRunId}/events?kind=constraints&limit=100`),
+    ]).then(([analysisResult, signalResult, attributionResult, robustnessResult, validationResult, summaryResult, constraintResult]) => {
       if (!current) return
       if (analysisResult.status === "rejected") {
         setError(analysisResult.reason instanceof Error ? analysisResult.reason.message : String(analysisResult.reason))
@@ -220,6 +229,8 @@ export function ValidationWorkbenchWidget() {
       setAttribution(attributionResult.status === "fulfilled" ? attributionResult.value : null)
       setRobustness(robustnessResult.status === "fulfilled" ? robustnessResult.value : null)
       setFrozenValidation(validationResult.status === "fulfilled" ? validationResult.value : null)
+      setConstraintSummary(summaryResult.status === "fulfilled" ? summaryResult.value.portfolio_constraints ?? null : null)
+      setConstraintRows(constraintResult.status === "fulfilled" ? constraintResult.value.rows : [])
     }).finally(() => { if (current) setLoadingResult(false) })
     return () => { current = false }
   }, [currentRunId])
@@ -458,6 +469,7 @@ export function ValidationWorkbenchWidget() {
           <span className="backtest-job-state">{({ queued: "排队中", running: "运行中", succeeded: "已完成", failed: "失败", interrupted: "已中断" })[job.status]}</span>
           {job.result_id ? <button type="button" onClick={() => { setSelectedBacktest(job.result_id); setTab("performance"); resultsSection.current?.scrollIntoView({ block: "start", behavior: "smooth" }) }}>查看结果</button> : <span />}
           {job.error_summary ? <p>{job.error_summary}</p> : null}
+          {constraintFailure(job.error_details) ? <ConstraintFailurePanel failure={constraintFailure(job.error_details)!} /> : null}
         </div>)}</div>
       </section> : null}
       {error ? <div className="workbench-message error">{error}</div> : null}
@@ -472,7 +484,7 @@ export function ValidationWorkbenchWidget() {
       <div className="workbench-tabs" role="tablist" aria-label="验证结果视图">
         {([
           ["performance", "收益与回撤"], ["signals", "信号诊断"], ["attribution", "Alpha/Beta 归因"],
-          ["validation", "风险与证据"], ["robustness", "稳健性"], ["compare", "策略对比"], ["history", "历史 Run"],
+          ["validation", "风险与证据"], ["constraints", "组合约束"], ["robustness", "稳健性"], ["compare", "策略对比"], ["history", "历史 Run"],
         ] as Array<[ValidationTab, string]>).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </div>
 
@@ -508,6 +520,10 @@ export function ValidationWorkbenchWidget() {
 
       {!loadingResult && tab === "validation" ? <div className="workbench-body">
         {frozenValidation ? <FrozenValidationPanels value={frozenValidation} /> : <div className="analytics-empty">该 Run 没有冻结的验证输出。</div>}
+      </div> : null}
+
+      {!loadingResult && tab === "constraints" ? <div className="workbench-body">
+        {constraintSummary ? <ConstraintRunPanel summary={constraintSummary} rows={constraintRows} /> : <div className="analytics-empty">该 Run 没有组合约束记录（项目和策略都未声明约束）。</div>}
       </div> : null}
 
       {!loadingResult && tab === "robustness" ? <div className="workbench-body">

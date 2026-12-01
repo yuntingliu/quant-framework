@@ -18,6 +18,7 @@ import pandas as pd
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from alphalab.sdk import v1 as public_sdk
+from alphalab.sdk.v1.constraints import PortfolioConstraintError
 from alphalab.sdk.v1.decorators import Registration
 from alphalab.sdk.v1.model import (
     CalendarView,
@@ -40,6 +41,13 @@ from alphalab.sdk.v1.model import (
     schedule_is_due,
     state_after,
 )
+from alphalab.sdk.v1.research import PortfolioOptimizationError
+from alphalab.strategy.portfolio_constraints import (
+    ConstraintInputs,
+    PortfolioConstraintViolation,
+    project_constraint_set,
+    target_constraint_evidence,
+)
 from alphalab.strategy.source import SourceInspection, inspect_strategy_source
 
 MAX_LOG_CHARS = 20_000
@@ -57,6 +65,7 @@ class SdkRuntimeError(ValueError):
         source_sha256: str | None = None,
         committed: bool = False,
         traceback_text: str | None = None,
+        details: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.phase = phase
@@ -66,6 +75,8 @@ class SdkRuntimeError(ValueError):
         self.source_sha256 = source_sha256
         self.committed = committed
         self.traceback_text = traceback_text
+        # Structured, JSON-ready diagnostics, e.g. a constraint violation record.
+        self.details = dict(details) if details else None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -77,6 +88,7 @@ class SdkRuntimeError(ValueError):
             "source_sha256": self.source_sha256,
             "committed": self.committed,
             "traceback": self.traceback_text,
+            "details": self.details,
         }
 
 
@@ -373,6 +385,11 @@ def _prepare_configured_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
         and not instruments["symbol"].duplicated().any()
     ):
         prepared["_instrument_index"] = instruments.set_index("symbol", drop=False)
+    prepared["_constraint_inputs"] = ConstraintInputs(
+        daily_factors=prepared.get("daily_factors"),
+        index_components=prepared.get("index_components"),
+        bars=prepared.get("bars"),
+    )
     sessions = prepared.get("sessions") or ()
     if not isinstance(sessions, CalendarView):
         prepared["sessions"] = CalendarView(
@@ -582,6 +599,7 @@ def _evaluate_event(
     signal_result: SignalResult | None = None
     decision = _decision_from_payload(payload.get("last_decision"))
     decision_changed = False
+    constraint_evidence: dict[str, Any] | None = None
 
     if due:
         try:
@@ -617,7 +635,7 @@ def _evaluate_event(
         except Exception as exc:
             raise _entrypoint_error(exc, portfolio_item, event, contexts[PortfolioContext]) from exc
         decision = _coerce_decision(raw_decision)
-        _validate_decision(decision, active_symbols, payload.get("limits") or {})
+        constraint_evidence = _validate_decision(decision, active_symbols, payload)
         working = State(state_after(working, decision.state))
         invoked.append(portfolio_item.registration.id)
         decision_changed = True
@@ -632,6 +650,7 @@ def _evaluate_event(
                 policy=None,
                 due=True,
                 decision_changed=True,
+                constraint_evidence=constraint_evidence,
             )
 
     handler = strategy.event_handlers.get(event)
@@ -643,7 +662,7 @@ def _evaluate_event(
         invoked.append(handler.registration.id)
         if raw_override is not None:
             decision = _coerce_decision(raw_override)
-            _validate_decision(decision, active_symbols, payload.get("limits") or {})
+            constraint_evidence = _validate_decision(decision, active_symbols, payload)
             working = State(state_after(working, decision.state))
             decision_changed = True
 
@@ -668,7 +687,7 @@ def _evaluate_event(
         invoked.append(decision_handler.registration.id)
         if raw_override is not None:
             decision = _coerce_decision(raw_override)
-            _validate_decision(decision, active_symbols, payload.get("limits") or {})
+            constraint_evidence = _validate_decision(decision, active_symbols, payload)
             working = State(state_after(working, decision.state))
 
     policy: ExecutionPolicy | None = None
@@ -701,6 +720,7 @@ def _evaluate_event(
         policy=policy,
         due=due,
         decision_changed=decision_changed,
+        constraint_evidence=constraint_evidence,
     )
 
 
@@ -929,8 +949,11 @@ def _validate_signal(result: SignalResult, active_symbols: tuple[str, ...]) -> N
 def _validate_decision(
     decision: PortfolioDecision,
     active_symbols: tuple[str, ...],
-    limits: Mapping[str, Any],
-) -> None:
+    payload: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Validate a decision against core limits; return its constraint evidence."""
+
+    limits = payload.get("limits") or {}
     unknown = sorted(set(decision.target_weights) - set(active_symbols))
     if unknown:
         raise SdkRuntimeError(
@@ -948,6 +971,35 @@ def _validate_decision(
         raise SdkRuntimeError(
             f"target gross exposure {gross:g} exceeds {gross_limit:g}", phase="output"
         )
+    as_of = payload.get("as_of")
+    supplied = payload.get("constraint_data")
+    inputs = payload.get("_constraint_inputs")
+    if supplied is not None:
+        inputs = ConstraintInputs.supplied(supplied, payload.get("constraint_covariances"))
+    elif not isinstance(inputs, ConstraintInputs) and payload.get("bars") is not None:
+        # One-shot operations (save-time probes) are not configured first;
+        # build the inputs from the same frames the contexts receive.
+        inputs = ConstraintInputs(
+            daily_factors=payload.get("daily_factors"),
+            index_components=payload.get("index_components"),
+            bars=payload.get("bars"),
+        )
+    try:
+        return target_constraint_evidence(
+            decision,
+            project_constraints=project_constraint_set(limits),
+            inputs=inputs if isinstance(inputs, ConstraintInputs) else None,
+            as_of=as_of,
+        )
+    except (PortfolioConstraintViolation, PortfolioConstraintError) as exc:
+        raise SdkRuntimeError(
+            str(exc),
+            phase="output",
+            as_of=str(as_of),
+            details={**exc.to_dict(), "stage": "target", "as_of": str(as_of)[:10]},
+        ) from exc
+    except (ValueError, TypeError) as exc:
+        raise SdkRuntimeError(str(exc), phase="output", as_of=str(as_of)) from exc
 
 
 def _coerce_universe(value: Any) -> UniverseResult:
@@ -986,12 +1038,20 @@ def _decision_from_payload(value: Any) -> PortfolioDecision | None:
     if value is None or isinstance(value, PortfolioDecision):
         return value
     if isinstance(value, Mapping):
-        return PortfolioDecision(
+        decision = PortfolioDecision(
             target_weights=value.get("target_weights") or {},
             state=value.get("state"),
             reason=value.get("reason"),
             diagnostics=value.get("diagnostics"),
+            constraints=value.get("constraints"),
+            constraint_data_version=value.get("constraint_data_version"),
         )
+        if (
+            "constraint_set_sha256" in value
+            and value["constraint_set_sha256"] != decision.constraint_set_sha256
+        ):
+            raise SdkRuntimeError("last_decision constraint set hash does not match", phase="input")
+        return decision
     raise SdkRuntimeError("last_decision is invalid", phase="input")
 
 
@@ -1024,8 +1084,10 @@ def _event_payload(
     policy: ExecutionPolicy | None,
     due: bool,
     decision_changed: bool,
+    constraint_evidence: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
+        "portfolio_constraints": dict(constraint_evidence) if constraint_evidence else None,
         "event": context.event.value,
         "as_of": str(context.as_of),
         "universe": list(active_symbols),
@@ -1057,6 +1119,9 @@ def _decision_payload(value: PortfolioDecision | None) -> dict[str, Any] | None:
         "target_weights": dict(value.target_weights),
         "reason": value.reason,
         "diagnostics": value.diagnostics,
+        "constraints": value.constraints.to_dict() if value.constraints is not None else None,
+        "constraint_set_sha256": value.constraint_set_sha256,
+        "constraint_data_version": value.constraint_data_version,
     }
 
 
@@ -1105,6 +1170,9 @@ def _entrypoint_error(
 ) -> SdkRuntimeError:
     if isinstance(exc, SdkRuntimeError):
         return exc
+    details = None
+    if isinstance(exc, (PortfolioOptimizationError, PortfolioConstraintError)):
+        details = {**exc.to_dict(), "stage": "optimizer", "as_of": str(context.as_of)}
     return SdkRuntimeError(
         f"{type(exc).__name__}: {exc}",
         phase="execute",
@@ -1112,6 +1180,7 @@ def _entrypoint_error(
         event=event.value,
         as_of=str(context.as_of),
         traceback_text=_bounded(traceback.format_exc()),
+        details=details,
     )
 
 
@@ -1145,6 +1214,7 @@ def _error_from_response(response: Mapping[str, Any], source_sha256: str) -> Sdk
         event=error.get("event"),
         as_of=error.get("as_of"),
         source_sha256=source_sha256,
+        details=error.get("details") if isinstance(error.get("details"), Mapping) else None,
         committed=bool(error.get("committed", False)),
         traceback_text=error.get("traceback"),
     )

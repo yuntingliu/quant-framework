@@ -21,7 +21,9 @@ import { PythonEditor } from "@/components/python"
 import { ProjectStrategies } from "./ProjectStrategies"
 import { useStrategySdk, type SdkEntrypoint, type SdkParameter } from "@/contexts/StrategySdkContext"
 import { useConfirm } from "@/hooks/useConfirm"
-import { api } from "@/lib/api"
+import { ConstraintEvidencePanel, ConstraintFailurePanel } from "@/components/shared/PortfolioConstraints"
+import { constraintFailure } from "@/lib/portfolioConstraints"
+import { ApiError, api, type ConstraintEvidence, type ConstraintFailure } from "@/lib/api"
 import { Widget } from "@/widgets/Widget"
 
 type StageId = "selection" | "allocation" | "risk" | "execution"
@@ -342,6 +344,7 @@ function PreviewPanel({ preview }: { preview: Record<string, unknown> | null }) 
         <section><header><strong>目标仓位</strong><Badge variant="outline">{weighted.length} 个持仓</Badge></header>{weighted.length ? <div className="strategy-weight-bars">{weighted.map(([symbol, weight]) => <div key={symbol}><span><code>{symbol}</code><strong>{(weight * 100).toFixed(2)}%</strong></span><i><b style={{ width: `${Math.min(100, Math.max(0, weight * 100))}%` }} /></i></div>)}</div> : <div className="analytics-empty">继续预览仓位或成交阶段后显示目标权重。</div>}</section>
       </div>
       <section className="strategy-preview-policy"><header><strong>成交与调用链</strong><span>{invoked.join(" → ") || "—"}</span></header><div>{Object.entries(policy).length ? Object.entries(policy).map(([key, value]) => <div key={key}><span>{PARAMETER_LABELS[key] || key.replace(/_/g, " ")}</span><strong>{typeof value === "number" && key.includes("rate") ? `${(value * 100).toFixed(3)}%` : String(value)}</strong></div>) : <div><span>执行策略</span><strong>当前预览阶段尚未调用</strong></div>}</div></section>
+      {result.portfolio_constraints ? <ConstraintEvidencePanel evidence={result.portfolio_constraints as ConstraintEvidence} /> : null}
       {Object.keys(asRecord(result.state)).length ? <details className="strategy-technical-details"><summary>查看策略 State</summary><pre>{JSON.stringify(result.state, null, 2)}</pre></details> : null}
     </div>
   )
@@ -360,6 +363,7 @@ export function StrategyWorkbenchWidget() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [preview, setPreview] = useState<Record<string, unknown> | null>(null)
+  const [previewFailure, setPreviewFailure] = useState<ConstraintFailure | null>(null)
   const splitPane = useRef<HTMLDivElement>(null)
 
   const strategyEntrypoints = useMemo(
@@ -385,7 +389,7 @@ export function StrategyWorkbenchWidget() {
   )
 
   useEffect(() => setSource(project?.strategy_source ?? ""), [project?.id, project?.strategy_id, project?.strategy_source, project?.draft_source_sha256])
-  useEffect(() => setPreview(null), [project?.id, project?.strategy_id, project?.current_revision, project?.draft_source_sha256])
+  useEffect(() => { setPreview(null); setPreviewFailure(null) }, [project?.id, project?.strategy_id, project?.current_revision, project?.draft_source_sha256])
   useEffect(() => {
     if (!projectId || !visualDirty || !visualDraft.valid) {
       setSourcePreview(null)
@@ -467,10 +471,15 @@ export function StrategyWorkbenchWidget() {
     if (!project || hasUnsavedChanges) return
     const previewLabel = operation === "signal" ? "预览本期选股" : operation === "portfolio" ? "预览目标仓位" : "预览完整策略"
     if (!await confirm({ title: previewLabel, description: "将运行当前已保存策略。本机 Python 不是安全沙箱。", confirmText: "运行预览" })) return
-    setBusy(true); setError("")
+    setBusy(true); setError(""); setPreviewFailure(null)
     try {
       setPreview(await api.post<Record<string, unknown>>(sdk.strategyUrl(`/preview`), { operation, profile: project.profile, revision: project.current_revision, confirm_python_execution: true }))
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    } catch (reason) {
+      // Constraint violations and optimizer failures carry structured details.
+      const failure = reason instanceof ApiError ? constraintFailure(asRecord(reason.detail).details) : null
+      if (failure) { setPreview(null); setPreviewFailure(failure) }
+      setError(reason instanceof Error ? reason.message : String(reason))
+    }
     finally { setBusy(false) }
   }
 
@@ -565,6 +574,7 @@ export function StrategyWorkbenchWidget() {
             {view === "preview" ? <div className="strategy-preview-view">
                 <div className="strategy-preview-toolbar"><div><Play size={17} /><strong>策略预览</strong></div><div className="strategy-preview-actions"><Button variant="outline" disabled={busy || hasUnsavedChanges} onClick={() => void runPreview("signal")}>预览选股</Button><Button variant="outline" disabled={busy || hasUnsavedChanges} onClick={() => void runPreview("portfolio")}>预览仓位</Button><Button disabled={busy || hasUnsavedChanges} onClick={() => void runPreview("execution")}><Play />{busy ? "运行中" : "预览完整策略"}</Button></div></div>
                 {hasUnsavedChanges ? <div className="workbench-message warning">请先保存代码，再运行预览。</div> : null}
+                {previewFailure ? <ConstraintFailurePanel failure={previewFailure} /> : null}
                 <PreviewPanel preview={preview} />
               </div> : null}
           </div>

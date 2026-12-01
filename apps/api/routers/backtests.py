@@ -159,7 +159,7 @@ def backtest_summary(backtest_id: str) -> dict:
 @router.get("/{backtest_id}/events")
 def backtest_events(
     backtest_id: str,
-    kind: Literal["executions", "events"] = "events",
+    kind: Literal["executions", "events", "constraints"] = "events",
     offset: int = 0,
     limit: int = 50,
 ) -> dict:

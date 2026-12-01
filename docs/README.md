@@ -13,6 +13,7 @@
 
 - [Architecture](01_ARCHITECTURE.md): module responsibilities, workbenches, and execution flow.
 - [Strategy SDK contract](02_STRATEGY_SDK_V1_CONTRACT.md): events, schedules, inputs, outputs, and backtest rules.
+- [Portfolio constraints architecture](13_PORTFOLIO_CONSTRAINTS.md) ([简体中文](13_PORTFOLIO_CONSTRAINTS.zh-CN.md)): sector, benchmark, and risk-budget constraints from data to optimizer, core checks, records, and workbenches.
 - [Data SDK contract](05_DATA_SDK_V1_CONTRACT.md): custom providers and the DataEngine interface.
 - [Development guide](03_DEVELOPMENT_GUIDE.md): code placement, frontend/backend contracts, and checks.
 - [Testing guide](guides/testing.md): test groups and common commands.
