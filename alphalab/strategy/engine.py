@@ -1235,6 +1235,21 @@ def _queue_decision(
     return pending_open, item
 
 
+def _execution_event_names(audit: Mapping[str, Any]) -> list[str]:
+    """SDK events an execution audit triggers: ``fill`` and/or ``rejection``."""
+
+    events: list[str] = []
+    if float(audit.get("traded_weight", 0.0)) > 1e-12:
+        events.append("fill")
+    if (
+        float(audit.get("traded_weight", 0.0)) <= 1e-12
+        or audit.get("constrained_symbols")
+        or audit.get("missing_amount_symbols")
+    ):
+        events.append("rejection")
+    return events
+
+
 def _dispatch_execution_events(
     session: SdkExecutionSession,
     project: Mapping[str, Any],
@@ -1253,18 +1268,9 @@ def _dispatch_execution_events(
     pending_open: dict[str, Any] | None,
     pending_close: dict[str, Any] | None,
 ) -> tuple[dict[str, Any], Mapping[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
-    events: list[str] = []
-    if float(audit.get("traded_weight", 0.0)) > 1e-12:
-        events.append("fill")
-    if (
-        float(audit.get("traded_weight", 0.0)) <= 1e-12
-        or audit.get("constrained_symbols")
-        or audit.get("missing_amount_symbols")
-    ):
-        events.append("rejection")
     next_state = dict(state)
     next_last = last_decision
-    for event in events:
+    for event in _execution_event_names(audit):
         if not _event_needed(manifest, event, as_of, sessions):
             continue
         next_state, next_last, followup = _run_event(
@@ -1484,7 +1490,22 @@ def _execute_target(
         }
         executed = dict(current)
         successful_trade_count = 0
-        audit = {**audit, "total_cost": 0.0}
+        # Nothing traded: clear every quantity that described the unbooked plan,
+        # so the strategy receives a rejection (not a fill) and turnover/cost
+        # reports do not count it.
+        audit = {
+            **audit,
+            "turnover": 0.0,
+            "traded_weight": 0.0,
+            "fixed_cost": 0.0,
+            "impact_cost": 0.0,
+            "total_cost": 0.0,
+            "executed_count": len(executed),
+            "constrained_symbols": sorted(
+                set(audit.get("constrained_symbols") or ())
+                | rejection_symbols["portfolio_constraint"]
+            ),
+        }
         next_values = {symbol: float(value) for symbol, value in asset_values.items()}
         next_cash = float(cash_value)
     next_entries = dict(entry_prices)

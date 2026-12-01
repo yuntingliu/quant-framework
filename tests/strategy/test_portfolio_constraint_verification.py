@@ -13,7 +13,7 @@ from alphalab.sdk.v1 import (
     RiskBudgetConstraint,
     RiskModelSpec,
 )
-from alphalab.strategy.engine import _execute_target
+from alphalab.strategy.engine import _execute_target, _execution_event_names
 from alphalab.strategy.portfolio_constraints import (
     PortfolioConstraintViolation,
     verify_planned_portfolio_constraints,
@@ -276,6 +276,51 @@ def test_execution_blocks_a_plan_that_cannot_reduce_existing_violation(
             event="session_open",
             execution_data_fill=False,
         )
+
+
+def test_blocked_plan_reports_no_trades_turnover_or_costs(three_asset_constraint_case) -> None:
+    case = three_asset_constraint_case
+    date = pd.Timestamp(case["as_of"])
+    liquid = {"open": 10.0, "close": 10.0, "volume": 1_000_000.0, "amount": 10_000_000.0}
+    rows = pd.DataFrame(
+        [
+            {"date": date, "symbol": "AAA", "open": 10.0, "close": 10.0, "volume": 0.0, "amount": 0.0},
+            {"date": date, "symbol": "BBB", **liquid},
+        ]
+    )
+    # TECH holds 55% (AAA) under a 60% cap with 45% cash. The target rotates AAA
+    # into BBB, both TECH, so TECH stays at 55%. AAA cannot be sold, but BBB can
+    # be bought with cash: booked, TECH would reach 100%, so the plan is blocked.
+    values, cash, entries, audit = _execute_target(
+        {
+            "decision": {"target_weights": {"BBB": 0.55}},
+            "policy": {"max_participation_rate": 1.0, "commission_rate": 0.001},
+        },
+        {"AAA": 550_000.0},
+        450_000.0,
+        {"AAA": 9.0},
+        rows,
+        1_000_000.0,
+        field="open",
+        project={"settings": {"portfolio_constraints": _cap(0.6).to_dict()}},
+        strict_execution_data=False,
+        session=None,
+        as_of=date,
+        event="session_open",
+        execution_data_fill=False,
+        constraint_data=case["data"].to_dict(),
+    )
+
+    assert audit["plan_blocked"] is True
+    assert (values, cash, entries) == ({"AAA": 550_000.0}, 450_000.0, {"AAA": 9.0})
+    # Without the block the BBB purchase would trade about 45% of NAV; none of
+    # that may be reported as turnover, cost, or a fill.
+    for field in ("turnover", "traded_weight", "fixed_cost", "impact_cost", "total_cost"):
+        assert audit[field] == 0.0, field
+    assert audit["executed_count"] == 1
+    assert audit["successful_trade_count"] == 0
+    assert audit["rejection_symbols"]["portfolio_constraint"] == ["AAA", "BBB"]
+    assert _execution_event_names(audit) == ["rejection"]
 
 
 def test_execution_books_a_plan_that_improves_existing_violation(
