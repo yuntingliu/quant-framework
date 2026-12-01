@@ -263,23 +263,45 @@ def test_optimizer_accepts_constraints_only_as_a_validated_pair() -> None:
         optimize_portfolio(method="equal_weight", symbols=["A", "B"], constraint_data=data)
 
 
-def test_all_optimizer_methods_return_constraint_compliant_weights() -> None:
+@pytest.mark.parametrize(
+    "method", ["equal_weight", "minimum_variance", "risk_parity", "hrp", "max_sharpe"]
+)
+def test_all_optimizer_methods_return_constraint_compliant_weights(method: str) -> None:
+    # All three families at once; the single-family binding cases are below.
     constraint_set, data = _constraint_inputs()
-    for method in ("equal_weight", "minimum_variance", "risk_parity", "hrp", "max_sharpe"):
-        arguments = {
-            "method": method,
-            "max_weight": 0.60,
-            "minimum_observations": 60,
-            "constraints": constraint_set,
-            "constraint_data": data,
-        }
-        if method == "max_sharpe":
-            arguments["expected_returns"] = {"A": 0.15, "B": 0.12, "C": 0.09, "D": 0.07}
-        result = optimize_portfolio(_returns(), **arguments)
-        checks = result.diagnostics["constraint_checks"]["checks"]
-        assert checks
-        assert all(check["status"] == "pass" for check in checks)
-        assert sum(result.weights.values()) == pytest.approx(1.0)
+    arguments = {
+        "method": method,
+        "max_weight": 0.60,
+        "minimum_observations": 60,
+        "constraints": constraint_set,
+        "constraint_data": data,
+    }
+    if method == "max_sharpe":
+        arguments["expected_returns"] = {"A": 0.15, "B": 0.12, "C": 0.09, "D": 0.07}
+    result = optimize_portfolio(_returns(), **arguments)
+    weights = result.weights
+    checks = result.diagnostics["constraint_checks"]["checks"]
+
+    # Every declared rule and subject was checked, against these exact inputs.
+    assert {(check["constraint_id"], check["subject"]) for check in checks} == {
+        ("tech_cap", "TECH"),
+        ("tech_risk", "TECH"),
+        *(("active_weight", symbol) for symbol in "ABCD"),
+    }
+    assert all(check["status"] == "pass" for check in checks)
+    assert {check["data_version"] for check in checks} == {data.data_version}
+    assert {check["constraint_set_sha256"] for check in checks} == {
+        constraint_set.constraint_set_sha256
+    }
+    # Recompute the linear limits independently of the reported checks.
+    assert sum(weights.values()) == pytest.approx(1.0)
+    assert weights.get("A", 0.0) + weights.get("B", 0.0) <= 0.55 + 1e-6
+    assert all(abs(weights.get(symbol, 0.0) - 0.25) <= 0.50 + 1e-6 for symbol in "ABCD")
+    assert result.diagnostics["risk_models"][0]["window_end"] == "2026-06-30"
+
+
+def _binding_ids(result) -> set[str]:
+    return {item["constraint_id"] for item in result.diagnostics["binding_constraints"]}
 
 
 def test_equal_weight_projects_to_a_binding_group_constraint() -> None:
@@ -291,8 +313,10 @@ def test_equal_weight_projects_to_a_binding_group_constraint() -> None:
         constraints=constraint_set,
         constraint_data=data,
     )
-    assert result.weights.get("A", 0.0) + result.weights.get("B", 0.0) <= 0.25 + 1e-8
+    # Equal weight would put 50% in TECH; the projection stops exactly at the cap.
+    assert result.weights.get("A", 0.0) + result.weights.get("B", 0.0) == pytest.approx(0.25, abs=1e-7)
     assert all(check["status"] == "pass" for check in result.diagnostics["constraint_checks"]["checks"])
+    assert _binding_ids(result) == {"tech_cap"}
 
 
 def test_equal_weight_projects_to_a_binding_risk_budget() -> None:
@@ -309,6 +333,7 @@ def test_equal_weight_projects_to_a_binding_risk_budget() -> None:
     )
     assert risk_check["actual"] == pytest.approx(0.30, abs=1e-7)
     assert risk_check["status"] == "pass"
+    assert _binding_ids(result) == {"tech_risk"}
 
 
 def test_equal_weight_projects_to_a_binding_benchmark_deviation() -> None:
@@ -328,12 +353,16 @@ def test_equal_weight_projects_to_a_binding_benchmark_deviation() -> None:
     ]
     assert all(abs(check["actual"]) <= 0.10 + 1e-8 for check in checks)
     assert any(abs(check["actual"]) == pytest.approx(0.10, abs=1e-7) for check in checks)
+    assert _binding_ids(result) == {"active_weight"}
 
 
 def test_constraint_enforcement_respects_turnover_and_reports_infeasibility() -> None:
+    # TECH (A+B) holds 80% against a 55% cap, but turnover 0.01 lets the book
+    # move only one point: TECH can reach 79% at best, and selling down to 55%
+    # needs turnover 0.25. Either relaxation alone is enough.
     constraint_set, data = _constraint_inputs()
     current = {"A": 0.4, "B": 0.4, "C": 0.1, "D": 0.1}
-    with pytest.raises(PortfolioOptimizationError, match="optimization did not converge|infeasible"):
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
         optimize_portfolio(
             _returns(),
             method="minimum_variance",
@@ -344,6 +373,14 @@ def test_constraint_enforcement_respects_turnover_and_reports_infeasibility() ->
             constraints=constraint_set,
             constraint_data=data,
         )
+
+    error = excinfo.value
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert set(error.conflicting_constraints) == {"tech_cap", "max_turnover"}
+    suggested = {item["constraint_id"]: item["suggested"] for item in error.suggestions}
+    assert suggested == pytest.approx({"tech_cap": 0.79, "max_turnover": 0.25})
+    # The limits themselves are untouched: suggestions are advice only.
+    assert constraint_set.constraints[0].upper == 0.55
 
 
 def test_constraint_covariance_uses_only_returns_available_on_decision_date() -> None:
@@ -363,11 +400,15 @@ def test_constraint_covariance_uses_only_returns_available_on_decision_date() ->
     with_future_rows = optimize_portfolio(pd.concat([historical, future]), **arguments)
     assert with_future_rows.weights == pytest.approx(baseline.weights)
     assert with_future_rows.diagnostics["constraint_checks"] == baseline.diagnostics["constraint_checks"]
+    # The risk window ends on the decision date, not on the last row supplied.
+    window = with_future_rows.diagnostics["risk_models"][0]
+    assert window["window_end"] == "2026-06-30"
+    assert window["window_sessions"] == 90
 
 
 def test_constraint_aware_covariance_requires_dated_returns() -> None:
     constraint_set, data = _constraint_inputs()
-    with pytest.raises(PortfolioConstraintError, match="requires returns with a date index"):
+    with pytest.raises(PortfolioConstraintError, match="requires returns with a date index") as excinfo:
         optimize_portfolio(
             _returns().reset_index(drop=True),
             method="minimum_variance",
@@ -375,6 +416,7 @@ def test_constraint_aware_covariance_requires_dated_returns() -> None:
             constraints=constraint_set,
             constraint_data=data,
         )
+    assert excinfo.value.code == "CONSTRAINT_DATA_INVALID"
 
 
 # --- Issue #19 B4/B5: constraint enforcement and structured optimizer diagnostics ---
