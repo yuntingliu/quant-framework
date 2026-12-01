@@ -224,24 +224,40 @@ def test_execution_blocks_a_plan_that_cannot_reduce_existing_violation(
         "decision": {"target_weights": {"AAA": 0.6, "CCC": 0.4}},
         "policy": {"max_participation_rate": 1.0},
     }
-    with pytest.raises(PortfolioConstraintViolation):
-        _execute_target(
-            pending,
-            holdings,
-            0.0,
-            {},
-            rows,
-            1_000_000.0,
-            field="open",
-            project={"settings": {"portfolio_constraints": _cap(0.6).to_dict()}},
-            strict_execution_data=False,
-            session=None,
-            as_of=date,
-            event="session_open",
-            execution_data_fill=False,
-            constraint_data=case["data"].to_dict(),
-        )
+    # AAA cannot be sold (no volume) while CCC can be bought: the plan would push
+    # TECH further above its cap, so pre-trade control blocks the whole plan.
+    values, cash, entries, audit = _execute_target(
+        pending,
+        holdings,
+        0.0,
+        {"AAA": 9.0, "CCC": 11.0},
+        rows,
+        1_000_000.0,
+        field="open",
+        project={"settings": {"portfolio_constraints": _cap(0.6).to_dict()}},
+        strict_execution_data=False,
+        session=None,
+        as_of=date,
+        event="session_open",
+        execution_data_fill=False,
+        constraint_data=case["data"].to_dict(),
+    )
+    assert values == {"AAA": 700_000.0, "CCC": 300_000.0}
+    assert cash == 0.0
+    assert entries == {"AAA": 9.0, "CCC": 11.0}
     assert holdings == {"AAA": 700_000.0, "CCC": 300_000.0}
+    assert audit["plan_blocked"] is True
+    assert audit["successful_trade_count"] == 0
+    assert audit["total_cost"] == 0.0
+    assert audit["portfolio_constraint_rejection_count"] == 2
+    assert audit["rejection_symbols"]["portfolio_constraint"] == ["AAA", "CCC"]
+    record = audit["portfolio_constraints"]
+    assert record["code"] == "PORTFOLIO_CONSTRAINT_VIOLATION"
+    assert record["stage"] == "planned"
+    failing = [check for check in record["checks"]["checks"] if check["status"] == "fail"]
+    assert [(check["layer"], check["constraint_id"], check["subject"]) for check in failing] == [
+        ("project", "technology_cap", "TECH")
+    ]
 
     # A decision cannot supply the core's dated classification snapshot.
     with pytest.raises(PortfolioConstraintError, match="core constraint data is unavailable"):
@@ -326,23 +342,29 @@ def test_execution_rechecks_weights_after_transaction_costs(three_asset_constrai
             }
         ]
     )
-    with pytest.raises(PortfolioConstraintViolation):
-        _execute_target(
-            {
-                "decision": {"target_weights": {"AAA": 0.6}},
-                "policy": {"max_participation_rate": 1.0, "commission_rate": 0.01},
-            },
-            {"AAA": 500_000.0},
-            500_000.0,
-            {},
-            rows,
-            1_000_000.0,
-            field="open",
-            project={"settings": {"portfolio_constraints": _cap(0.6).to_dict()}},
-            strict_execution_data=False,
-            session=None,
-            as_of=date,
-            event="session_open",
-            execution_data_fill=False,
-            constraint_data=case["data"].to_dict(),
-        )
+    # Costs shrink NAV after booking, which scales every weight slightly above the
+    # 60% target.  That is drift, not a new violation: the plan is checked at the
+    # pre-trade NAV that sized the orders, so a plan on its bound is booked.
+    values, cash, _, audit = _execute_target(
+        {
+            "decision": {"target_weights": {"AAA": 0.6}},
+            "policy": {"max_participation_rate": 1.0, "commission_rate": 0.01},
+        },
+        {"AAA": 500_000.0},
+        500_000.0,
+        {},
+        rows,
+        1_000_000.0,
+        field="open",
+        project={"settings": {"portfolio_constraints": _cap(0.6).to_dict()}},
+        strict_execution_data=False,
+        session=None,
+        as_of=date,
+        event="session_open",
+        execution_data_fill=False,
+        constraint_data=case["data"].to_dict(),
+    )
+    assert audit["plan_blocked"] is False
+    assert audit["portfolio_constraints"]["stage"] == "planned"
+    assert values["AAA"] == pytest.approx(600_000.0)
+    assert cash < 400_000.0  # the commission was charged

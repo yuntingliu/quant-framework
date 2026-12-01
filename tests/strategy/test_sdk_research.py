@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 import numpy as np
 import pandas as pd
@@ -275,7 +276,7 @@ def test_all_optimizer_methods_return_constraint_compliant_weights() -> None:
         if method == "max_sharpe":
             arguments["expected_returns"] = {"A": 0.15, "B": 0.12, "C": 0.09, "D": 0.07}
         result = optimize_portfolio(_returns(), **arguments)
-        checks = result.diagnostics["constraint_checks"]
+        checks = result.diagnostics["constraint_checks"]["checks"]
         assert checks
         assert all(check["status"] == "pass" for check in checks)
         assert sum(result.weights.values()) == pytest.approx(1.0)
@@ -291,7 +292,7 @@ def test_equal_weight_projects_to_a_binding_group_constraint() -> None:
         constraint_data=data,
     )
     assert result.weights.get("A", 0.0) + result.weights.get("B", 0.0) <= 0.25 + 1e-8
-    assert all(check["status"] == "pass" for check in result.diagnostics["constraint_checks"])
+    assert all(check["status"] == "pass" for check in result.diagnostics["constraint_checks"]["checks"])
 
 
 def test_equal_weight_projects_to_a_binding_risk_budget() -> None:
@@ -304,7 +305,7 @@ def test_equal_weight_projects_to_a_binding_risk_budget() -> None:
         constraint_data=data,
     )
     risk_check = next(
-        check for check in result.diagnostics["constraint_checks"] if check["constraint_id"] == "tech_risk"
+        check for check in result.diagnostics["constraint_checks"]["checks"] if check["constraint_id"] == "tech_risk"
     )
     assert risk_check["actual"] == pytest.approx(0.30, abs=1e-7)
     assert risk_check["status"] == "pass"
@@ -323,7 +324,7 @@ def test_equal_weight_projects_to_a_binding_benchmark_deviation() -> None:
         constraint_data=data,
     )
     checks = [
-        check for check in result.diagnostics["constraint_checks"] if check["constraint_id"] == "active_weight"
+        check for check in result.diagnostics["constraint_checks"]["checks"] if check["constraint_id"] == "active_weight"
     ]
     assert all(abs(check["actual"]) <= 0.10 + 1e-8 for check in checks)
     assert any(abs(check["actual"]) == pytest.approx(0.10, abs=1e-7) for check in checks)
@@ -374,3 +375,312 @@ def test_constraint_aware_covariance_requires_dated_returns() -> None:
             constraints=constraint_set,
             constraint_data=data,
         )
+
+
+# --- Issue #19 B4/B5: constraint enforcement and structured optimizer diagnostics ---
+
+_EXPECTED = {"A": 0.15, "B": 0.12, "C": 0.09, "D": 0.07}
+
+
+def _method_arguments(method: str) -> dict:
+    arguments = {"method": method, "max_weight": 0.60, "minimum_observations": 60}
+    if method == "max_sharpe":
+        arguments["expected_returns"] = _EXPECTED
+    return arguments
+
+
+@pytest.mark.parametrize(
+    "method", ["equal_weight", "minimum_variance", "risk_parity", "hrp", "max_sharpe"]
+)
+@pytest.mark.parametrize("kind", ["group_weight", "benchmark_deviation", "risk_budget"])
+def test_every_method_enforces_each_binding_constraint_kind(method: str, kind: str) -> None:
+    limits = {
+        "group_weight": {"tech_cap": 0.25},
+        "benchmark_deviation": {"active_limit": 0.04},
+        # 35% binds for every method; at 30% max_sharpe is solver-sensitive
+        # (SLSQP in scipy 1.15 stops early and reports SOLVER_FAILED).
+        "risk_budget": {"tech_risk_cap": 0.35},
+    }[kind]
+    constraint_set, data = _constraint_inputs(**limits)
+
+    result = optimize_portfolio(
+        _returns(), constraints=constraint_set, constraint_data=data, **_method_arguments(method)
+    )
+
+    checks = result.diagnostics["constraint_checks"]["checks"]
+    assert checks and all(check["status"] == "pass" for check in checks)
+    weights = result.weights
+    if kind == "group_weight":
+        assert weights.get("A", 0.0) + weights.get("B", 0.0) <= 0.25 + 1e-6
+    elif kind == "benchmark_deviation":
+        assert all(abs(weights.get(symbol, 0.0) - 0.25) <= 0.04 + 1e-6 for symbol in "ABCD")
+    else:
+        tech_risk = next(
+            check for check in checks if check["constraint_id"] == "tech_risk"
+        )
+        assert tech_risk["actual"] <= 0.35 + 1e-6
+
+
+def _infeasible_tech_case() -> tuple[PortfolioConstraintSet, PortfolioConstraintData]:
+    # Contract 14.6: technology at 40%, a 30% cap, and max_turnover 5%.
+    return _constraint_inputs(tech_cap=0.30)
+
+
+def test_infeasible_constraints_report_conflicts_and_alternative_adjustments() -> None:
+    constraint_set, data = _infeasible_tech_case()
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(
+            _returns(),
+            method="minimum_variance",
+            minimum_observations=60,
+            current_weights={"A": 0.20, "B": 0.20, "C": 0.30, "D": 0.30},
+            max_turnover=0.05,
+            constraints=constraint_set,
+            constraint_data=data,
+        )
+
+    error = excinfo.value
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert set(error.conflicting_constraints) == {"tech_cap", "max_turnover"}
+    options = {
+        (item["option"], item["constraint_id"], item["suggested"]) for item in error.suggestions
+    }
+    assert options == {(1, "tech_cap", 0.35), (2, "max_turnover", 0.10)} or options == {
+        (1, "max_turnover", 0.10),
+        (2, "tech_cap", 0.35),
+    }
+    # Suggestions are advice only: the error carries no weights and is JSON-ready.
+    payload = error.to_dict()
+    assert payload["code"] == "CONSTRAINTS_INFEASIBLE"
+    assert json.loads(json.dumps(payload)) == payload
+
+
+def test_error_codes_separate_input_history_and_data_failures() -> None:
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(_returns(), method="momentum")
+    assert excinfo.value.code == "INVALID_INPUT"
+
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(_returns().tail(20), method="minimum_variance", minimum_observations=60)
+    assert excinfo.value.code == "INSUFFICIENT_HISTORY"
+
+    # Missing constraint data is a data error, not an optimization error.
+    constraint_set, data = _constraint_inputs()
+    empty = PortfolioConstraintData(as_of=data.as_of, classifications={}, benchmarks=data.benchmarks)
+    with pytest.raises(PortfolioConstraintError) as data_error:
+        optimize_portfolio(
+            _returns(),
+            method="minimum_variance",
+            minimum_observations=60,
+            constraints=constraint_set,
+            constraint_data=empty,
+        )
+    assert data_error.value.code == "CONSTRAINT_DATA_MISSING"
+    assert not isinstance(data_error.value, PortfolioOptimizationError)
+
+
+def test_solver_failure_on_feasible_limits_reports_solver_status(monkeypatch) -> None:
+    class FailedResult:
+        success = False
+        status = 8
+        nit = 12
+        message = "Positive directional derivative for linesearch"
+        x = np.array([])
+
+    monkeypatch.setattr(research_module, "minimize", lambda *_args, **_kwargs: FailedResult())
+    constraint_set, data = _constraint_inputs()
+
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(
+            _returns(),
+            method="minimum_variance",
+            minimum_observations=60,
+            constraints=constraint_set,
+            constraint_data=data,
+        )
+
+    error = excinfo.value
+    assert error.code == "SOLVER_FAILED"
+    assert error.solver == {
+        "status": 8,
+        "message": "Positive directional derivative for linesearch",
+        "iterations": 12,
+    }
+    # The linear limits can hold, so the nonlinear risk budget is the suspect.
+    assert error.conflicting_constraints == ("tech_risk",)
+    assert error.suggestions == ()
+
+
+def test_a_solution_that_fails_its_own_checks_is_not_returned(monkeypatch) -> None:
+    class BadResult:
+        success = True
+        status = 0
+        nit = 3
+        message = "Optimization terminated successfully"
+        # Feasible limits, but the reported point puts 60% in TECH.
+        x = np.array([0.30, 0.30, 0.20, 0.20])
+
+    monkeypatch.setattr(research_module, "minimize", lambda *_args, **_kwargs: BadResult())
+    constraint_set, data = _constraint_inputs(tech_cap=0.40)
+
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(
+            _returns(),
+            method="minimum_variance",
+            minimum_observations=60,
+            constraints=constraint_set,
+            constraint_data=data,
+        )
+
+    error = excinfo.value
+    assert error.code == "SOLUTION_VIOLATES"
+    assert "tech_cap" in error.conflicting_constraints
+    assert any(check.constraint_id == "tech_cap" and check.status == "fail" for check in error.checks)
+
+
+def test_zero_turnover_keeps_a_compliant_book_and_explains_a_violating_one() -> None:
+    constraint_set, data = _constraint_inputs(tech_cap=0.50)
+    compliant = {"A": 0.20, "B": 0.20, "C": 0.30, "D": 0.30}
+    result = optimize_portfolio(
+        _returns(),
+        method="minimum_variance",
+        minimum_observations=60,
+        current_weights=compliant,
+        max_turnover=0.0,
+        constraints=constraint_set,
+        constraint_data=data,
+    )
+    for symbol, weight in compliant.items():
+        assert result.weights[symbol] == pytest.approx(weight, abs=1e-6)
+
+    constraint_set, data = _constraint_inputs(tech_cap=0.30)
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(
+            _returns(),
+            method="minimum_variance",
+            minimum_observations=60,
+            current_weights=compliant,
+            max_turnover=0.0,
+            constraints=constraint_set,
+            constraint_data=data,
+        )
+    suggested = {item["constraint_id"]: item["suggested"] for item in excinfo.value.suggestions}
+    assert suggested == {"tech_cap": 0.40, "max_turnover": 0.10}
+
+
+def test_turnover_diagnosis_counts_cash_and_exiting_positions() -> None:
+    # Selling OUTSIDE (50%), moving 20% to cash, and buying 30% more of A..D is a
+    # one-way trade of 1.0, i.e. turnover 0.5 against a 0.3 limit.
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(
+            _returns(),
+            method="minimum_variance",
+            minimum_observations=60,
+            current_weights={"OUTSIDE": 0.5, "A": 0.5},
+            target_gross=0.8,
+            max_weight=0.6,
+            max_turnover=0.3,
+        )
+
+    error = excinfo.value
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert [(item["constraint_id"], item["suggested"]) for item in error.suggestions] == [
+        ("max_turnover", 0.5)
+    ]
+
+
+def test_large_universe_diagnostics_fit_inside_a_portfolio_decision() -> None:
+    from alphalab.sdk.v1 import PortfolioDecision
+
+    # A per-security benchmark-deviation rule checks every one of 300 names, so
+    # the raw check list (about 150 KB) must be bounded before it reaches the
+    # 64 KB decision diagnostics.
+    rng = np.random.default_rng(7)
+    symbols = [f"S{index:03d}" for index in range(300)]
+    as_of = dt.date(2026, 6, 30)
+    returns = pd.DataFrame(
+        rng.normal(0, 0.01, (120, 300)) + rng.normal(0, 0.01, (120, 1)),
+        index=pd.bdate_range(end=as_of, periods=120),
+        columns=symbols,
+    )
+    data = PortfolioConstraintData(
+        as_of=as_of,
+        classifications={},
+        benchmarks={
+            "IDX": BenchmarkSnapshot(
+                benchmark="IDX",
+                effective_date=as_of,
+                weights={symbol: 1.0 / 300 for symbol in symbols},
+                source_version="test",
+            )
+        },
+    )
+    constraint_set = PortfolioConstraintSet(
+        constraints=(
+            BenchmarkDeviationConstraint(
+                id="name_active",
+                benchmark="IDX",
+                classification=None,
+                max_abs_deviation=0.01,
+                max_staleness_days=35,
+            ),
+        )
+    )
+
+    result = optimize_portfolio(
+        returns,
+        method="equal_weight",
+        max_weight=0.05,
+        minimum_observations=40,
+        constraints=constraint_set,
+        constraint_data=data,
+    )
+
+    encoded = json.dumps(dict(result.diagnostics), sort_keys=True, ensure_ascii=False, default=dict)
+    assert len(encoded.encode("utf-8")) <= 64_000
+    record = result.diagnostics["constraint_checks"]
+    assert record["truncated"] is True
+    assert len(record["checks"]) + record["omitted_passing_checks"] == 300
+    # The decision accepts the optimizer diagnostics as they are.
+    decision = PortfolioDecision(
+        target_weights=result.weights, constraints=constraint_set, diagnostics=dict(result.diagnostics)
+    )
+    assert decision.diagnostics["constraint_checks"] == record
+
+
+def test_optimizer_risk_checks_match_the_core_on_unordered_incomplete_returns() -> None:
+    from alphalab.sdk.v1.constraint_math import evaluate_constraints
+    from alphalab.sdk.v1.constraints import estimate_risk_models
+
+    constraint_set, data = _constraint_inputs(tech_risk_cap=0.60)
+    returns = _returns()
+    returns.iloc[-3, 1] = np.nan  # one missing B return inside the window
+    shuffled = returns.iloc[::-1]
+
+    result = optimize_portfolio(
+        shuffled,
+        method="minimum_variance",
+        minimum_observations=60,
+        constraints=constraint_set,
+        constraint_data=data,
+    )
+
+    held = sorted(result.weights)
+    core = estimate_risk_models([constraint_set], returns, held, as_of=data.as_of)
+    core_checks = evaluate_constraints(
+        constraint_set,
+        data,
+        dict(result.weights),
+        layer="strategy",
+        stage="optimizer",
+        covariance_by_model={spec: estimate.covariance for spec, estimate in core.items()},
+    )
+    optimizer = {
+        (check["constraint_id"], check["subject"]): check["actual"]
+        for check in result.diagnostics["constraint_checks"]["checks"]
+    }
+    for check in core_checks:
+        assert optimizer[(check.constraint_id, check.subject)] == pytest.approx(check.actual, abs=1e-12)
+    model = result.diagnostics["risk_models"][0]
+    assert model["dropped_incomplete_session_count"] == 1
+    assert model["complete_sessions"] == 89

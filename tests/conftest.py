@@ -177,3 +177,232 @@ def three_asset_constraint_case():
             "portfolio_volatility": 0.1890,
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Portfolio-constraint backtest kit (issue #19): a fake data engine with dated
+# industry codes and month-end index weights, plus a constrained strategy.
+# Only numpy/pandas at module level: alphalab binds store paths at import time.
+# ---------------------------------------------------------------------------
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+SYMBOLS = ("AAA", "BBB", "CCC", "DDD")
+CODES = {"AAA": 62.0, "BBB": 62.0, "CCC": 40.0, "DDD": 40.0}
+INDEX_WEIGHTS = {"AAA": 0.20, "BBB": 0.30, "CCC": 0.25, "DDD": 0.25}
+
+
+class ConstraintDataEngine:
+    """Bars plus dated classification codes and month-end index weights."""
+
+    def __init__(self) -> None:
+        self.dates = pd.bdate_range("2024-01-01", "2024-08-30")
+        generator = np.random.default_rng(19)
+        market = generator.normal(0.0, 0.01, len(self.dates))
+        rows = []
+        for position, symbol in enumerate(SYMBOLS):
+            moves = market * (1.0 + 0.3 * position) + generator.normal(0.0, 0.01, len(self.dates))
+            prices = 20.0 * np.cumprod(1.0 + moves)
+            rows.extend(
+                {
+                    "date": date,
+                    "symbol": symbol,
+                    **{field: float(price) for field in ("open", "high", "low", "close")},
+                    **{
+                        f"raw_{field}": float(price)
+                        for field in ("open", "high", "low", "close")
+                    },
+                    "volume": 10_000_000.0,
+                    "amount": 1e9,
+                    "is_suspended": False,
+                    "is_st": False,
+                }
+                for date, price in zip(self.dates, prices)
+            )
+        self.bars = pd.DataFrame(rows)
+        month_ends = sorted(pd.Series(self.dates).groupby(self.dates.to_period("M")).max())
+        self.snapshot_dates = [self.dates[0], *month_ends]
+
+    def get_instruments(self, as_of_date):
+        return pd.DataFrame(
+            {
+                "snapshot_date": [self.dates[0]] * len(SYMBOLS),
+                "symbol": list(SYMBOLS),
+                "asset_type": ["CS"] * len(SYMBOLS),
+            }
+        )
+
+    def get_bars(self, symbols, start_date, end_date, **kwargs):
+        return self.bars.copy()
+
+    def get_daily_factors(self, symbols, fields, start_date, end_date, **kwargs):
+        rows = [
+            {"date": date, "symbol": symbol, "field": field, "value": CODES[symbol]}
+            for date in self.snapshot_dates
+            for symbol in SYMBOLS
+            for field in fields
+            if field == "citics_2019:1"
+        ]
+        return pd.DataFrame(rows, columns=["date", "symbol", "field", "value"])
+
+    def get_factors(self, *args, **kwargs):
+        from alphalab.dataio import MissingDataError
+
+        raise MissingDataError("no factor returns in the constraint test engine")
+
+    def get_index_components(self, index_symbols, start_date, end_date, **kwargs):
+        rows = [
+            {"date": date, "index_symbol": "IDX", "symbol": symbol, "weight": weight}
+            for date in self.snapshot_dates[1:]
+            for symbol, weight in INDEX_WEIGHTS.items()
+            if "IDX" in index_symbols
+        ]
+        return pd.DataFrame(rows, columns=["date", "index_symbol", "symbol", "weight"])
+
+
+_STRATEGY = '''"""Minimum variance under a technology cap, optimized and re-checked by the core."""
+
+import pandas as pd
+
+from alphalab.sdk.v1 import (
+    ExecutionPolicy,
+    GroupWeightConstraint,
+    Monthly,
+    PortfolioConstraintSet,
+    PortfolioDecision,
+    SignalResult,
+    UniverseResult,
+    execution,
+    optimize_portfolio,
+    portfolio,
+    signal,
+    universe,
+)
+
+SDK_VERSION = 1
+
+DATA_REQUIREMENTS = {
+    "bars": ["open", "high", "low", "close", "volume", "amount"],
+    "daily_factors": ["citics_2019:1"],
+    "index_components": ["IDX"],
+}
+
+COMPUTERS = "62"  # citics_2019 level-1 code
+
+RULES = PortfolioConstraintSet(
+    constraints=(
+        GroupWeightConstraint(
+            id="tech_cap", classification="citics_2019:1", groups=(COMPUTERS,), upper=0.30
+        ),
+    )
+)
+
+
+@universe(id="all_stocks")
+def all_stocks(context):
+    return UniverseResult(symbols=list(context.universe))
+
+
+@signal(id="everything", schedule=Monthly.last_trading_day(at="close"))
+def everything(context, state):
+    scores = pd.Series(
+        {symbol: float(rank) for rank, symbol in enumerate(context.universe)}, dtype=float
+    )
+    return SignalResult(selected=list(scores.index), scores=scores, state=state)
+
+
+@portfolio(id="capped_min_variance")
+def capped_min_variance(context, signal, state):
+    data = context.constraint_data()
+    history = context.history("close", window=61, symbols=signal.selected)
+    returns = history.pct_change(fill_method=None).iloc[1:]
+    result = optimize_portfolio(
+        returns,
+        method=METHOD,
+        max_weight=0.60,
+        minimum_observations=40,
+        constraints=RULES,
+        constraint_data=data,
+    )
+    return PortfolioDecision(
+        target_weights=result.weights,
+        state=state,
+        constraints=RULES,
+        constraint_data_version=data.data_version,
+        diagnostics=dict(result.diagnostics),
+    )
+
+
+@execution(id="next_open")
+def next_open(context, decision):
+    return ExecutionPolicy(activation="next_session_open", max_participation_rate=1.0)
+'''
+
+
+def _strategy(method: str = "minimum_variance") -> str:
+    return _STRATEGY.replace("method=METHOD", f'method="{method}"')
+
+
+def _equal_weight_strategy() -> str:
+    """No strategy-layer rules: four equal weights, TECH at 50%."""
+
+    return (
+        _STRATEGY.replace(
+            "    data = context.constraint_data()\n",
+            "",
+        )
+        .replace(
+            '''    history = context.history("close", window=61, symbols=signal.selected)
+    returns = history.pct_change(fill_method=None).iloc[1:]
+    result = optimize_portfolio(
+        returns,
+        method=METHOD,
+        max_weight=0.60,
+        minimum_observations=40,
+        constraints=RULES,
+        constraint_data=data,
+    )
+    return PortfolioDecision(
+        target_weights=result.weights,
+        state=state,
+        constraints=RULES,
+        constraint_data_version=data.data_version,
+        diagnostics=dict(result.diagnostics),
+    )''',
+            '''    weight = 1.0 / len(signal.selected)
+    return PortfolioDecision(
+        target_weights={symbol: weight for symbol in signal.selected}, state=state
+    )''',
+        )
+    )
+
+
+def _project_rule(upper: float) -> dict:
+    return {
+        "schema_version": 1,
+        "tolerance": 1e-6,
+        "constraints": [
+            {
+                "kind": "group_weight",
+                "id": "house_tech_cap",
+                "classification": "citics_2019:1",
+                "groups": ["62"],
+                "upper": upper,
+            }
+        ],
+    }
+
+
+@pytest.fixture
+def constraint_backtest_kit():
+    """Engine class, strategy sources, and project-rule builder for constraint runs."""
+
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        engine=ConstraintDataEngine,
+        strategy=_strategy,
+        equal_weight_strategy=_equal_weight_strategy,
+        project_rule=_project_rule,
+        symbols=SYMBOLS,
+    )
