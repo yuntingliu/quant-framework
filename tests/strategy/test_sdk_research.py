@@ -726,3 +726,64 @@ def test_optimizer_risk_checks_match_the_core_on_unordered_incomplete_returns() 
     model = result.diagnostics["risk_models"][0]
     assert model["dropped_incomplete_session_count"] == 1
     assert model["complete_sessions"] == 89
+
+
+def _two_asset_risk_case() -> tuple[pd.DataFrame, PortfolioConstraintSet, PortfolioConstraintData]:
+    # The #51 review setup: two assets, a six-session window that needs all six
+    # sessions, and A capped at half of portfolio variance.
+    as_of = dt.date(2026, 6, 30)
+    t = np.arange(12)
+    returns = pd.DataFrame(
+        {"A": 0.02 * np.sin(1.3 * t) + 0.001 * t, "B": 0.005 * np.cos(0.9 * t)},
+        index=pd.bdate_range(end=as_of, periods=12),
+    )
+    spec = RiskModelSpec(lookback=6, minimum_observations=6)
+    constraint_set = PortfolioConstraintSet(
+        constraints=(
+            RiskBudgetConstraint(
+                id="a_risk", classification=None, groups=("A",), upper=0.5, risk_model=spec
+            ),
+        )
+    )
+    data = PortfolioConstraintData(as_of=as_of, classifications={}, benchmarks={})
+    return returns, constraint_set, data
+
+
+def _two_asset_arguments(constraint_set, data) -> dict:
+    return {
+        "method": "max_sharpe",
+        "expected_returns": {"A": 0.20, "B": 0.05},
+        "minimum_observations": 6,
+        "constraints": constraint_set,
+        "constraint_data": data,
+    }
+
+
+def test_risk_window_is_selected_by_date_not_by_row_order() -> None:
+    returns, constraint_set, data = _two_asset_risk_case()
+    arguments = _two_asset_arguments(constraint_set, data)
+
+    ascending = optimize_portfolio(returns, **arguments)
+    descending = optimize_portfolio(returns.iloc[::-1], **arguments)
+
+    assert dict(descending.weights) == pytest.approx(dict(ascending.weights), abs=1e-12)
+    # Recompute A's variance share from the latest six sessions by date.
+    weights = np.array([descending.weights.get("A", 0.0), descending.weights.get("B", 0.0)])
+    covariance = returns.tail(6).cov().to_numpy()
+    share = weights[0] * (covariance @ weights)[0] / (weights @ covariance @ weights)
+    reported = descending.diagnostics["constraint_checks"]["checks"][0]["actual"]
+    assert reported == pytest.approx(share, abs=1e-9)
+    assert share <= 0.5 + 1e-6
+    window = descending.diagnostics["risk_models"][0]
+    assert (window["window_start"], window["window_end"]) == ("2026-06-23", "2026-06-30")
+
+
+def test_incomplete_session_inside_the_window_is_not_replaced_by_an_older_one() -> None:
+    returns, constraint_set, data = _two_asset_risk_case()
+    returns.iloc[-2, 0] = np.nan  # A's second-to-last return
+
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        optimize_portfolio(returns, **_two_asset_arguments(constraint_set, data))
+
+    assert excinfo.value.code == "CONSTRAINT_DATA_MISSING"
+    assert "6 complete sessions within the last 6 sessions; got 5" in str(excinfo.value)
