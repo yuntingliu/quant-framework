@@ -469,7 +469,9 @@ class ComparisonRunner:
         rec.resources = {"steps": 0, "tokens": 0, "cost_usd": 0.0}
         # Field: whether this trial was bookkeeping-only, scripted, or live.
         rec.execution_mode = "bookkeeping_only" if adapter is None else ("scripted" if use_doubles else "live")
+        intended_cache_dir = env.get("ALPHALAB_CACHE_DIR")
         guard_spent_at_start = budget_guard.spent_usd
+        setup_completed = adapter is None
         trial_started_mono = time.monotonic()
         deadline = None if limits.time_s is None else trial_started_mono + float(limits.time_s)
         # time_s (whole-trial wall clock) covers `setup` + `run`; `stop` has its own bound.
@@ -487,6 +489,7 @@ class ComparisonRunner:
                     raise _TrialTimeout(f"setup timed out after {setup_timeout}s", phase="setup")
                 if setup_error is not None:
                     raise setup_error
+                setup_completed = True
                 stream = _EventStream(adapter, task, limits, budget_guard).start()
                 self._consume_events(rec, stream, limits, cancel, deadline)
         except _TrialCancelled:
@@ -561,8 +564,7 @@ class ComparisonRunner:
                     rec.execution["financial_entry_points"] = adapter.get_financial_entry_points()
                 except Exception:
                     pass
-            # reset verification is handled separately (see finding 3); keep prior behaviour here
-            rec.reset = {"performed": True, "verified": True, "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default"}
+            rec.reset = self._build_reset_record(adapter, intended_cache_dir, setup_completed)
             self.recorder.finish_trial(rec, status)
             self._persist(rec, env, artifact_dir)
 

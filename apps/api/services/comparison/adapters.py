@@ -255,13 +255,29 @@ def extract_tool_endpoints(tool_files: Optional[Tuple[str, ...]] = None,
     return [{"endpoint": endpoint, "method": method} for endpoint, method in sorted(endpoints)]
 
 
+def _observed_env(initial_state: Dict[str, Any]) -> Dict[str, Any]:
+    """Complete trial environment handed to the adapter (recorded for reset verification)."""
+    env = initial_state.get("env") or initial_state.get("isolated_env") or {}
+    return dict(env) if isinstance(env, dict) else {}
+
+
+def _observed_cache_dir(initial_state: Dict[str, Any]) -> Optional[str]:
+    env = _observed_env(initial_state)
+    cache = initial_state.get("cache_dir") or env.get("ALPHALAB_CACHE_DIR")
+    return str(cache) if cache else None
+
+
 class ConexusAdapter(Adapter):
     def __init__(self, base_dir: Optional[Path] = None):
         self._base_dir = Path(base_dir) if base_dir is not None else tools_dir()
         self.financial_entry_points: List[Dict[str, Any]] = []
         self.events: List[Dict[str, Any]] = []
+        self.observed_env: Dict[str, Any] = {}
+        self.observed_cache_dir: Optional[str] = None
 
     def setup(self, task: Task, limits: Limits, initial_state: Dict[str, Any], use_doubles: bool) -> None:
+        self.observed_env = _observed_env(initial_state)
+        self.observed_cache_dir = _observed_cache_dir(initial_state)
         if not self.financial_entry_points:
             self.financial_entry_points = extract_tool_endpoints(base_dir=self._base_dir)
 
@@ -290,12 +306,16 @@ class OpenCodeAdapter(Adapter):
         self.financial_entry_points: List[Dict[str, Any]] = []
         self.tool_files_loaded = False
         self.loaded_tools: Dict[str, Dict[str, Any]] = {}
+        self.observed_env: Dict[str, Any] = {}
+        self.observed_cache_dir: Optional[str] = None
 
     def _load_tool_jsons(self) -> None:
         self.loaded_tools = load_tool_jsons(TOOL_FILES, self._base_dir)
         self.tool_files_loaded = True
 
     def setup(self, task: Task, limits: Limits, initial_state: Dict[str, Any], use_doubles: bool) -> None:
+        self.observed_env = _observed_env(initial_state)
+        self.observed_cache_dir = _observed_cache_dir(initial_state)
         if self.config == Config.B:
             self._load_tool_jsons()
             self.financial_entry_points = extract_tool_endpoints(base_dir=self._base_dir)
