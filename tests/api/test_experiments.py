@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -131,6 +133,10 @@ def test_running_stop_drains_worker_and_retains_result(setup_experiment, stop, f
         before = repository.get_experiment(identity)["execution"]
         with pytest.raises(PermissionError, match="cancelling"):
             repository.delete_project(spec["project_id"])
+        if stop == "cancel" and not fails:
+            contender = BacktestJobManager(repository.path, runner=runner)
+            contender.shutdown()
+            assert repository.get_experiment(identity)["execution"]["status"] == "cancelling"
         if stop == "budget_restart":
             manager.shutdown()
         release.set()
@@ -788,3 +794,118 @@ def test_start_requires_confirmation_and_rejects_unimplemented_training(setup_ex
     app.include_router(experiments.router)
     with TestClient(app) as client:
         assert client.post(f"/api/experiments/{identity}/run", json={}).status_code == 409
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_stopped_trial_crash_recovery_never_reexecutes(setup_experiment, saved):
+    repository, spec = setup_experiment
+    identity = repository.create_experiment(spec)["id"]
+    repository.start_experiment(identity)
+    job = repository.advance_experiment(identity)
+    worker = """
+import os, sys
+from pathlib import Path
+import pandas as pd
+from alphalab import ResultStore, StrategyRepository
+from alphalab.dataio.runtime import RuntimeStore
+path, experiment, job, save = sys.argv[1:]
+locks = RuntimeStore(Path(path).parent / ".backtest-job-runtime")
+with locks.dataset_lock(f"backtest-job.{job}"):
+    store = ResultStore(path)
+    assert store.claim_backtest_job(job)
+    assert StrategyRepository(path).cancel_experiment(experiment)["execution"]["status"] == "cancelling"
+    if save == "True":
+        store.save_backtest(pd.Series([0.1], index=pd.to_datetime(["2024-01-03"])), {"sharpe": 1.0}, backtest_id=job)
+    os._exit(17)
+"""
+    crashed = subprocess.run([sys.executable, "-c", worker, str(repository.path), identity, job, str(saved)], timeout=30)
+    assert crashed.returncode == 17
+    calls = []
+    manager = BacktestJobManager(repository.path, runner=lambda *args: calls.append(args))
+    manager.shutdown()
+    assert not calls
+    state = repository.get_experiment(identity)
+    assert state["execution"]["status"] == "cancelled"
+    assert state["execution"]["error"] == "Cancellation requested"
+    store = ResultStore(repository.path)
+    try:
+        job_row = store.get_backtest_job(job)
+        if saved:
+            assert state["trials"][0]["result_id"] == job
+            assert job_row["result"]["metrics"]["sharpe"] == 1.0
+            assert store.get_backtest_record(job)["sharpe"] == 1.0
+        else:
+            assert state["trials"][0]["status"] == "interrupted"
+            assert job_row["error_code"] == "EXPERIMENT_WORKER_INTERRUPTED"
+    finally:
+        store.close()
+
+
+def test_expired_queued_trial_recovers_without_experiment_driver(setup_experiment):
+    repository, spec = setup_experiment
+    identity = repository.create_experiment({**spec, "max_runtime_seconds": 60})["id"]
+    repository.start_experiment(identity)
+    job = repository.advance_experiment(identity)
+    with repository._conn:
+        repository._conn.execute("UPDATE experiment_execution SET started_at = datetime('now', '-61 seconds')")
+    calls = []
+    manager = BacktestJobManager(repository.path, runner=lambda *args: calls.append(args))
+    manager.shutdown()
+    assert not calls
+    assert repository.get_experiment(identity)["execution"]["status"] == "cancelled"
+    store = ResultStore(repository.path)
+    try:
+        assert store.get_backtest_job(job)["error_code"] == "EXPERIMENT_TIME_BUDGET_EXHAUSTED"
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("failure", ["job_read", "reconciliation_busy"])
+def test_draining_driver_retries_transient_errors(setup_experiment, monkeypatch, failure):
+    repository, spec = setup_experiment
+    identity = repository.create_experiment(spec)["id"]
+    repository.start_experiment(identity)
+    job = repository.advance_experiment(identity)
+    store = ResultStore(repository.path)
+    try:
+        assert store.claim_backtest_job(job)
+    finally:
+        store.close()
+    repository.cancel_experiment(identity)
+    if failure == "reconciliation_busy":
+        advance = StrategyRepository.advance_experiment
+        busy = [True]
+
+        def advance_after_contention(self, experiment_id):
+            if busy:
+                busy.pop()
+                raise sqlite3.OperationalError("database is locked")
+            return advance(self, experiment_id)
+
+        monkeypatch.setattr(StrategyRepository, "advance_experiment", advance_after_contention)
+
+    class FlakyJobs:
+        calls = 0
+
+        def get(self, job_id):
+            self.calls += 1
+            if failure == "job_read" and self.calls == 1:
+                raise RuntimeError("transient job read failure")
+            worker_repo = StrategyRepository(repository.path)
+            try:
+                complete_trial(worker_repo, job_id, 1.0)
+            finally:
+                worker_repo.close()
+
+    jobs = FlakyJobs()
+    manager = ExperimentManager(repository.path, jobs)
+    try:
+        manager.start(identity)
+        deadline = time.monotonic() + 3
+        while repository.get_experiment(identity)["execution"]["status"] == "cancelling" and time.monotonic() < deadline:
+            time.sleep(0.02)
+    finally:
+        manager.shutdown()
+    state = repository.get_experiment(identity)
+    assert state["execution"]["status"] == "cancelled"
+    assert state["execution"]["error"] == "Cancellation requested"
+    assert state["trials"][0]["result_id"] == job

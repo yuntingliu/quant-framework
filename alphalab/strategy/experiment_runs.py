@@ -55,7 +55,9 @@ class ExperimentRuns:
             )
         return self.get_experiment(experiment_id)
 
-    def advance_experiment(self, experiment_id: str) -> str | None:
+    def advance_experiment(
+        self, experiment_id: str, *, orphaned_job_id: str | None = None, recovered_result: dict | None = None,
+    ) -> str | None:
         """Reconcile completed jobs and return the sole job to execute or wait for."""
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -76,6 +78,10 @@ class ExperimentRuns:
                     self._request_experiment_stop(experiment_id, "EXPERIMENT_TIME_BUDGET_EXHAUSTED", "Runtime budget exhausted")
                     experiment = self.get_experiment(experiment_id)
                     execution = experiment["execution"]
+            if orphaned_job_id is not None:
+                if execution["status"] != "cancelling":
+                    return None
+                self._recover_orphaned_trial(experiment_id, orphaned_job_id, recovered_result)
             for trial in experiment["trials"]:
                 if trial["status"] not in {"queued", "running"}:
                     continue
@@ -143,6 +149,20 @@ class ExperimentRuns:
                 (job_id, pending["id"]),
             )
             return job_id
+
+    def _recover_orphaned_trial(self, experiment_id: str, job_id: str, result: dict | None) -> None:
+        if result is None:
+            status, code, message = "interrupted", "EXPERIMENT_WORKER_INTERRUPTED", "Worker exited before saving a result"
+        else:
+            status, code, message = "succeeded", None, "Recovered committed backtest"
+        self._conn.execute(
+            """UPDATE backtest_jobs SET status=?, error_code=?, error_summary=?, message=?,
+               result_id=?, result_json=?, finished_at=datetime('now')
+               WHERE id=? AND status='running' AND id IN
+               (SELECT job_id FROM experiment_trials WHERE experiment_id=?)""",
+            (status, code, message if code else None, message, job_id if result is not None else None,
+             json.dumps(result) if result is not None else None, job_id, experiment_id),
+        )
 
     def _select_experiment_candidate(self, experiment: dict) -> dict:
         protocol = experiment["protocol"]

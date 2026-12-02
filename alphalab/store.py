@@ -445,7 +445,7 @@ class ResultStore:
                      SELECT 1 FROM experiment_trials trial
                      JOIN research_experiments experiment ON experiment.id = trial.experiment_id
                      JOIN experiment_execution execution ON execution.experiment_id = experiment.id
-                     WHERE trial.job_id = backtest_jobs.id AND backtest_jobs.status = 'queued'
+                     WHERE trial.job_id = backtest_jobs.id
                      AND (execution.status != 'running' OR
                        CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', execution.started_at) AS INTEGER)
                        >= json_extract(experiment.protocol_json, '$.max_runtime_seconds'))
