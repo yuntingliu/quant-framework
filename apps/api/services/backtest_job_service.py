@@ -6,7 +6,7 @@ import inspect
 import logging
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from threading import Event, Lock
@@ -20,6 +20,7 @@ from alphalab.dataio.runtime import RuntimeStore
 from alphalab.store import ResultStore
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from apps.api.services import strategy_service, validation_service
+from apps.api.services.backtest_replay import frozen_request
 from apps.api.services.result_service import (
     build_backtest_summary,
     get_backtest_summary,
@@ -275,7 +276,8 @@ class BacktestJobManager:
                 keyword_arguments["validation_revision"] = request.get("validation_revision")
             if "backtest_id" in parameters:
                 keyword_arguments["backtest_id"] = job_id
-            for key in ("strategy_id", "strategy_name", "settings", "batch_id", "data_manifest_id", "recipe_version"):
+            for key in ("strategy_id", "strategy_name", "settings", "batch_id", "data_manifest_id", "recipe_version",
+                        "replay_of", "replay_pins"):
                 if key in parameters and key in request:
                     keyword_arguments[key] = request[key]
             if keyword_arguments:
@@ -363,6 +365,22 @@ def _prepare_backtest_request(request: dict, project: dict | None = None, valida
 
 def submit_backtest_job(request: dict) -> dict:
     return manager().submit(_prepare_backtest_request(request))
+
+
+def submit_backtest_replay(backtest_id: str) -> dict:
+    with closing(ResultStore()) as store:
+        record = store.get_backtest_record(backtest_id)
+    if record is None:
+        raise KeyError(backtest_id)
+    request = frozen_request(record, strategy_service.SnapshotStore())
+    try:
+        with closing(strategy_service._strategy_repository(request["strategy_id"])) as repo:
+            strategy_service.load_run_packages(
+                repo, request["project_id"], request["revision"], request["validation_revision"], request["replay_pins"],
+            )
+    except (KeyError, ValueError) as exc:
+        raise DataLoadError("A source revision required by this backtest is unavailable") from exc
+    return manager().submit(request)
 
 
 def submit_backtest_batch(request: dict) -> dict:

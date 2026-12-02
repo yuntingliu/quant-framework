@@ -44,6 +44,27 @@ explicitly marked `recorded_at_submission` or `not_recorded`: a draft at submiss
 does not prove which recipe acquired historical partitions. Code/environment
 fingerprints describe execution; they do not restore an old executable environment.
 
+In the desktop 验证与回测 workbench, paste an existing manifest ID into 数据快照 ID
+under 回测样本 to run all selected strategies against that snapshot. Enter the dates
+manually if the current runtime data is unavailable. Leave the snapshot field
+empty to use current runtime data. Under 回测结果, select a snapshot-backed result
+and choose 复现此回测. Confirm execution of the recorded local Python. The completed
+job opens as a new history entry showing the snapshot ID, source run ID and whether
+the code and environment fingerprints match the source run.
+
+To submit the same replay through the API, call
+`POST /api/backtests/{backtest_id}/replay` with
+`{"confirm_python_execution": true}`. A successful submission returns a 202 job.
+The new result keeps the original dates, project strategy, strategy and validation
+revisions, settings, manifest and recorded recipe. Its provenance links back via
+`replay_of`; the source result stays intact. Inputs cannot be overridden on this
+endpoint. Unknown results return 404. An unpinned historical run or unavailable
+frozen inputs return 409 before enqueueing. Submission and execution both check
+source checksums, strategy entry points and their parameters, and data requirements.
+If a snapshot object is lost after capture, the worker fails when it verifies it. A replay runs on the
+installed engine; `replay_runtime.same_code` and `same_environment` compare its
+fingerprints with the source run. These fields do not assert that outputs matched.
+
 Storage stays under the private runtime directory's `snapshots/`. Do not commit
 or publish snapshots. All published manifests and their objects are retained,
 including those shared by runs or reports.
@@ -84,8 +105,10 @@ their objects, runtime partitions, or temporary read directories. It is not an
 age-based retention policy. Atomic rename protects publication, but this increment
 does not promise power-loss durability or automatic cleanup after process crashes.
 
-Synthetic engine/service tests cover return, holding, execution and validation
-replay after live partitions change. Real-provider end-to-end validation remains
+The integration tests submit a batch through the API, change the live inputs, then
+replay a saved result through the API. On synthetic runtime partitions they require
+exact equality of returns, holdings, executions and validation output for both
+the main strategy and a second strategy in the same project. Real-provider end-to-end validation remains
 pending. Other pending work: experiment binding on the #18 dependency branch,
 acquisition-time recipe lineage, authoritative report references and selective
 manifest deletion, and migration/recovery checks. Frozen data does not by itself

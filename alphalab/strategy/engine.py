@@ -303,10 +303,13 @@ def run_strategy_backtest(
     revision: int | None = None,
     seed: int = 0,
     execution_data_policy: str = "strict",
+    expected_package: Mapping[str, Any] | None = None,
 ) -> StrategyBacktestResult:
     if execution_data_policy not in {"strict", "illustrative"}:
         raise ValueError("execution_data_policy must be strict or illustrative")
     project, package = _project_package(repository, project_id, revision)
+    if expected_package is not None and package != expected_package:
+        raise ValueError("Strategy package changed before replay execution")
     start, end = pd.Timestamp(start_date), pd.Timestamp(end_date)
     if start >= end:
         raise ValueError("start_date must be before end_date")

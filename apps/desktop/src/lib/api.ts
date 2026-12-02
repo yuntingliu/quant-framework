@@ -131,6 +131,9 @@ export interface ResearchProvenance {
     source_sha256?: string
     source_files?: number
   }
+  data_manifest_id?: string
+  replay_of?: string
+  replay_runtime?: { same_code: boolean; same_environment: boolean }
   data?: { aggregate_sha256?: string; kind?: string }
 }
 

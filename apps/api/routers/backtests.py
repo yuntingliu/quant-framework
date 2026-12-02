@@ -21,6 +21,7 @@ from apps.api.services.backtest_job_service import (
     list_backtest_jobs,
     submit_backtest_batch,
     submit_backtest_job,
+    submit_backtest_replay,
     wait_backtest_job,
 )
 from apps.api.services.result_service import (
@@ -120,6 +121,22 @@ def create_backtest_job(request: BacktestRequest) -> dict:
         raise HTTPException(status_code=404, detail="strategy not found") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class BacktestReplayRequest(BaseModel, extra="forbid"):
+    confirm_python_execution: bool = Field(default=False, strict=True)
+
+
+@router.post("/{backtest_id}/replay", status_code=202)
+def replay_backtest(backtest_id: str, request: BacktestReplayRequest) -> dict:
+    if not request.confirm_python_execution:
+        raise HTTPException(status_code=409, detail="replay executes saved local Python and requires confirmation")
+    try:
+        return submit_backtest_replay(backtest_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="backtest not found") from None
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/jobs")

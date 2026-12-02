@@ -297,3 +297,236 @@ def test_backtest_rejects_incomplete_snapshot_without_opening_live_data(snapshot
             "sdk-v1-default", "2024-01-01", "2024-03-29", "runtime",
             data_manifest_id=manifest["id"],
         )
+
+
+@pytest.fixture
+def saved_snapshot_backtest(snapshot_data, monkeypatch, replay_client, request):
+    from contextlib import closing
+
+    from alphalab.dataio.runtime import OperationsStore
+    from apps.api.services import backtest_job_service, strategy_service
+
+    runtime, snapshots, _ = snapshot_data
+    database = runtime.root / "app" / "alphalab.db"
+    for module in ("alphalab.store", "alphalab.strategy.repository", "alphalab.validation.repository"):
+        monkeypatch.setattr(module + "._DEFAULT_DB", database)
+    monkeypatch.setattr(snapshot_module, "RUNTIME_DIR", runtime.root)
+    monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("replay opened live data"))
+    project_id = "historical-replay"
+    strategy_id = getattr(request, "param", "main")
+    with closing(StrategyRepository(database)) as repository:
+        project = repository.clone_project("sdk-v1-default", project_id)
+        if strategy_id != "main":
+            project = repository.create_strategy(project_id, strategy_id, name="Second strategy")
+    operations = OperationsStore(runtime.root)
+    recipe = operations.save_recipe_draft(project_id, "# original recipe")
+    manifest_id = snapshots.capture()["id"]
+    monkeypatch.setattr(strategy_service, "operations_store", lambda: operations)
+    jobs = backtest_job_service.BacktestJobManager(database)
+    with monkeypatch.context() as patch:
+        patch.setattr(backtest_job_service, "manager", lambda: jobs)
+        try:
+            submitted = replay_client.post("/api/backtests/batches", json={
+                "project_id": project_id, "strategy_ids": [strategy_id], "data_manifest_id": manifest_id,
+                "start_date": "2024-01-01", "end_date": "2024-03-29", "confirm_python_execution": True,
+            })
+        finally:
+            jobs.shutdown()
+        assert submitted.status_code == 202, submitted.text
+        job_id = submitted.json()["jobs"][0]["id"]
+        job = replay_client.get(f"/api/backtests/jobs/{job_id}").json()
+        assert job["status"] == "succeeded", job
+        source_id = job["result_id"]
+    return database, project, source_id, recipe
+
+
+@pytest.fixture
+def replay_client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from apps.api.routers import backtests
+
+    app = FastAPI()
+    app.include_router(backtests.router)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.mark.parametrize("saved_snapshot_backtest", ["main", "alternate"], indirect=True)
+def test_replay_api_uses_frozen_inputs_and_preserves_original(
+    saved_snapshot_backtest, snapshot_data, replay_client, monkeypatch,
+):
+    from contextlib import closing
+
+    from alphalab.dataio.runtime import OperationsStore
+    from alphalab.store import ResultStore
+    from alphalab.validation.repository import ValidationRepository
+    from apps.api.services import backtest_job_service
+
+    database, project, source_id, recipe = saved_snapshot_backtest
+    project_id = project["id"]
+    runtime, _, bars = snapshot_data
+    with closing(ResultStore(database)) as store:
+        original = store.get_backtest_record(source_id)
+        returns, weights = store.load_returns(source_id), store.load_weights(source_id)
+    assert not returns.empty and not weights.empty and json.loads(original["execution_json"])
+
+    with closing(StrategyRepository(database)) as repository:
+        repository.select_strategy(original["project_strategy_id"])
+        edited = repository.update_draft(project_id, project["draft_source"] + "\n# Edited after original run\n")
+        assert edited["current_revision"] > original["strategy_revision"]
+        repository.update_metadata(project_id, name="Edited", description="", profile="runtime",
+                                   settings={**project["settings"], "portfolio_value": 1000})
+    with closing(ValidationRepository(database)) as validations:
+        edited = validations.update_source(project_id, original["validation_source"].replace(
+            "periods_per_year: int = 252", "periods_per_year: int = 52",
+        ))
+        assert edited["current_revision"] > original["validation_revision"]
+    OperationsStore(runtime.root).save_recipe_draft(project_id, "# edited recipe")
+    runtime.write("rq.bars", bars.assign(close=bars.close * 2, raw_close=bars.raw_close * 2))
+
+    original_provenance = json.loads(original["provenance_json"])
+    changed_environment = {**original_provenance["environment"], "platform": "other-test-platform"}
+    monkeypatch.setattr("alphalab.provenance._environment_state", lambda: changed_environment)
+    jobs = backtest_job_service.BacktestJobManager(database)
+    monkeypatch.setattr(backtest_job_service, "manager", lambda: jobs)
+    path = f"/api/backtests/{source_id}/replay"
+    try:
+        assert replay_client.post(path, json={"confirm_python_execution": False}).status_code == 409
+        assert replay_client.post(path, json={"confirm_python_execution": True, "revision": 1}).status_code == 422
+        response = replay_client.post(path, json={"confirm_python_execution": True})
+        assert response.status_code == 202, response.text
+        replay_id = response.json()["id"]
+    finally:
+        jobs.shutdown()
+
+    with closing(ResultStore(database)) as store:
+        job = store.get_backtest_job(replay_id)
+        assert job["status"] == "succeeded", job
+        assert replay_id == job["result_id"] != source_id
+        replay = store.get_backtest_record(replay_id)
+        assert original["batch_id"] and replay["batch_id"] is None
+        for key in ("strategy_id", "project_strategy_id", "strategy_revision", "strategy_source_sha256",
+                    "validation_revision", "validation_source_sha256",
+                    "settings_json", "execution_json", "validation_output_json", "start_date", "end_date"):
+            assert replay[key] == original[key], key
+        provenance = json.loads(replay["provenance_json"])
+        assert provenance["replay_of"] == source_id
+        assert provenance["data_manifest_id"] == original_provenance["data_manifest_id"]
+        assert provenance["replay_runtime"] == {"same_code": True, "same_environment": False}
+        assert provenance["recipe_version"] == recipe
+        pd.testing.assert_frame_equal(returns, store.load_returns(replay_id), check_exact=True)
+        pd.testing.assert_frame_equal(weights, store.load_weights(replay_id), check_exact=True)
+        assert store.get_backtest_record(source_id) == original
+        pd.testing.assert_frame_equal(returns, store.load_returns(source_id), check_exact=True)
+        pd.testing.assert_frame_equal(weights, store.load_weights(source_id), check_exact=True)
+
+
+def test_replay_rejects_damaged_inputs_at_submission_and_execution(
+    saved_snapshot_backtest, snapshot_data, replay_client, monkeypatch,
+):
+    from contextlib import closing
+    from unittest.mock import Mock
+
+    from alphalab.store import ResultStore
+    from apps.api.services import backtest_job_service, strategy_service
+
+    database, project, source_id, _ = saved_snapshot_backtest
+    _, snapshots, _ = snapshot_data
+    path = f"/api/backtests/{source_id}/replay"
+    confirm = {"confirm_python_execution": True}
+    jobs = backtest_job_service.BacktestJobManager(database)
+    monkeypatch.setattr(backtest_job_service, "manager", lambda: jobs)
+    with closing(ResultStore(database)) as store:
+        original = store.get_backtest_record(source_id)
+    try:
+        with monkeypatch.context() as paused:
+            paused.setattr(jobs, "_schedule", lambda *_: None)
+            response = replay_client.post(path, json=confirm)
+            assert response.status_code == 202, response.text
+            job_id = response.json()["id"]
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE validation_source_packages SET source=source || ? WHERE project_id=? AND revision=?",
+                       ("\n# damaged", project["id"], original["validation_revision"]))
+        assert replay_client.post(path, json=confirm).status_code == 409
+        engine_run = Mock(side_effect=AssertionError("damaged source reached the engine"))
+        monkeypatch.setattr(strategy_service, "run_strategy_backtest", engine_run)
+        jobs.get(job_id)
+    finally:
+        jobs.shutdown()
+
+    with closing(ResultStore(database)) as store:
+        failed = store.get_backtest_job(job_id)
+        assert failed["status"] == "failed" and "validation" in failed["error_summary"].lower(), failed
+        engine_run.assert_not_called()
+        assert store.get_backtest_record(job_id) is None
+        assert store.get_backtest_record(source_id) == original
+
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE validation_source_packages SET source=? WHERE project_id=? AND revision=?",
+                       (original["validation_source"], project["id"], original["validation_revision"]))
+            db.execute("UPDATE backtests SET validation_source_sha256=? WHERE id=?", ("0" * 64, source_id))
+        assert replay_client.post(path, json=confirm).status_code == 409
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("UPDATE backtests SET validation_source_sha256=? WHERE id=?",
+                       (original["validation_source_sha256"], source_id))
+        manifest_id = json.loads(original["provenance_json"])["data_manifest_id"]
+        manifest_path = snapshots.manifests / f"{manifest_id}.json"
+        manifest_path.write_text("{}")
+        assert replay_client.post(path, json=confirm).status_code == 409
+        manifest_path.unlink()
+        assert replay_client.post(path, json=confirm).status_code == 409
+        assert {job["id"] for job in store.list_backtest_jobs()} == {source_id, job_id}
+
+
+def test_replay_api_refuses_missing_and_legacy_backtests(tmp_path, monkeypatch, replay_client):
+    from contextlib import closing
+
+    from alphalab.store import ResultStore
+
+    database = tmp_path / "research.db"
+    monkeypatch.setattr("alphalab.store._DEFAULT_DB", database)
+    with closing(ResultStore(database)) as store:
+        identity = store.save_backtest(pd.Series(dtype=float), {})
+        for source_id, status in (("absent", 404), (identity, 409)):
+            response = replay_client.post(f"/api/backtests/{source_id}/replay", json={"confirm_python_execution": True})
+            assert response.status_code == status, response.text
+        assert store.list_backtest_jobs() == []
+
+
+@pytest.mark.parametrize(
+    ("column", "damaged"),
+    [("manifest_json", "[]"), ("parameters_json", "{}"), ("data_requirements_json", "{}")],
+)
+def test_replay_rejects_changed_package_metadata(
+    saved_snapshot_backtest, replay_client, monkeypatch, column, damaged,
+):
+    from contextlib import closing
+
+    from alphalab.store import ResultStore
+    from apps.api.services import backtest_job_service
+
+    database, project, source_id, _ = saved_snapshot_backtest
+    jobs = backtest_job_service.BacktestJobManager(database)
+    monkeypatch.setattr(backtest_job_service, "manager", lambda: jobs)
+    path = f"/api/backtests/{source_id}/replay"
+    confirm = {"confirm_python_execution": True}
+    try:
+        with monkeypatch.context() as paused:
+            paused.setattr(jobs, "_schedule", lambda *_: None)
+            response = replay_client.post(path, json=confirm)
+            assert response.status_code == 202, response.text
+            job_id = response.json()["id"]
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute(f"UPDATE strategy_source_packages SET {column}=? WHERE project_id=? AND revision=?",
+                       (damaged, project["id"], project["current_revision"]))
+        rejected = replay_client.post(path, json=confirm)
+        assert rejected.status_code == 409, rejected.text
+        jobs.get(job_id)
+    finally:
+        jobs.shutdown()
+    with closing(ResultStore(database)) as store:
+        assert store.get_backtest_job(job_id)["status"] == "failed"
+        assert store.get_backtest_record(job_id) is None
+        assert store.get_backtest_record(source_id) is not None
