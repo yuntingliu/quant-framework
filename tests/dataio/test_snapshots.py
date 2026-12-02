@@ -1,13 +1,89 @@
 import hashlib
 import json
+import sqlite3
 
 import pandas as pd
 import pytest
 
-from alphalab import SnapshotStore, StrategyRepository, run_strategy_backtest
+from alphalab import SnapshotStore, StrategyRepository, create_runtime_engine, run_strategy_backtest
 from alphalab.dataio import DataLoadError
 from alphalab.dataio import snapshots as snapshot_module
 from alphalab.dataio.runtime import RuntimeStore
+
+
+def test_report_references_are_durable_and_never_imply_complete_coverage(tmp_path):
+    snapshots = SnapshotStore(tmp_path)
+    identity = snapshots.capture(["rq.bars"])["id"]
+    snapshots.register_report(identity, report_id="report-a", title="First report")
+    snapshots.register_report(identity, report_id="report-b", title="Second report")
+    snapshots.register_report(identity, report_id="report-a", title="Revised title")
+    check = SnapshotStore(tmp_path).deletion_check(identity)
+    assert check["reports"] == [{"report_id": "report-a", "title": "Revised title"},
+                                {"report_id": "report-b", "title": "Second report"}]
+    assert check["can_delete"] is False
+    assert check["reasons"] == ["REPORT_REFERENCES_EXIST", "REFERENCE_COVERAGE_UNVERIFIED"]
+
+
+def test_report_index_includes_indirect_and_unconfirmed_evidence(tmp_path):
+    store = SnapshotStore(tmp_path)
+    identity = store.capture(["rq.bars"])["id"]
+    store.register_report(identity, report_id="a", title="Momentum")
+    database = tmp_path / "app" / "alphalab.db"
+    database.parent.mkdir(exist_ok=True)
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE report_reference_reservations(report_id, status, reference_json)")
+        rows = [
+            ("a", "confirmed", {"kind": "data_manifest", "id": identity}),
+            ("a", "confirmed", {"kind": "backtest", "details": {"data_manifest": {"id": identity}}}),
+            ("b", "reserved", {"kind": "backtest", "details": {"data_manifest": {"id": identity}}}),
+            ("other", "confirmed", {"kind": "data_manifest", "id": "0" * 64}),
+        ]
+        connection.executemany("INSERT INTO report_reference_reservations VALUES (?, ?, ?)",
+                               [(rid, status, json.dumps(ref)) for rid, status, ref in rows])
+    check = store.deletion_check(identity)
+    assert check["publication_index"] == "available" and not check["can_delete"]
+    assert check["reports"] == [
+        {"report_id": "a", "title": "Momentum", "reservation_statuses": ["confirmed"]},
+        {"report_id": "b", "title": None, "reservation_statuses": ["reserved"]},
+    ]
+    with sqlite3.connect(database) as connection:
+        connection.execute("INSERT INTO report_reference_reservations VALUES ('bad', 'reserved', 'invalid')")
+    check = store.deletion_check(identity)
+    assert check["publication_index"] == "unreadable" and not check["can_delete"]
+    assert {report["report_id"] for report in check["reports"]} == {"a", "b"}
+
+
+def test_preview_before_report_index_exists_is_read_only(tmp_path):
+    store = SnapshotStore(tmp_path)
+    identity = store.capture(["rq.bars"])["id"]
+    check = store.deletion_check(identity)
+    assert check["publication_index"] == "not_initialized" and not check["can_delete"]
+    assert not (tmp_path / "app" / "alphalab.db").exists()
+    assert not (store.root / "references.sqlite3").exists()
+
+
+def test_report_reference_api_blocks_deletion_and_returns_reports(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from apps.api.routers import data
+
+    snapshots = SnapshotStore(tmp_path)
+    identity = snapshots.capture(["rq.bars"])["id"]
+    monkeypatch.setattr(data, "SnapshotStore", lambda: snapshots)
+    app = FastAPI()
+    app.include_router(data.router)
+    with TestClient(app) as client:
+        path = f"/api/data/snapshots/{identity}"
+        assert client.get(path + "/deletion-check").json()["reasons"] == ["REFERENCE_COVERAGE_UNVERIFIED"]
+        response = client.post(path + "/report-references", json={"report_id": "r1", "title": "Research"})
+        assert response.status_code == 200
+        response = client.delete(path)
+        assert response.status_code == 409
+        assert response.json()["detail"]["reports"] == [{"report_id": "r1", "title": "Research"}]
+        assert client.get("/api/data/snapshots/invalid/deletion-check").status_code == 422
+        assert client.get(f"/api/data/snapshots/{'0' * 64}/deletion-check").status_code == 409
+    assert snapshots.manifest(identity)["id"] == identity
 
 
 @pytest.fixture
@@ -82,6 +158,40 @@ def test_snapshot_rejects_manifest_path_escape(snapshot_data):
     with pytest.raises(DataLoadError):
         with snapshots.open(identity):
             pytest.fail("unsafe path accepted")
+
+
+def test_snapshot_instrument_asof_requires_an_eligible_observation(snapshot_data):
+    runtime, snapshots, _ = snapshot_data
+    first = runtime.read("rq.instruments")
+    runtime.write("rq.instruments", first.assign(snapshot_date="2024-02-01", board_type="Changed"))
+    manifest = snapshots.capture(["rq.instruments"])
+
+    with snapshots.open(manifest["id"]) as engine:
+        assert engine.get_instruments("2023-10-31").empty
+        for date in ("2023-11-01", "2024-01-31"):
+            assert engine.get_instruments(date)["board_type"].tolist() == ["MainBoard"]
+        assert engine.get_instruments("2024-02-01")["board_type"].tolist() == ["Changed"]
+        assert engine.get_instruments()["board_type"].tolist() == ["Changed"]
+        assert len(engine.get_instrument_master()) == 2
+
+    # Live data retains its historical listing-interval fallback.
+    live = create_runtime_engine(runtime.root)
+    assert live.get_instruments("2023-10-31")["board_type"].tolist() == ["MainBoard"]
+
+
+@pytest.mark.parametrize("undated", [False, True])
+def test_snapshot_instrument_asof_without_dated_rows(tmp_path, undated):
+    if undated:
+        store = RuntimeStore(tmp_path)
+        path = store.catalog.path("rq.instruments") / "legacy.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame({"symbol": ["000001.SZ"], "listed_date": ["2000-01-01"]}).to_parquet(path)
+    snapshots = SnapshotStore(tmp_path)
+    manifest = snapshots.capture(["rq.instruments"])
+    assert bool(manifest["files"]) is undated
+    with snapshots.open(manifest["id"]) as engine:
+        assert engine.get_instruments("2024-01-01").empty
+        assert len(engine.get_instrument_master()) == int(undated)
 
 
 def test_snapshot_read_view_is_isolated(snapshot_data):

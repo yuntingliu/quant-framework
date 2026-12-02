@@ -139,6 +139,8 @@ class LocalParquetMarketDataProvider:
 class LocalParquetInstrumentProvider:
     """Instrument metadata with listing intervals and optional dated snapshots."""
 
+    _strict_instrument_asof = False
+
     def __init__(
         self,
         instrument_dir: str | Path,
@@ -209,8 +211,12 @@ class LocalParquetInstrumentProvider:
             eligible_snapshots = (
                 snapshots.loc[snapshots.le(cutoff)] if cutoff is not None else snapshots
             )
-            snapshot = eligible_snapshots.max() if not eligible_snapshots.empty else snapshots.min()
+            snapshot = eligible_snapshots.max()
+            if eligible_snapshots.empty and not self._strict_instrument_asof:
+                snapshot = snapshots.min()
             selected = frame.loc[frame["snapshot_date"].eq(snapshot)].copy()
+        elif cutoff is not None and self._strict_instrument_asof:
+            selected = frame.iloc[:0]
         if cutoff is not None:
             if "listed_date" in selected:
                 selected = selected.loc[
@@ -426,7 +432,8 @@ class PartitionedParquetMarketDataProvider(LocalParquetMarketDataProvider):
 class PartitionedParquetInstrumentProvider(LocalParquetInstrumentProvider):
     """Instrument provider for ignored runtime snapshots."""
 
-    def __init__(self, runtime_root: str | Path):
+    def __init__(self, runtime_root: str | Path, *, strict_instrument_asof: bool = False):
+        self._strict_instrument_asof = strict_instrument_asof
         self.catalog = DataCatalog(runtime_root)
         self.instrument_dir = self.catalog.path("rq.instruments")
         self.path = self.instrument_dir

@@ -4,8 +4,9 @@ import hashlib
 import json
 import re
 import shutil
+import sqlite3
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from alphalab.dataio.catalog import DATASETS, DataCatalog
 from alphalab.dataio.engine import create_runtime_engine
 from alphalab.dataio.errors import DataLoadError
 from alphalab.dataio.runtime import RuntimeStore
+from alphalab.dataio.snapshot_references import read_snapshot_references
 from alphalab.utils.paths import RUNTIME_DIR
 
 
@@ -36,6 +38,71 @@ class SnapshotStore:
         self.manifests = self.root / "manifests"
         self.objects.mkdir(parents=True, exist_ok=True)
         self.manifests.mkdir(parents=True, exist_ok=True)
+
+    def register_report(self, identity, *, report_id, title):
+        """Retain report evidence even when a later report revision omits it."""
+        if not isinstance(report_id, str) or not report_id.strip():
+            raise ValueError("report_id is required")
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("report title is required")
+        runtime = RuntimeStore(self.runtime_root)
+        with runtime.dataset_lock("snapshot-publication", timeout_seconds=30):
+            self.manifest(identity)
+            with self._references() as connection:
+                connection.execute(
+                    "INSERT INTO report_references VALUES (?, ?, ?) "
+                    "ON CONFLICT(snapshot_id, report_id) DO UPDATE SET title=excluded.title",
+                    (identity, report_id, title),
+                )
+
+    @contextmanager
+    def _references(self):
+        connection = sqlite3.connect(self.root / "references.sqlite3")
+        try:
+            with connection:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS report_references ("
+                    "snapshot_id TEXT NOT NULL, report_id TEXT NOT NULL, title TEXT NOT NULL, "
+                    "PRIMARY KEY(snapshot_id, report_id))"
+                )
+                yield connection
+        finally:
+            connection.close()
+
+    def deletion_check(self, identity):
+        self.manifest(identity)
+        reports = {}
+        manual_db = self.root / "references.sqlite3"
+        if manual_db.exists():
+            try:
+                with closing(sqlite3.connect(manual_db.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+                    for report_id, title in connection.execute(
+                        "SELECT report_id, title FROM report_references WHERE snapshot_id=?", (identity,),
+                    ):
+                        reports[report_id] = {"report_id": report_id, "title": title}
+            except sqlite3.DatabaseError as exc:
+                raise DataLoadError("Cannot read local report references; deletion blocked") from exc
+
+        references, statuses = read_snapshot_references(self.runtime_root / "app" / "alphalab.db", identity)
+        for reservation in references["reports"]:
+            report_id = reservation["report_id"]
+            report = reports.setdefault(report_id, {"report_id": report_id, "title": None})
+            report.setdefault("reservation_statuses", []).append(reservation["status"])
+
+        reasons = ["REPORT_REFERENCES_EXIST"] if reports else []
+        for name, reason in (("backtests", "BACKTEST_REFERENCES_EXIST"), ("jobs", "JOB_REFERENCES_EXIST"),
+                             ("experiments", "EXPERIMENT_REFERENCES_EXIST")):
+            if references[name]:
+                reasons.append(reason)
+        reasons.append("REFERENCE_COVERAGE_UNVERIFIED")
+        return {
+            "snapshot_id": identity, "can_delete": False, "reasons": reasons,
+            "reports": [reports[key] for key in sorted(reports)],
+            "publication_index": statuses.pop("reports"),
+            "backtests": [row["id"] for row in references["backtests"]],
+            "jobs": references["jobs"], "experiments": references["experiments"],
+            "research_indexes": statuses,
+        }
 
     def capture(self, datasets=None):
         runtime = RuntimeStore(self.runtime_root)
@@ -127,7 +194,7 @@ class SnapshotStore:
                         raise DataLoadError(f"Corrupt snapshot object: {entry['sha256']}")
                 except OSError as exc:
                     raise DataLoadError(f"Missing snapshot object: {entry['sha256']}") from exc
-            yield create_runtime_engine(root)
+            yield create_runtime_engine(root, strict_instrument_asof=True)
 
     def collect_orphans(self, *, confirm=False):
         """Retain every published manifest; remove only unreachable objects."""

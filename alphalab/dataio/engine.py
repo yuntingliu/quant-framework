@@ -487,7 +487,9 @@ def create_rq_engine_from_env(
     return engine
 
 
-def create_runtime_engine(runtime_dir: str | Path | None = None) -> DataEngine:
+def create_runtime_engine(
+    runtime_dir: str | Path | None = None, *, strict_instrument_asof: bool = False,
+) -> DataEngine:
     """Create an engine over ignored, partitioned runtime data."""
 
     root = Path(runtime_dir) if runtime_dir is not None else RUNTIME_DIR
@@ -499,7 +501,7 @@ def create_runtime_engine(runtime_dir: str | Path | None = None) -> DataEngine:
     )
     engine.register_instrument(
         "runtime",
-        PartitionedParquetInstrumentProvider(root),
+        PartitionedParquetInstrumentProvider(root, strict_instrument_asof=strict_instrument_asof),
         default=True,
     )
     engine.register_fundamental(
