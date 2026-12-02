@@ -199,10 +199,54 @@ def _resolve_fragments(part: str, code: str, position: int, depth: int = 0) -> L
     if re.fullmatch(r"[A-Za-z_$][\w$]*", part):
         rhs = _assignment_rhs(code, part, position)
         if rhs is not None:
+            # Finite-action dispatch: `name.slice(...)` where `name` ranges over a finite
+            # list of string literals pins concrete action routes instead of {arg}.
+            sliced = _resolve_sliced_literals(rhs, code, position)
+            if sliced is not None:
+                return sliced
             resolved = _resolve_paths(rhs, code, position, depth + 1)
             if resolved:
                 return sorted(resolved)
+    sliced = _resolve_sliced_literals(part, code, position)
+    if sliced is not None:
+        return sliced
     return ["{arg}"]
+
+
+_SLICE_CALL = re.compile(r"^([A-Za-z_$][\w$]*)\.slice\((.*)\)$", re.DOTALL)
+
+
+def _constrained_string_values(code: str, name: str, before: int) -> Optional[List[str]]:
+    """Finite string-literal list `X` if `[...].includes(name)` appears before `before`."""
+    pattern = re.compile(r"\[([^\[\]]*)\]\s*\.includes\s*\(\s*" + re.escape(name) + r"\s*\)")
+    for match in pattern.finditer(code[:before]):
+        values = [left or right for left, right in re.findall(r"'([^']*)'|\"([^\"]*)\"", match.group(1))]
+        if values:
+            return values
+    return None
+
+
+def _resolve_sliced_literals(part: str, code: str, position: int) -> Optional[List[str]]:
+    """Resolve `name.slice(start)` / `name.slice('prefix'.length)` over a finite literal list."""
+    match = _SLICE_CALL.match(part.strip())
+    if match is None:
+        return None
+    values = _constrained_string_values(code, match.group(1), position)
+    if not values:
+        return None
+    arg_text = match.group(2).strip()
+    start = 0
+    if arg_text:
+        first_arg = arg_text.split(",")[0].strip()
+        if first_arg.endswith(".length"):
+            literal = _literal_text(first_arg[: -len(".length")].strip())
+            start = len(literal) if literal is not None else 0
+        else:
+            try:
+                start = int(first_arg)
+            except ValueError:
+                return None
+    return sorted(value[start:] for value in values)
 
 
 def _resolve_paths(expression: str, code: str, position: int, depth: int = 0) -> set:
