@@ -25,7 +25,7 @@ def test_time_limit_closes_the_record(hanging_adapter):
     assert rec.execution["status"] == "timeout"
     assert rec.is_complete is True
     assert rec.timestamps["duration_s"] >= 0.15
-    assert rec.results["errors"] == [{"code": "TIMEOUT", "summary": "Trial exceeded its 0.2s time limit"}]
+    assert rec.results["errors"] == [{"code": "TIMEOUT", "summary": "Trial exceeded its 0.2s time limit", "phase": "run"}]
     assert hanging_adapter.stop_calls >= 1
 
 

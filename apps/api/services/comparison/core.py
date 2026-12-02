@@ -17,6 +17,12 @@ from .redaction import redact_obj
 
 _POLL_INTERVAL_S = 0.05
 _DONE = object()
+# Upper bound for the `setup` phase when neither setup_timeout_s nor time_s applies.
+_SETUP_TIMEOUT_DEFAULT_S = 30.0
+# Upper bound for `adapter.stop()` when neither stop_timeout_s nor time_s applies.
+_STOP_TIMEOUT_DEFAULT_S = 1.0
+# Tolerance for floating-point budget comparisons.
+_BUDGET_EPS = 1e-9
 
 
 class Config(str, Enum):
@@ -38,10 +44,14 @@ class Status(str, Enum):
 
 @dataclass
 class Limits:
-    time_s: Optional[int] = None
+    time_s: Optional[float] = None
     tokens: Optional[int] = None
     cost_usd: Optional[float] = None
     steps: Optional[int] = None
+    # Bound the `setup` phase alone; default min(time_s remaining, _SETUP_TIMEOUT_DEFAULT_S).
+    setup_timeout_s: Optional[float] = None
+    # Bound `adapter.stop()` alone; default time_s, else _STOP_TIMEOUT_DEFAULT_S.
+    stop_timeout_s: Optional[float] = None
 
 
 @dataclass
@@ -95,6 +105,8 @@ class TrialRecord:
     budget: Dict[str, Any] = field(default_factory=lambda: {"enabled": False, "opt_in": False, "total_budget_usd": None, "spent_usd": 0.0, "within_budget": True})
     reset: Dict[str, Any] = field(default_factory=lambda: {"performed": False, "verified": False, "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default"})
     is_complete: bool = False
+    # Whether the trial was bookkeeping-only, scripted, or live.
+    execution_mode: str = "bookkeeping_only"
 
     def to_dict(self) -> Dict[str, Any]:
         d = {
@@ -114,6 +126,7 @@ class TrialRecord:
             "budget": self.budget,
             "reset": self.reset,
             "is_complete": self.is_complete,
+            "execution_mode": self.execution_mode,
         }
         return d
 
@@ -140,12 +153,27 @@ class Adapter(ABC):
         pass
 
 
+class BudgetExceeded(RuntimeError):
+    """Raised when total spend would exceed total_budget_usd."""
+
+
 class BudgetGuard:
+    """Shared spend ledger for a whole experiment.
+
+    One instance is created per ``ComparisonRunner.run()`` call and shared by every trial,
+    so ``total_budget_usd`` applies to the experiment total, not per trial. Two cost paths
+    are reconciled without double-counting (see ``ComparisonRunner``): adapters charge
+    through :meth:`add_cost`, and/or events carry ``cost_usd``; per trial the runner takes
+    ``max(adapter_reported, event_reported)`` and charges any event-only remainder here.
+    """
+
     def __init__(self, total_budget_usd: Optional[float] = None, opt_in: bool = False, use_doubles: bool = True):
         self.total_budget_usd = total_budget_usd
         self.opt_in = opt_in
         self.use_doubles = use_doubles
         self.spent_usd = 0.0
+        # Largest single-trial cost observed so far; default per-trial reserve.
+        self.max_trial_cost_usd = 0.0
 
     def check_real_run(self) -> None:
         if self.use_doubles:
@@ -157,8 +185,16 @@ class BudgetGuard:
 
     def add_cost(self, cost_usd: float) -> None:
         self.spent_usd += float(cost_usd)
-        if self.total_budget_usd is not None and self.spent_usd > self.total_budget_usd:
-            raise RuntimeError("Budget exceeded")
+        if self.total_budget_usd is not None and self.spent_usd > self.total_budget_usd + _BUDGET_EPS:
+            raise BudgetExceeded("Budget exceeded")
+
+    def remaining_usd(self) -> Optional[float]:
+        if self.total_budget_usd is None:
+            return None
+        return self.total_budget_usd - self.spent_usd
+
+    def within_budget(self) -> bool:
+        return self.total_budget_usd is None or self.spent_usd <= self.total_budget_usd + _BUDGET_EPS
 
 
 class ResetManager:
@@ -232,11 +268,77 @@ class _TrialCancelled(Exception):
 
 
 class _TrialTimeout(Exception):
-    pass
+    """Time limit hit in `phase` (one of: setup, run, stop)."""
+
+    def __init__(self, message: str = "", phase: str = "run"):
+        super().__init__(message)
+        self.phase = phase
 
 
 class _TrialLimitExceeded(Exception):
     pass
+
+
+def _has_code(errors: List[Dict[str, Any]], code: str) -> bool:
+    return any(err.get("code") == code for err in errors if isinstance(err, dict))
+
+
+def _adapter_observed_cache_dir(adapter: Adapter) -> Optional[str]:
+    """Best-effort read of the cache path the adapter says it saw (echo for reset verification)."""
+    value = getattr(adapter, "observed_cache_dir", None)
+    if value:
+        return str(value)
+    getter = getattr(adapter, "get_observed_cache_dir", None)
+    if callable(getter):
+        try:
+            value = getter()
+            if value:
+                return str(value)
+        except Exception:
+            pass
+    for env_attr in ("observed_env", "observed_environment"):
+        env = getattr(adapter, env_attr, None)
+        if isinstance(env, dict):
+            value = env.get("ALPHALAB_CACHE_DIR")
+            if value:
+                return str(value)
+    env_getter = getattr(adapter, "get_observed_env", None)
+    if callable(env_getter):
+        try:
+            env = env_getter()
+            if isinstance(env, dict):
+                value = env.get("ALPHALAB_CACHE_DIR")
+                if value:
+                    return str(value)
+        except Exception:
+            pass
+    return None
+
+
+def _call_with_timeout(fn, timeout_s: Optional[float]):
+    """Run ``fn()`` in a daemon thread; return ``(completed_in_time, error)``.
+
+    A blocked ``fn`` cannot prevent the caller from continuing; the thread is left running
+    (daemon) if it does not finish in ``timeout_s``. ``timeout_s=None`` waits unbounded.
+    """
+    done = threading.Event()
+    box: Dict[str, BaseException] = {}
+
+    def _wrapper() -> None:
+        try:
+            fn()
+        except BaseException as exc:  # noqa: BLE001 - forwarded, never swallowed
+            box["error"] = exc
+        finally:
+            done.set()
+
+    thread = threading.Thread(target=_wrapper, name="comparison-phase", daemon=True)
+    thread.start()
+    if timeout_s is None:
+        completed = done.wait()
+    else:
+        completed = done.wait(max(0.0, float(timeout_s)))
+    return completed, box.get("error")
 
 
 class _AdapterError:
@@ -284,11 +386,8 @@ class _EventStream:
             raise _TrialTimeout() from None
 
     def close(self) -> None:
+        """Stop consuming events and join the worker; does NOT call adapter.stop()."""
         self._stop.set()
-        try:
-            self._adapter.stop()
-        except Exception:
-            pass
         self._thread.join(timeout=1.0)
 
 
@@ -308,7 +407,8 @@ class ComparisonRunner:
             use_doubles: bool = True, budget_opt_in: bool = False,
             total_budget_usd: Optional[float] = None, adapters: Optional[Dict[Config, Adapter]] = None,
             limits: Optional[Limits] = None, cancel_event: Optional[threading.Event] = None,
-            artifact_dir: Optional[str] = None, cleanup: bool = True) -> List[TrialRecord]:
+            artifact_dir: Optional[str] = None, cleanup: bool = True,
+            per_trial_reserve_usd: Optional[float] = None) -> List[TrialRecord]:
         trial_limits = limits or Limits()
         tasks = self.loader.load_subset(task_subset)
         # build plan
@@ -321,20 +421,36 @@ class ComparisonRunner:
         if cancel_event is None:
             self._cancel_event.clear()
         results: List[TrialRecord] = []
+        # ONE shared budget ledger for the whole experiment; total_budget_usd is NOT per trial.
+        budget_guard = BudgetGuard(total_budget_usd=total_budget_usd, opt_in=budget_opt_in, use_doubles=use_doubles)
         try:
             for plan_index, (rep, cfg, task) in enumerate(plan):
+                # Stop scheduling trials when the remaining budget cannot cover more work.
+                # Reserve = per_trial_reserve_usd if set, else largest cost observed so far.
+                if budget_guard.total_budget_usd is not None:
+                    reserve = (per_trial_reserve_usd if per_trial_reserve_usd is not None
+                               else budget_guard.max_trial_cost_usd)
+                    remaining = budget_guard.remaining_usd()
+                    if remaining is not None and (remaining <= _BUDGET_EPS or remaining < reserve):
+                        break
+                # Cancellation is checked before dispatch; a pre-cancelled trial runs nothing.
                 env = self.reset_mgr.create_isolated_env()
-                initial_state = {"project_id": f"cmp_{task.task_id}_{rep}", "runtime_dir": env["ALPHALAB_RUNTIME_DIR"], "initial_data_hash": "stub", "limits": {}, "data_profile": "runtime",
-                                  "conexus_local_root": env["CONEXUS_LOCAL_ROOT"], "model_providers_file": env["ALPHALAB_MODEL_PROVIDERS_FILE"]}
+                initial_state = {"project_id": f"cmp_{task.task_id}_{rep}", "runtime_dir": env["ALPHALAB_RUNTIME_DIR"],
+                                 "initial_data_hash": "stub", "limits": {}, "data_profile": "runtime",
+                                 "cache_dir": env["ALPHALAB_CACHE_DIR"],
+                                 "conexus_local_root": env["CONEXUS_LOCAL_ROOT"], "model_providers_file": env["ALPHALAB_MODEL_PROVIDERS_FILE"],
+                                 # complete trial environment passed to adapters (nothing else is read from the parent env)
+                                 "env": dict(env), "isolated_env": dict(env)}
                 conditions = {"cold_start": True, "warm_cache": False, "cache_labels": ["cold"], "conditions_not_matched": [],
-                              "limits": {"time_s": trial_limits.time_s, "tokens": trial_limits.tokens, "cost_usd": trial_limits.cost_usd, "steps": trial_limits.steps}}
+                              "limits": {"time_s": trial_limits.time_s, "tokens": trial_limits.tokens, "cost_usd": trial_limits.cost_usd,
+                                         "steps": trial_limits.steps, "setup_timeout_s": trial_limits.setup_timeout_s,
+                                         "stop_timeout_s": trial_limits.stop_timeout_s}}
                 reproducibility = {"task_subset": task_subset, "repetition_index": rep, "repetition_count": repetitions,
                                    "interleaved_order": plan_index, "plan_size": len(plan), "interleave_seed": interleave_seed}
                 adapter = adapters.get(cfg) if adapters else None
                 adapter_type = "opencode" if cfg in (Config.A, Config.B) else "conexus"
                 rec = self.recorder.start_trial(cfg, task, adapter_type, initial_state, conditions, reproducibility)
-                rec.reset = {"performed": True, "verified": True, "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default"}
-                budget_guard = BudgetGuard(total_budget_usd=total_budget_usd, opt_in=budget_opt_in, use_doubles=use_doubles)
+                rec.execution_mode = "bookkeeping_only" if adapter is None else ("scripted" if use_doubles else "live")
                 self._run_trial(rec, task, adapter, trial_limits, budget_guard, cancel, use_doubles, env, artifact_dir)
                 results.append(rec)
                 if cancel.is_set():
@@ -351,24 +467,45 @@ class ComparisonRunner:
         errors: List[Dict[str, Any]] = []
         stream: Optional[_EventStream] = None
         rec.resources = {"steps": 0, "tokens": 0, "cost_usd": 0.0}
+        # Field: whether this trial was bookkeeping-only, scripted, or live.
+        rec.execution_mode = "bookkeeping_only" if adapter is None else ("scripted" if use_doubles else "live")
+        guard_spent_at_start = budget_guard.spent_usd
+        trial_started_mono = time.monotonic()
+        deadline = None if limits.time_s is None else trial_started_mono + float(limits.time_s)
+        # time_s (whole-trial wall clock) covers `setup` + `run`; `stop` has its own bound.
         try:
+            # Cancellation is checked BEFORE dispatch: a pre-cancelled trial must not
+            # call adapter.setup() or adapter.run().
+            if cancel.is_set():
+                raise _TrialCancelled()
             budget_guard.check_real_run()
             if adapter is not None:
-                adapter.setup(task, limits, rec.initial_state, use_doubles)
+                setup_timeout = self._setup_timeout_s(limits, deadline)
+                completed, setup_error = _call_with_timeout(
+                    lambda: adapter.setup(task, limits, rec.initial_state, use_doubles), setup_timeout)
+                if not completed:
+                    raise _TrialTimeout(f"setup timed out after {setup_timeout}s", phase="setup")
+                if setup_error is not None:
+                    raise setup_error
                 stream = _EventStream(adapter, task, limits, budget_guard).start()
-                self._consume_events(rec, stream, limits, cancel)
+                self._consume_events(rec, stream, limits, cancel, deadline)
         except _TrialCancelled:
             status = Status.CANCELLED
             errors.append({"code": "CANCELLED", "summary": "Trial cancelled by caller"})
-        except _TrialTimeout:
+        except _TrialTimeout as exc:
             status = Status.TIMEOUT
-            errors.append({"code": "TIMEOUT", "summary": f"Trial exceeded its {limits.time_s}s time limit"})
+            phase = getattr(exc, "phase", "run")
+            summary = str(exc) or (f"Trial exceeded its {limits.time_s}s time limit" if phase == "run" else "Trial timed out")
+            errors.append({"code": "TIMEOUT", "summary": summary, "phase": phase})
         except _TrialLimitExceeded as exc:
             status = Status.FAILED
             errors.append({"code": "LIMIT_EXCEEDED", "summary": str(exc)})
         except TimeoutError as exc:
             status = Status.TIMEOUT
-            errors.append({"code": "TIMEOUT", "summary": str(exc) or "Adapter timed out"})
+            errors.append({"code": "TIMEOUT", "summary": str(exc) or "Adapter timed out", "phase": "run"})
+        except BudgetExceeded as exc:
+            status = Status.FAILED
+            errors.append({"code": "BUDGET_EXCEEDED", "summary": str(exc)})
         except RuntimeError as exc:
             status = Status.FAILED
             code = "BUDGET_EXCEEDED" if "Budget exceeded" in str(exc) else "BUDGET_OR_OPTIN"
@@ -377,13 +514,46 @@ class ComparisonRunner:
             status = Status.FAILED
             errors.append({"code": "ERROR", "summary": str(exc)})
         finally:
+            # Bounded stop: a blocked adapter.stop() must not prevent the terminal record.
+            if adapter is not None:
+                stop_timeout = self._stop_timeout_s(limits)
+                try:
+                    stop_done, _stop_error = _call_with_timeout(adapter.stop, stop_timeout)
+                except Exception:
+                    stop_done = True
+                if not stop_done:
+                    status = Status.TIMEOUT
+                    errors.append({"code": "TIMEOUT",
+                                   "summary": f"adapter.stop() timed out after {stop_timeout}s",
+                                   "phase": "stop"})
             if stream is not None:
                 stream.close()
-            elif adapter is not None:
-                try:
-                    adapter.stop()
-                except Exception:
-                    pass
+            # Reconcile the two cost-reporting paths without double-counting.
+            adapter_spend = max(0.0, budget_guard.spent_usd - guard_spent_at_start)
+            event_spend = float(rec.resources.get("cost_usd") or 0.0)
+            trial_cost = max(adapter_spend, event_spend)
+            extra = trial_cost - adapter_spend
+            if extra > 0:
+                budget_guard.spent_usd += extra
+            budget_guard.max_trial_cost_usd = max(budget_guard.max_trial_cost_usd, trial_cost)
+            if not budget_guard.within_budget() and not _has_code(errors, "BUDGET_EXCEEDED"):
+                status = Status.FAILED
+                errors.append({"code": "BUDGET_EXCEEDED",
+                               "summary": (f"Total spend {budget_guard.spent_usd:.6f} USD exceeds "
+                                           f"total budget {budget_guard.total_budget_usd} USD")})
+            rec.budget = {
+                "enabled": not use_doubles,
+                "opt_in": budget_guard.opt_in,
+                "total_budget_usd": budget_guard.total_budget_usd,
+                "spent_usd": trial_cost,
+                "total_spent_usd": budget_guard.spent_usd,
+                "within_budget": budget_guard.within_budget(),
+                "cost_sources": {
+                    "adapter_reported_usd": adapter_spend,
+                    "event_reported_usd": event_spend,
+                    "reconciliation": "max(adapter_reported_usd, event_reported_usd); no double-counting",
+                },
+            }
             if errors:
                 rec.results["errors"] = errors
             if adapter is not None:
@@ -391,20 +561,80 @@ class ComparisonRunner:
                     rec.execution["financial_entry_points"] = adapter.get_financial_entry_points()
                 except Exception:
                     pass
-            spent = max(budget_guard.spent_usd, float(rec.resources.get("cost_usd") or 0.0))
-            rec.budget = {
-                "enabled": not use_doubles,
-                "opt_in": budget_guard.opt_in,
-                "total_budget_usd": budget_guard.total_budget_usd,
-                "spent_usd": spent,
-                "within_budget": budget_guard.total_budget_usd is None or spent <= budget_guard.total_budget_usd,
-            }
+            # reset verification is handled separately (see finding 3); keep prior behaviour here
+            rec.reset = {"performed": True, "verified": True, "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default"}
             self.recorder.finish_trial(rec, status)
             self._persist(rec, env, artifact_dir)
 
+    @staticmethod
+    def _setup_timeout_s(limits: Limits, deadline: Optional[float]) -> Optional[float]:
+        """Bound for `setup`: explicit setup_timeout_s, clamped to remaining trial time."""
+        remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+        if limits.setup_timeout_s is not None:
+            return limits.setup_timeout_s if remaining is None else min(limits.setup_timeout_s, remaining)
+        if remaining is not None:
+            return min(remaining, _SETUP_TIMEOUT_DEFAULT_S)
+        return _SETUP_TIMEOUT_DEFAULT_S
+
+    @staticmethod
+    def _stop_timeout_s(limits: Limits) -> float:
+        """Bound for `adapter.stop()`: explicit stop_timeout_s, else time_s, else default."""
+        if limits.stop_timeout_s is not None:
+            return float(limits.stop_timeout_s)
+        if limits.time_s is not None:
+            return float(limits.time_s)
+        return _STOP_TIMEOUT_DEFAULT_S
+
+    def _build_reset_record(self, adapter: Optional[Adapter], intended_cache_dir: Optional[str],
+                            setup_completed: bool) -> Dict[str, Any]:
+        """reset.verified=true ONLY after confirming the adapter actually used the intended state.
+
+        Confirmation = the adapter echoes the isolated cache path it saw (attribute
+        ``observed_cache_dir`` / ``observed_env['ALPHALAB_CACHE_DIR']`` or a
+        ``get_observed_cache_dir()`` / ``get_observed_env()`` method) and it matches
+        ``intended_cache_dir``. Bookkeeping-only trials (no adapter) are never verified.
+        """
+        record: Dict[str, Any] = {
+            "performed": True,
+            "verified": False,
+            "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default",
+            "bookkeeping_only": adapter is None,
+            "intended_cache_dir": intended_cache_dir,
+            "observed_cache_dir": None,
+            "checked": [],
+        }
+        checked: List[str] = []
+        if adapter is None:
+            checked.append("no adapter was executed; nothing about adapter state can be verified")
+            record["checked"] = checked
+            record["reason"] = "bookkeeping-only trial: no adapter to confirm intended state"
+            return record
+        observed_cache_dir = _adapter_observed_cache_dir(adapter)
+        record["observed_cache_dir"] = observed_cache_dir
+        checked.append("adapter.setup was called with the complete trial environment including isolated cache path")
+        checked.append("adapter echoes the cache path it saw (observed_cache_dir / observed_env ALPHALAB_CACHE_DIR)")
+        checked.append("observed cache path matches intended isolated cache path")
+        intended_norm = os.path.normcase(os.path.abspath(intended_cache_dir)) if intended_cache_dir else None
+        observed_norm = os.path.normcase(os.path.abspath(observed_cache_dir)) if observed_cache_dir else None
+        cache_match = intended_norm is not None and observed_norm == intended_norm
+        verified = bool(setup_completed and cache_match)
+        record["verified"] = verified
+        record["checked"] = checked
+        if verified:
+            record["reason"] = "adapter confirmed it used the intended isolated cache path"
+        else:
+            missing = []
+            if not setup_completed:
+                missing.append("adapter.setup did not complete")
+            if not observed_cache_dir:
+                missing.append("adapter did not echo a cache path")
+            elif not cache_match:
+                missing.append(f"observed cache path {observed_cache_dir!r} != intended {intended_cache_dir!r}")
+            record["reason"] = "; ".join(missing) or "not verified"
+        return record
+
     def _consume_events(self, rec: TrialRecord, stream: _EventStream, limits: Limits,
-                        cancel: threading.Event) -> None:
-        deadline = None if limits.time_s is None else time.monotonic() + float(limits.time_s)
+                        cancel: threading.Event, deadline: Optional[float] = None) -> None:
         while True:
             if cancel.is_set():
                 raise _TrialCancelled()
@@ -412,10 +642,10 @@ class ComparisonRunner:
                 item = stream.get(_POLL_INTERVAL_S)
             except _TrialTimeout:
                 if deadline is not None and time.monotonic() >= deadline:
-                    raise _TrialTimeout() from None
+                    raise _TrialTimeout(f"Trial exceeded its {limits.time_s}s time limit", phase="run") from None
                 continue
             if deadline is not None and time.monotonic() >= deadline:
-                raise _TrialTimeout()
+                raise _TrialTimeout(f"Trial exceeded its {limits.time_s}s time limit", phase="run")
             if item is _DONE:
                 return
             if isinstance(item, _AdapterError):

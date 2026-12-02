@@ -66,13 +66,12 @@ def test_opted_in_run_with_budget_completes(make_adapter):
     )
 
     assert rec.execution["status"] == "completed"
-    assert rec.budget == {
-        "enabled": True,
-        "opt_in": True,
-        "total_budget_usd": 1.0,
-        "spent_usd": 0.0,
-        "within_budget": True,
-    }
+    assert rec.budget["enabled"] is True
+    assert rec.budget["opt_in"] is True
+    assert rec.budget["total_budget_usd"] == 1.0
+    assert rec.budget["spent_usd"] == 0.0
+    assert rec.budget["total_spent_usd"] == 0.0
+    assert rec.budget["within_budget"] is True
 
 
 def test_doubles_run_is_free_and_needs_no_opt_in(make_adapter):
