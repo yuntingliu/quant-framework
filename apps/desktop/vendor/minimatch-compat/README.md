@@ -4,7 +4,7 @@ GHSA-g3hv-75wg-m249 affects minimatch versions before 11.0.1. The desktop
 dependency graph still contains consumers of the pre-v6 callable CommonJS API
 (including `@electron/asar` and `dir-compare`). Simply overriding these to v11
 breaks packaging. This package preserves that export shape and delegates all
-matching to the pinned, patched upstream minimatch 11.0.3 dependency. It does
+matching to the patched upstream minimatch version pinned in this package. It does
 not vendor or reimplement the matching algorithm, and npm audits the real
 upstream dependency normally.
 
