@@ -14,21 +14,27 @@ with snapshots.open(manifest["id"]) as engine:
     bars = engine.get_bars(["000001.SZ"], "2024-01-01", "2024-03-29")
 ```
 
-An explicit dataset list limits capture. Manifests record dataset IDs, relative
-partition paths, sizes, hashes and capture time. Capture time is not an effective
-or availability date; existing PIT fields remain unchanged. This first increment
-captures complete dataset partitions, not a trace of the exact queries used by a run.
-
-Opening verifies the manifest and every copied object, then supplies the existing
-runtime engine over an isolated temporary view. Missing/corrupt data fails; current
+Use `alphalab data capture-snapshot` to publish a local snapshot and print the
+`data_manifest_id` for the desktop or API. The output includes the partition count.
+Use `--datasets` to limit capture. The manifest lists dataset IDs, relative paths,
+sizes and hashes for complete partitions. It records capture time separately
+from the effective and availability dates in the data. Each snapshot-backed run stores
+a separate `provenance.data_read_trace` for the strategy, benchmark and attribution
+reads. It records the relative paths and checksums submitted to the data reader,
+partitions inspected to determine coverage, query operations, requested date or
+quarter bounds and the min/max dates returned. A range can contain gaps.
+Opening a snapshot verifies the manifest and every copied object, then supplies
+the runtime engine over an isolated temporary view. Missing/corrupt data fails; current
 runtime data is never substituted. The engine must stay inside the context manager.
 Temporary reads use additional disk space and are removed on normal exit.
 
-In a snapshot view, `get_instruments(asof_date=...)` returns the latest dated
-instrument observation on or before the requested date, filtered by listing
-intervals. With no eligible observation the result is empty. This rule applies
-to dated lookups. Strategy range preparation uses the full instrument master
-and its listing intervals; PIT validation of that separate path remains necessary.
+For frozen data, point-in-time instrument lookups use the latest observed slice
+of each asset type on or before the event date and apply its listing intervals.
+An ETF observation can remain current when a new stock slice arrives. Strategies,
+execution callbacks and the default benchmark use dated observations. A future
+correction to a delisting date affects settlement only after the correction is
+observed. A master with no dated observations in or before the range cannot
+support a frozen backtest. Live runs retain the listing-interval convention.
 
 Backtest job and batch requests accept an optional `data_manifest_id`. The job
 persists this ID with the pinned strategy/validation revisions, settings, and a
@@ -44,13 +50,22 @@ explicitly marked `recorded_at_submission` or `not_recorded`: a draft at submiss
 does not prove which recipe acquired historical partitions. Code/environment
 fingerprints describe execution; they do not restore an old executable environment.
 
+Version 2 manifests attach acquisition evidence to each partition whose published
+path and SHA-256 match the writer's record. It includes the last write time,
+job ID when available, and recorded recipe hashes across merged writes. This
+history describes writes to the partition rather than the origin of each row.
+Unknown writers and untracked files are explicitly identified. The private
+operations database retains the corresponding recipe sources. Version 1
+manifests remain readable with their original IDs and carry no acquisition evidence.
+
 In the desktop 验证与回测 workbench, paste an existing manifest ID into 数据快照 ID
 under 回测样本 to run all selected strategies against that snapshot. Enter the dates
 manually if the current runtime data is unavailable. Leave the snapshot field
 empty to use current runtime data. Under 回测结果, select a snapshot-backed result
 and choose 复现此回测. Confirm execution of the recorded local Python. The completed
 job opens as a new history entry showing the snapshot ID, source run ID and whether
-the code and environment fingerprints match the source run.
+the code and environment fingerprints match the source run. Expand the evidence
+details to inspect partition checksums, acquisition recipes and observed read ranges.
 
 To submit the same replay through the API, call
 `POST /api/backtests/{backtest_id}/replay` with
@@ -99,8 +114,9 @@ publication, historical reconciliation and live run/read protection.
 
 `snapshots.collect_orphans()` previews unreachable objects from failed captures;
 `snapshots.collect_orphans(confirm=True)` removes them. Cleanup shares the capture
-publication lock, validates every manifest before deleting anything, and aborts
-on invalid manifests or unexpected entries. It never deletes published manifests,
+publication lock, validates all published manifests and checks the known job,
+run, experiment and report references. A dangling reference, unreadable index
+or unexpected object aborts cleanup before deletion. It never deletes published manifests,
 their objects, runtime partitions, or temporary read directories. It is not an
 age-based retention policy. Atomic rename protects publication, but this increment
 does not promise power-loss durability or automatic cleanup after process crashes.
@@ -108,8 +124,17 @@ does not promise power-loss durability or automatic cleanup after process crashe
 The integration tests submit a batch through the API, change the live inputs, then
 replay a saved result through the API. On synthetic runtime partitions they require
 exact equality of returns, holdings, executions and validation output for both
-the main strategy and a second strategy in the same project. Real-provider end-to-end validation remains
-pending. Other pending work: experiment binding on the #18 dependency branch,
-acquisition-time recipe lineage, authoritative report references and selective
-manifest deletion, and migration/recovery checks. Frozen data does not by itself
-establish PIT correctness or verified out-of-sample validity.
+the main strategy and a second strategy in the same project. The restore drill
+replays a saved result from a separate backup without live partitions. Legacy
+unpinned records retain their original provenance across migration. Follow the
+[offline recovery guide](snapshot-recovery.md) to verify a private backup.
+
+For real-provider acceptance, use a private copy of the runtime. Capture a
+snapshot and run a backtest, update a partition that appears in its read trace,
+then replay the saved result. Compare returns, holdings, executions and
+validation output with the original. Record the comparison and any code or
+environment differences. End-to-end validation with a real provider runtime is pending. Experiment
+submission belongs to the #18 integration branch. Selective deletion of
+published manifests still depends on authoritative historical report references
+and coordinated publication. The focused PIT checks here cover the observed
+fields and dates in the fixtures; the broader data-quality audit belongs to #14.

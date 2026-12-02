@@ -20,6 +20,7 @@ import {
 } from "@/lib/api"
 import { Widget } from "@/widgets/Widget"
 import { BacktestCompareWidget } from "./BacktestCompare"
+import { SnapshotEvidence } from "./SnapshotEvidence"
 
 interface ProfileFields { start_date: string; end_date: string }
 interface ValidationParameter {
@@ -518,6 +519,7 @@ export function ValidationWorkbenchWidget() {
           {typeof provenance.replay_runtime?.same_code === "boolean" && <span>代码指纹{provenance.replay_runtime.same_code ? "一致" : "有变化"}</span>}
           {typeof provenance.replay_runtime?.same_environment === "boolean" && <span>环境指纹{provenance.replay_runtime.same_environment ? "一致" : "有变化"}</span>}
         </div>}
+        {provenance?.data_manifest_id && <SnapshotEvidence key={currentRunId} provenance={provenance} />}
       </section>
 
       <div className="workbench-tabs" role="tablist" aria-label="验证结果视图">

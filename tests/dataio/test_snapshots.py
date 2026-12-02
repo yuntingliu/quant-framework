@@ -194,6 +194,67 @@ def test_snapshot_instrument_asof_without_dated_rows(tmp_path, undated):
         assert len(engine.get_instrument_master()) == int(undated)
 
 
+def test_snapshot_strategy_observes_instrument_changes_only_on_the_observation_date(snapshot_data, tmp_path):
+    from contextlib import closing
+
+    from alphalab.strategy.builtins import DEFAULT_STRATEGY_SOURCE
+
+    runtime, snapshots, _ = snapshot_data
+    first = runtime.read("rq.instruments")
+    runtime.write("rq.instruments", first.assign(snapshot_date="2024-02-01", board_type="Changed"))
+    # Another asset class is acquired independently of the stock master.
+    runtime.write("rq.instruments", first.assign(snapshot_date="2024-01-18", asset_type="ETF", symbol="510300.SH"))
+    source = DEFAULT_STRATEGY_SOURCE.replace(
+        'instruments["asset_type"].astype(str).str.upper().eq("CS")', 'instruments["board_type"].eq("MainBoard")'
+    ).replace('"instruments": ["asset_type"]', '"instruments": ["asset_type", "board_type"]')
+    with snapshots.open(snapshots.capture()["id"]) as engine, closing(StrategyRepository(tmp_path / "pit.db")) as repo:
+        assert set(engine.get_instruments("2024-01-31").symbol) == {"510300.SH", "000001.SZ"}
+        repo.create_project("pit", name="PIT", source=source)
+        result = run_strategy_backtest(repo, "pit", "2024-01-01", "2024-03-29", engine)
+    counts = {row["signal_date"]: row["universe_count"] for row in result.diagnostics["signal_evidence"]["rows"]}
+    assert counts["2024-01-31"] == 1
+    assert counts["2024-02-29"] == 0
+
+
+def test_snapshot_benchmark_excludes_future_observations_and_settlement_uses_known_dates(snapshot_data):
+    from alphalab.analytics.robustness import equal_weight_benchmark
+    from alphalab.strategy.engine import _settle_delisted_positions
+
+    runtime, snapshots, bars = snapshot_data
+    first = runtime.read("rq.instruments")
+    future = first.assign(symbol="000002.SZ", snapshot_date="2024-02-01")
+    runtime.write("rq.instruments", pd.concat([first.assign(snapshot_date="2024-02-01"), future]))
+    runtime.write("rq.bars", bars.assign(symbol="000002.SZ", open=100., close=100.))
+    with snapshots.open(snapshots.capture()["id"]) as engine:
+        def benchmark(symbols):
+            return equal_weight_benchmark(engine, symbols, "2024-01-01", "2024-03-29", frequency="daily")
+        original = benchmark(["000001.SZ"])
+        combined = benchmark(["000001.SZ", "000002.SZ"])
+        pd.testing.assert_series_equal(combined.loc[:"2024-02-01"], original.loc[:"2024-02-01"])
+        assert combined.loc["2024-02-02"] == pytest.approx(original.loc["2024-02-02"] / 2)
+
+    master = pd.DataFrame({
+        "symbol": ["A", "A"], "snapshot_date": pd.to_datetime(["2023-12-01", "2024-02-01"]),
+        "de_listed_date": pd.to_datetime([None, "2024-01-15"]),
+    })
+    book = {"A": 100.}
+    assert _settle_delisted_positions(book, {}, {}, master, pd.Timestamp("2024-01-31")) == []
+    assert _settle_delisted_positions(book, {}, {}, master, pd.Timestamp("2024-02-01"))[0]["symbol"] == "A"
+
+
+def test_capture_command_returns_a_replayable_id(snapshot_data, monkeypatch, capsys):
+    from alphalab import cli
+
+    runtime, snapshots, _ = snapshot_data
+    monkeypatch.setattr(snapshot_module, "RUNTIME_DIR", runtime.root)
+    assert cli.main(["data", "capture-snapshot", "--datasets", "rq.bars,rq.instruments"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    manifest = snapshots.manifest(result["data_manifest_id"])
+    assert manifest["datasets"] == ["rq.bars", "rq.instruments"]
+    assert result["partition_count"] == len(manifest["files"]) > 0
+    assert cli.main(["data", "capture-snapshot", "--datasets", "unknown"]) == 1
+
+
 def test_snapshot_read_view_is_isolated(snapshot_data):
     _, snapshots, bars = snapshot_data
     manifest = snapshots.capture(["rq.bars"])
@@ -237,6 +298,25 @@ def test_cleanup_preserves_all_manifests_and_shared_objects(snapshot_data):
     for identity in (first["id"], second["id"]):
         with snapshots.open(identity):
             pass
+
+
+@pytest.mark.parametrize("reference", ["report", "job", "malformed job"])
+def test_cleanup_preserves_objects_when_reference_index_is_incomplete(snapshot_data, reference):
+    runtime, snapshots, _ = snapshot_data
+    manifest = snapshots.capture(["rq.bars"])
+    identity = manifest["id"]
+    if reference == "report":
+        snapshots.register_report(identity, report_id="report-a", title="Evidence")
+    else:
+        with sqlite3.connect(runtime.root / "app" / "alphalab.db") as db:
+            db.execute("CREATE TABLE backtest_jobs(request_json)")
+            payload = json.dumps({"data_manifest_id": identity}) if reference == "job" else "{"
+            db.execute("INSERT INTO backtest_jobs VALUES (?)", (payload,))
+    (snapshots.manifests / f"{identity}.json").unlink()
+    for confirm in (False, True):
+        with pytest.raises(DataLoadError, match="cleanup aborted"):
+            snapshots.collect_orphans(confirm=confirm)
+    assert all((snapshots.objects / entry["sha256"]).is_file() for entry in manifest["files"])
 
 
 def test_cleanup_aborts_before_deletion_if_manifest_is_corrupt(snapshot_data):
@@ -412,6 +492,11 @@ def test_replay_api_uses_frozen_inputs_and_preserves_original(
                     "settings_json", "execution_json", "validation_output_json", "start_date", "end_date"):
             assert replay[key] == original[key], key
         provenance = json.loads(replay["provenance_json"])
+        trace = provenance["data_read_trace"]
+        assert trace == original_provenance["data_read_trace"]
+        assert trace["data_manifest_id"] == provenance["data_manifest_id"]
+        assert {"rq.bars", "rq.instruments"} <= {part["dataset"] for part in trace["partitions"]}
+        assert any(query["operation"] == "get_bars" for query in trace["queries"])
         assert provenance["replay_of"] == source_id
         assert provenance["data_manifest_id"] == original_provenance["data_manifest_id"]
         assert provenance["replay_runtime"] == {"same_code": True, "same_environment": False}
@@ -530,3 +615,59 @@ def test_replay_rejects_changed_package_metadata(
         assert store.get_backtest_job(job_id)["status"] == "failed"
         assert store.get_backtest_record(job_id) is None
         assert store.get_backtest_record(source_id) is not None
+
+
+def test_restored_snapshot_replays_without_live_partitions(saved_snapshot_backtest, replay_client, tmp_path, monkeypatch):
+    import shutil
+    from contextlib import closing
+
+    from alphalab import ResultStore
+    from alphalab.dataio.snapshot_recovery import verify_snapshot_recovery
+    from apps.api.services import backtest_job_service
+
+    database, _, source_id, _ = saved_snapshot_backtest
+    runtime = database.parent.parent
+    with closing(ResultStore(database)) as original:
+        source = original.get_backtest_record(source_id)
+        expected = original.load_returns(source_id)
+        weights = original.load_weights(source_id)
+    identity = json.loads(source["provenance_json"])["data_manifest_id"]
+    snapshots = SnapshotStore(runtime)
+    snapshots.register_report(identity, report_id="reports/recovery", title="Evidence")
+
+    backup = tmp_path / "private-backup"
+    (backup / "app").mkdir(parents=True)
+    for name in ("manifests", "objects"):
+        shutil.copytree(snapshots.root / name, backup / "snapshots" / name)
+    for relative in ("app/alphalab.db", "app/dataio.db", "snapshots/references.sqlite3"):
+        with closing(sqlite3.connect((runtime / relative).as_uri() + "?mode=ro", uri=True)) as db, \
+             closing(sqlite3.connect(backup / relative)) as dest:
+            db.backup(dest)
+    inventory = verify_snapshot_recovery(backup)
+    restored = tmp_path / "restored"
+    shutil.copytree(backup, restored)
+    assert verify_snapshot_recovery(restored, expected=inventory["inventory_sha256"]) == inventory
+    retained = SnapshotStore(restored).deletion_check(identity)
+    assert source_id in retained["backtests"] and retained["reports"][0]["report_id"] == "reports/recovery"
+
+    restored_db = restored / "app" / "alphalab.db"
+    for module in ("alphalab.store", "alphalab.strategy.repository", "alphalab.validation.repository"):
+        monkeypatch.setattr(module + "._DEFAULT_DB", restored_db)
+    monkeypatch.setattr(snapshot_module, "RUNTIME_DIR", restored)
+    jobs = backtest_job_service.BacktestJobManager(restored_db)
+    monkeypatch.setattr(backtest_job_service, "manager", lambda: jobs)
+    try:
+        response = replay_client.post(f"/api/backtests/{source_id}/replay", json={"confirm_python_execution": True})
+        assert response.status_code == 202, response.text
+    finally:
+        jobs.shutdown()
+    with closing(ResultStore(restored_db)) as db:
+        job = db.get_backtest_job(response.json()["id"])
+        assert job["status"] == "succeeded", job
+        replay_id = job["result_id"]
+        replay = db.get_backtest_record(replay_id)
+        pd.testing.assert_frame_equal(db.load_returns(replay_id), expected, check_exact=True)
+        pd.testing.assert_frame_equal(db.load_weights(replay_id), weights, check_exact=True)
+        assert replay["execution_json"] == source["execution_json"]
+        assert replay["validation_output_json"] == source["validation_output_json"]
+        assert db.get_backtest_record(source_id) == source

@@ -900,6 +900,8 @@ def run_project_backtest(
                 settings=dict(run.project["settings"]),
                 diagnostics=_compact_run_diagnostics(run.diagnostics),
             )
+            if snapshot_manifest is not None:
+                provenance["data_read_trace"] = engine.read_trace.to_dict()
     finally:
         repo.close()
     metrics = dict(validation_output["performance"])
