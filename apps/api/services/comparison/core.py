@@ -432,6 +432,14 @@ class ComparisonRunner:
                                else budget_guard.max_trial_cost_usd)
                     remaining = budget_guard.remaining_usd()
                     if remaining is not None and (remaining <= _BUDGET_EPS or remaining < reserve):
+                        # Record every unscheduled trial instead of silently omitting it.
+                        for rem_index in range(plan_index, len(plan)):
+                            rem_rep, rem_cfg, rem_task = plan[rem_index]
+                            rem_adapter = adapters.get(rem_cfg) if adapters else None
+                            results.append(self._record_unscheduled_trial(
+                                rem_cfg, rem_task, rem_rep, repetitions, rem_index, len(plan),
+                                interleave_seed, task_subset, budget_guard, use_doubles, rem_adapter,
+                                remaining, trial_limits))
                         break
                 # Cancellation is checked before dispatch; a pre-cancelled trial runs nothing.
                 env = self.reset_mgr.create_isolated_env()
@@ -459,6 +467,44 @@ class ComparisonRunner:
             if cleanup:
                 self.reset_mgr.cleanup()
         return results
+
+    def _record_unscheduled_trial(self, config: Config, task: Task, repetition_index: int,
+                                  repetition_count: int, plan_index: int, plan_size: int,
+                                  interleave_seed: Optional[int], task_subset: Optional[List[str]],
+                                  budget_guard: BudgetGuard, use_doubles: bool,
+                                  adapter: Optional[Adapter], remaining_usd: float,
+                                  trial_limits: Limits) -> TrialRecord:
+        """A trial that was NOT scheduled because remaining budget cannot cover more work."""
+        adapter_type = "opencode" if config in (Config.A, Config.B) else "conexus"
+        initial_state = {"project_id": f"cmp_{task.task_id}_{repetition_index}", "data_profile": "runtime"}
+        reproducibility = {"task_subset": task_subset, "repetition_index": repetition_index,
+                           "repetition_count": repetition_count, "interleaved_order": plan_index,
+                           "plan_size": plan_size, "interleave_seed": interleave_seed}
+        rec = self.recorder.start_trial(config, task, adapter_type, initial_state, {}, reproducibility)
+        rec.execution_mode = "bookkeeping_only" if adapter is None else ("scripted" if use_doubles else "live")
+        rec.execution["status"] = "not_run_budget"
+        rec.results["errors"] = [{"code": "NOT_RUN_BUDGET",
+                                  "summary": ("not scheduled: remaining budget "
+                                              f"{remaining_usd:.6f} USD cannot cover more work "
+                                              f"(reserve; total_budget_usd={budget_guard.total_budget_usd})")}]
+        rec.budget = {
+            "enabled": not use_doubles,
+            "opt_in": budget_guard.opt_in,
+            "total_budget_usd": budget_guard.total_budget_usd,
+            "spent_usd": 0.0,
+            "total_spent_usd": budget_guard.spent_usd,
+            "remaining_usd": remaining_usd,
+            "within_budget": budget_guard.within_budget(),
+        }
+        rec.reset = {"performed": False, "verified": False,
+                     "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default",
+                     "reason": "trial not scheduled; no isolated environment created"}
+        rec.conditions["limits"] = {"time_s": trial_limits.time_s, "tokens": trial_limits.tokens,
+                                    "cost_usd": trial_limits.cost_usd, "steps": trial_limits.steps}
+        rec.timestamps["end"] = time.time()
+        rec.timestamps["duration_s"] = 0.0
+        rec.is_complete = True
+        return rec
 
     def _run_trial(self, rec: TrialRecord, task: Task, adapter: Optional[Adapter], limits: Limits,
                    budget_guard: BudgetGuard, cancel: threading.Event, use_doubles: bool,

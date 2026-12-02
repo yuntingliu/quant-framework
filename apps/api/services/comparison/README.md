@@ -181,6 +181,12 @@ no `adapters=` is bookkeeping-only and `reset.verified=false`.)
   any event-only remainder is charged to the shared ledger. Per trial `budget.spent_usd` (trial
   cost), `budget.total_spent_usd` (experiment total after this trial), `budget.within_budget`, and
   `budget.cost_sources` are recorded.
+  **Assumption behind `max(adapter_reported, event_reported)`:** both paths are assumed to report
+  the *same* spending for a trial (two views of one cost, not two separate charges), so the larger
+  one is used and nothing is double-counted. If a future adapter reports *additive* costs (e.g.
+  `add_cost` for one portion AND `event["cost_usd"]` for a *different* portion, or several event
+  fields for disjoint charges), this rule **must change** — e.g. sum the paths instead of taking
+  `max`, or define a single authoritative source — otherwise spend will be under-counted.
 - **Over-budget is not silent.** `total_budget_usd` is enforced inside trials AND at trial end:
   a trial whose total reported cost exceeds the budget ends `failed` + `BUDGET_EXCEEDED`, not
   `completed` with `within_budget=false`. A charge that would exceed the budget raises
@@ -189,8 +195,12 @@ no `adapters=` is bookkeeping-only and `reset.verified=false`.)
   `remaining = total_budget_usd - spent_usd` is `<= 0` **or `< reserve`**. `reserve` is
   `per_trial_reserve_usd` if given, else **the largest single-trial cost observed so far**
   (`BudgetGuard.max_trial_cost_usd`, starting at 0.0 so the first trial is always schedulable when
-  no cost is known). Unscheduled trials are not run. `per_trial_reserve_usd=0.0` disables the
-  reserve check (still stops once `remaining <= 0`).
+  no cost is known). **Unscheduled trials are not run** and `per_trial_reserve_usd=0.0` disables
+  the reserve check (still stops once `remaining <= 0`), **but every unscheduled trial is recorded
+  in the experiment output** with status `not_run_budget` (config, `repetition_index`, seeded
+  `interleaved_order`, `plan_size`, `interleave_seed`, `remaining_usd`, `total_spent_usd`,
+  `total_budget_usd`, a `NOT_RUN_BUDGET` error; `reset.performed=false`; `spent_usd=0.0`), so
+  results show which configurations got fewer trials.
 
 Adapters that report spend through `BudgetGuard.add_cost()` fail with `BUDGET_EXCEEDED`, and
 per-event `cost_usd` values are summed; both feed the same shared ledger.

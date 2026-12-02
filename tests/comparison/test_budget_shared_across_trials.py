@@ -115,13 +115,15 @@ def test_total_budget_is_shared_across_trials_second_trial_does_not_run(adapter_
     records = run_with(adapter, repetitions=2, total_budget_usd=1.00)
 
     total_spent = sum(rec.budget["spent_usd"] for rec in records)
-    # second trial must not run OR be recorded as budget-exceeded
+    # second trial must not run OR be recorded as budget-exceeded;
+    # unscheduled trials are recorded as not_run_budget (not silently omitted)
     assert adapter.run_count == 1 or any(
         err["code"] == "BUDGET_EXCEEDED" for rec in records for err in rec.results["errors"]
     )
+    assert adapter.run_count == 1
     assert len(records) == 1 or any(
         err["code"] == "BUDGET_EXCEEDED" for rec in records for err in rec.results["errors"]
-    )
+    ) or any(rec.execution["status"] == "not_run_budget" for rec in records)
     # experiment total must not silently exceed the budget
     assert total_spent <= 1.00
     assert records[-1].budget["total_spent_usd"] <= 1.00
@@ -182,7 +184,8 @@ def test_per_trial_reserve_is_configurable():
     strict = EventCostAdapter(0.5)
     strict_records = run_with(strict, repetitions=2, total_budget_usd=1.00, per_trial_reserve_usd=0.9)
     assert strict.run_count == 1
-    assert len(strict_records) == 1
+    assert len(strict_records) == 1 + 1  # real trial + recorded unscheduled not_run_budget
+    assert strict_records[-1].execution["status"] == "not_run_budget"
 
     loose = EventCostAdapter(0.5)
     loose_records = run_with(loose, repetitions=2, total_budget_usd=1.00, per_trial_reserve_usd=0.0)
@@ -198,4 +201,4 @@ def test_reserve_defaults_to_largest_cost_observed_so_far():
 
     # trial1: spent=0.1 remaining=0.15 reserve=0.1 -> schedule; trial2: spent=0.2 rem=0.05 -> stop
     assert adapter.run_count == 2
-    assert len(records) == 2
+    assert len(records) == 2 + 1  # two real trials + recorded unscheduled not_run_budget
