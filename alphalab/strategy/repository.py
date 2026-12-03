@@ -107,6 +107,22 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
             self._conn.execute("BEGIN IMMEDIATE")
             if "replay_of" not in {row["name"] for row in self._conn.execute("PRAGMA table_info(research_experiments)")}:
                 self._conn.execute("ALTER TABLE research_experiments ADD COLUMN replay_of TEXT REFERENCES research_experiments(id)")
+            if "fold_index" not in {row["name"] for row in self._conn.execute("PRAGMA table_info(experiment_trials)")}:
+                self._conn.execute("""CREATE TABLE experiment_trials_new (
+                    id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, candidate_id TEXT NOT NULL,
+                    fold_index INTEGER CHECK(fold_index >= 1),
+                    stage TEXT NOT NULL CHECK(stage IN ('training', 'validation', 'test'))
+                        CHECK(stage != 'training' OR fold_index IS NOT NULL),
+                    start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'planned'
+                        CHECK(status IN ('planned', 'queued', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+                    job_id TEXT REFERENCES backtest_jobs(id), result_id TEXT REFERENCES backtests(id), error TEXT,
+                    FOREIGN KEY (experiment_id, candidate_id) REFERENCES experiment_candidates(experiment_id, candidate_id)
+                )""")
+                columns = "rowid, id, experiment_id, candidate_id, stage, start_date, end_date, status, job_id, result_id, error"
+                self._conn.execute(f"INSERT INTO experiment_trials_new ({columns}) SELECT {columns} FROM experiment_trials")
+                self._conn.execute("DROP TABLE experiment_trials")
+                self._conn.execute("ALTER TABLE experiment_trials_new RENAME TO experiment_trials")
             schema = self._conn.execute("SELECT sql FROM sqlite_master WHERE name = 'experiment_execution'").fetchone()[0]
             if "'cancelling'" in schema:
                 return
@@ -618,7 +634,8 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
                 if validation is None:
                     raise KeyError("validation package not found")
                 base = self.get_package(spec.project_id, spec.base_revision)
-                protocol = spec.model_dump(mode="json", exclude={"candidates"})
+                unused = {"training", "validation", "test"} if spec.walk_forward is not None else {"walk_forward"}
+                protocol = spec.model_dump(mode="json", exclude={"candidates", *unused})
                 protocol.update(
                     settings=project["settings"],
                     base_source_sha256=base["source_sha256"],
@@ -655,11 +672,17 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
                 "INSERT INTO experiment_candidates VALUES (?, ?, ?, ?, ?)",
                 (experiment_id, candidate_id, project_id, candidate["revision"], _json(candidate["parameters"])),
             )
-            self._conn.execute(
-                """INSERT INTO experiment_trials (id, experiment_id, candidate_id, stage, start_date, end_date)
-                   VALUES (?, ?, ?, 'validation', ?, ?)""",
-                (uuid4().hex, experiment_id, candidate_id, protocol["validation"]["start"], protocol["validation"]["end"]),
-            )
+        if protocol.get("walk_forward"):
+            windows = [(index, "training", fold["training"])
+                       for index, fold in enumerate(protocol["walk_forward"]["folds"], 1)]
+        else:
+            windows = [(None, "validation", protocol["validation"])]
+        self._conn.executemany(
+            """INSERT INTO experiment_trials (id, experiment_id, candidate_id, fold_index, stage, start_date, end_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [(uuid4().hex, experiment_id, candidate["candidate_id"], index, stage, window["start"], window["end"])
+             for index, stage, window in windows for candidate in candidates],
+        )
         return experiment_id
 
     def replay_experiment(self, experiment_id: str) -> dict[str, Any]:
@@ -761,7 +784,7 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
                 item["parameters"] = json.loads(item.pop("parameters_json"))
                 result["candidates"].append(item)
             result["trials"] = [dict(trial) for trial in self._conn.execute(
-                "SELECT * FROM experiment_trials WHERE experiment_id = ? ORDER BY rowid",
+                "SELECT * FROM experiment_trials WHERE experiment_id = ? ORDER BY fold_index, rowid",
                 (experiment_id,),
             ).fetchall()]
             return result

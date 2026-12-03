@@ -21,7 +21,7 @@ from alphalab.validation.repository import ValidationRepository
 from apps.api.routers import experiments
 from apps.api.services import strategy_service
 from apps.api.services.backtest_job_service import BacktestJobManager
-from apps.api.services.experiment_service import ExperimentManager
+from apps.api.services.experiment_service import ExperimentManager, walk_forward_results
 
 
 @pytest.mark.parametrize("value", [0, -1, 1.5, True, "10"])
@@ -218,6 +218,32 @@ def test_cancel_and_budget_keep_first_stop_reason(setup_experiment, order):
     assert repository._conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_walk_forward_migration_preserves_existing_trial_jobs(setup_experiment):
+    repo, spec = setup_experiment
+    identity = repo.create_experiment(spec)["id"]
+    repo.start_experiment(identity)
+    first_job = repo.advance_experiment(identity)
+    complete_trial(repo, first_job, 1.0)
+    queued_job = repo.advance_experiment(identity)
+    before = repo.get_experiment(identity)
+    columns = "id, experiment_id, candidate_id, stage, start_date, end_date, status, job_id, result_id, error"
+    with repo._conn:
+        repo._conn.execute("ALTER TABLE experiment_trials RENAME TO saved_trials")
+        repo._conn.execute("""CREATE TABLE experiment_trials (
+            id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, candidate_id TEXT NOT NULL,
+            stage TEXT NOT NULL CHECK(stage IN ('validation','test')), start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'planned', job_id TEXT REFERENCES backtest_jobs(id),
+            result_id TEXT REFERENCES backtests(id), error TEXT,
+            FOREIGN KEY(experiment_id, candidate_id) REFERENCES experiment_candidates(experiment_id, candidate_id))""")
+        repo._conn.execute(f"INSERT INTO experiment_trials ({columns}) SELECT {columns} FROM saved_trials ORDER BY rowid")
+        repo._conn.execute("DROP TABLE saved_trials")
+
+    with closing(StrategyRepository(repo.path)) as migrated:
+        assert migrated.get_experiment(identity) == before
+        assert migrated.advance_experiment(identity) == queued_job
+        assert migrated._conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_cancellation_migrates_existing_execution_table(setup_experiment):
     repository, spec = setup_experiment
     identity = repository.create_experiment(spec)["id"]
@@ -411,13 +437,11 @@ def _verify_whole_experiment_replay(repository, manager, original, runtime, bars
     assert repository.get_experiment(original["id"]) == original
 
 
-@pytest.mark.parametrize("pinned", [False, True], ids=["live_tie_break", "whole_snapshot_replay"])
-def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch, pinned):
-    repository, spec = setup_experiment
-    root = tmp_path / "runtime"
+def _experiment_market(root, db_path, monkeypatch, *, end="2024-06-28"):
+
     monkeypatch.setenv("ALPHALAB_RUNTIME_DIR", str(root))
     store = RuntimeStore(root)
-    dates = pd.bdate_range("2023-11-01", "2024-06-28")
+    dates = pd.bdate_range("2023-11-01", end)
     prices = pd.Series([10 + i * 0.02 + (i % 7) * 0.01 for i in range(len(dates))])
     bars = pd.DataFrame({"date": dates, "symbol": "000001.SZ"})
     for field in ("open", "high", "low", "close", "raw_open", "raw_high", "raw_low", "raw_close"):
@@ -434,10 +458,18 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
         "de_listed_date": "2999-12-31", "exchange": "XSHE", "board_type": "MainBoard",
         "round_lot": 100, "snapshot_date": "2023-11-01",
     }]))
-    monkeypatch.setattr(strategy_service, "repository", lambda: StrategyRepository(repository.path))
-    monkeypatch.setattr(strategy_service, "ResultStore", lambda: ResultStore(repository.path))
+    monkeypatch.setattr(strategy_service, "repository", lambda: StrategyRepository(db_path))
+    monkeypatch.setattr(strategy_service, "ResultStore", lambda: ResultStore(db_path))
     monkeypatch.setattr(strategy_service, "_engine", lambda profile: create_runtime_engine(root))
     monkeypatch.setattr(strategy_service, "RuntimeStore", lambda: RuntimeStore(root))
+    return store, bars
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["live_tie_break", "whole_snapshot_replay"])
+def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch, pinned):
+    repository, spec = setup_experiment
+    root = tmp_path / "runtime"
+    store, bars = _experiment_market(root, repository.path, monkeypatch)
     spec["validation"] = {"start": "2024-01-01", "end": "2024-03-29"}
     spec["test"] = {"start": "2024-04-01", "end": "2024-06-28"}
     if pinned:
@@ -499,6 +531,86 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
     finally:
         manager.shutdown()
         jobs.shutdown()
+
+
+def test_walk_forward_future_prices_cannot_change_earlier_trials(setup_experiment, tmp_path, monkeypatch):
+    repository, spec = setup_experiment
+    runtime = tmp_path / "runtime"
+    store, bars = _experiment_market(runtime, repository.path, monkeypatch, end="2024-12-31")
+    monkeypatch.setattr("alphalab.dataio.snapshots.RUNTIME_DIR", runtime)
+    monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
+    snapshots = SnapshotStore(runtime)
+    first = snapshots.capture()["id"]
+    quarters = [
+        {"start": "2024-01-01", "end": "2024-03-29"},
+        {"start": "2024-04-01", "end": "2024-06-28"},
+        {"start": "2024-07-01", "end": "2024-09-30"},
+        {"start": "2024-10-01", "end": "2024-12-31"},
+    ]
+    # Change only the last held-out quarter, including its daily returns.
+    future = bars.loc[bars["date"].ge(quarters[-1]["start"])].copy()
+    growth = 1 + 0.003 * pd.Series(range(len(future)), index=future.index)
+    for field in ("open", "high", "low", "close", "raw_open", "raw_high", "raw_low", "raw_close",
+                  "amount", "limit_up", "limit_down"):
+        future[field] *= growth
+    store.write("rq.bars", future)
+    second = snapshots.capture()["id"]
+    assert first != second
+
+    del spec["validation"], spec["test"]
+    spec.update(
+        candidates=[{"equal_weight": {"max_weight": weight}} for weight in (0.10, 0.50)],
+        selection_metric="total_return", max_trials=8,
+        walk_forward={"train_top_k": 1, "folds": [
+            {"training": quarters[i], "validation": quarters[i + 1], "test": quarters[i + 2]}
+            for i in range(2)
+        ]},
+    )
+    jobs = BacktestJobManager(repository.path)
+    manager = ExperimentManager(repository.path, jobs)
+    try:
+        states = []
+        for identity in (first, second):
+            experiment = repository.create_experiment({**spec, "data_manifest_id": identity})
+            states.append(_run_to_completion(repository, manager, experiment["id"]))
+    finally:
+        manager.shutdown()
+        jobs.shutdown()
+
+    original, changed = states
+    for state in states:
+        assert state["execution"]["out_of_sample_verified"] is False
+        assert len(state["trials"]) == 8
+        assert all(t["status"] == "succeeded" for t in state["trials"])
+    assert changed["execution"]["selection"] == original["execution"]["selection"]
+    reports = [walk_forward_results(state, repository.path) for state in states]
+    for report in reports:
+        assert report["complete"] and report["compounded_return"] is not None
+        assert all(fold["return_count"] > 1 for fold in report["folds"])
+        assert [r["date"] for r in report["returns"]] == sorted({r["date"] for r in report["returns"]})
+    assert reports[0]["compounded_return"] != reports[1]["compounded_return"]
+    with closing(ResultStore(repository.path)) as results:
+        for old, new in zip(original["trials"], changed["trials"], strict=True):
+            assert (old["fold_index"], old["stage"], old["candidate_id"]) == (
+                new["fold_index"], new["stage"], new["candidate_id"],
+            )
+            left = results.load_returns(old["result_id"])
+            right = results.load_returns(new["result_id"])
+            assert old["start_date"] <= str(left.index.min().date()) <= str(left.index.max().date()) <= old["end_date"]
+            records = [results.get_backtest_record(t["result_id"]) for t in (old, new)]
+            for identity, record in zip((first, second), records, strict=True):
+                trace = json.loads(record["provenance_json"])["data_read_trace"]
+                assert trace["data_manifest_id"] == identity
+                bar_queries = [q for q in trace["queries"] if q["operation"] == "get_bars"]
+                assert bar_queries and all(q["end"] <= old["end_date"] for q in bar_queries)
+            if old["fold_index"] == 2 and old["stage"] == "test":
+                assert not left.equals(right)
+            else:
+                pd.testing.assert_frame_equal(left, right, check_exact=True)
+                pd.testing.assert_frame_equal(results.load_weights(old["result_id"]),
+                                              results.load_weights(new["result_id"]), check_exact=True)
+                for field in ("total_return", "execution_json", "validation_output_json"):
+                    assert records[0][field] == records[1][field]
 
 
 @pytest.mark.parametrize("state", ["none", "recorded", "active", "terminal", "failed"])

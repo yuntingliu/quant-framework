@@ -102,35 +102,16 @@ class ExperimentRuns:
                     (experiment_id,),
                 )
                 return None
-            tests = [trial for trial in experiment["trials"] if trial["stage"] == "test"]
-            if tests and tests[0]["status"] != "planned":
-                status = "succeeded" if tests[0]["status"] == "succeeded" else "failed"
-                self._finish_experiment(experiment_id, status, tests[0]["error"])
+            if protocol.get("walk_forward"):
+                pending = self._next_walk_forward_trial(experiment)
+            else:
+                pending = self._next_single_window_trial(experiment)
+            if pending is None:
                 return None
-            pending = next((trial for trial in experiment["trials"] if trial["status"] == "planned"), None)
             attempted = sum(trial["job_id"] is not None for trial in experiment["trials"])
             if attempted >= protocol["max_trials"]:
                 self._finish_experiment(experiment_id, "failed", "trial budget exhausted")
                 return None
-            if pending is None:
-                selection = self._select_experiment_candidate(experiment)
-                self._conn.execute(
-                    "UPDATE experiment_execution SET selection_json = ? WHERE experiment_id = ?",
-                    (json.dumps(selection, allow_nan=False), experiment_id),
-                )
-                if selection["candidate_id"] is None:
-                    self._finish_experiment(experiment_id, "failed", "no eligible validation candidate")
-                    return None
-                pending = {
-                    "id": uuid4().hex, "candidate_id": selection["candidate_id"], "stage": "test",
-                    "start_date": protocol["test"]["start"], "end_date": protocol["test"]["end"],
-                }
-                self._conn.execute(
-                    """INSERT INTO experiment_trials
-                       (id, experiment_id, candidate_id, stage, start_date, end_date)
-                       VALUES (?, ?, ?, 'test', ?, ?)""",
-                    (pending["id"], experiment_id, pending["candidate_id"], pending["start_date"], pending["end_date"]),
-                )
             candidate = next(item for item in experiment["candidates"] if item["candidate_id"] == pending["candidate_id"])
             request = {
                 "project_id": protocol["project_id"], "strategy_id": protocol["strategy_id"],
@@ -172,11 +153,98 @@ class ExperimentRuns:
              json.dumps(result) if result is not None else None, job_id, experiment_id),
         )
 
-    def _select_experiment_candidate(self, experiment: dict) -> dict:
+    def _plan_trial(self, experiment_id, candidate_id, stage, window, fold_index=None):
+        trial = {
+            "id": uuid4().hex, "candidate_id": candidate_id, "stage": stage,
+            "start_date": window["start"], "end_date": window["end"], "fold_index": fold_index,
+        }
+        self._conn.execute(
+            """INSERT INTO experiment_trials
+               (experiment_id, id, candidate_id, stage, start_date, end_date, fold_index)
+               VALUES (:experiment_id, :id, :candidate_id, :stage, :start_date, :end_date, :fold_index)""",
+            {"experiment_id": experiment_id, **trial},
+        )
+        return trial
+
+    def _save_selection(self, experiment_id, selection):
+        self._conn.execute(
+            "UPDATE experiment_execution SET selection_json = ? WHERE experiment_id = ?",
+            (json.dumps(selection, allow_nan=False), experiment_id),
+        )
+
+    def _next_single_window_trial(self, experiment):
+        experiment_id = experiment["id"]
+        trials = experiment["trials"]
+        for trial in trials:
+            if trial["status"] == "planned":
+                return trial
+            if trial["stage"] == "test":
+                status = "succeeded" if trial["status"] == "succeeded" else "failed"
+                self._finish_experiment(experiment_id, status, trial["error"])
+                return None
+        protocol = experiment["protocol"]
+        selection = self._validation_winner(experiment, trials)
+        self._save_selection(experiment_id, selection)
+        if selection["candidate_id"] is None:
+            self._finish_experiment(experiment_id, "failed", "no eligible validation candidate")
+            return None
+        return self._plan_trial(experiment_id, selection["candidate_id"], "test", protocol["test"])
+
+    def _next_walk_forward_trial(self, experiment):
+        experiment_id = experiment["id"]
+        protocol = experiment["protocol"]
+        walk = protocol["walk_forward"]
+        selection = experiment["execution"]["selection"] or {"folds": []}
+        records = selection["folds"]
+        by_fold = {}
+        for trial in experiment["trials"]:
+            by_fold.setdefault(trial["fold_index"], []).append(trial)
+
+        failures = []
+        for index, window in enumerate(walk["folds"], 1):
+            trials = by_fold[index]
+            pending = next((trial for trial in trials if trial["status"] == "planned"), None)
+            if pending is not None:
+                return pending
+            if len(records) < index:
+                training, ranked = self._rank_candidates(experiment, trials, "training")
+                training["shortlist"] = ranked[:walk["train_top_k"]]
+                records.append({"fold_index": index, "training": training, "validation": None})
+                self._save_selection(experiment_id, selection)
+                validation_trials = [
+                    self._plan_trial(experiment_id, key, "validation", window["validation"], index)
+                    for key in training["shortlist"]
+                ]
+                if validation_trials:
+                    return validation_trials[0]
+            record = records[index - 1]
+            if not record["training"]["shortlist"]:
+                failures.append(f"fold {index}: no eligible training candidate")
+                continue
+            if record["validation"] is None:
+                validation = self._validation_winner(experiment, trials)
+                record["validation"] = validation
+                self._save_selection(experiment_id, selection)
+                if validation["candidate_id"] is not None:
+                    return self._plan_trial(experiment_id, validation["candidate_id"], "test", window["test"], index)
+            if record["validation"]["candidate_id"] is None:
+                failures.append(f"fold {index}: no eligible validation candidate")
+                continue
+            held_out = next(trial for trial in trials if trial["stage"] == "test")
+            if held_out["status"] != "succeeded":
+                failures.append(f"fold {index}: test {held_out['status']}")
+        self._finish_experiment(experiment_id, "failed" if failures else "succeeded", "; ".join(failures) or None)
+        return None
+
+    def _validation_winner(self, experiment, trials):
+        selection, ranked = self._rank_candidates(experiment, trials, "validation")
+        return {**selection, "candidate_id": ranked[0] if ranked else None}
+
+    def _rank_candidates(self, experiment, trials, stage):
         protocol = experiment["protocol"]
         scores, excluded = {}, {}
-        for trial in experiment["trials"]:
-            if trial["stage"] != "validation":
+        for trial in trials:
+            if trial["stage"] != stage:
                 continue
             candidate_id = trial["candidate_id"]
             if trial["status"] != "succeeded":
@@ -185,16 +253,20 @@ class ExperimentRuns:
             job = self._conn.execute("SELECT result_json FROM backtest_jobs WHERE id = ?", (trial["job_id"],)).fetchone()
             result = json.loads(job["result_json"] or "{}")
             score = result.get("metrics", {}).get(protocol["selection_metric"])
-            if result.get("execution_reliable") is not True or result.get("research_invalid_reasons"):
+            reasons = result.get("research_invalid_reasons")
+            research_ok = not reasons
+            if protocol.get("walk_forward"):
+                research_ok = reasons == [] and result.get("research_valid") is True
+            if result.get("execution_reliable") is not True or not research_ok:
                 excluded[candidate_id] = "execution or research evidence is invalid or unassessed"
             elif isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
                 excluded[candidate_id] = "selection metric is missing or non-finite"
             else:
                 scores[candidate_id] = score
-        ordered = [candidate["candidate_id"] for candidate in experiment["candidates"] if candidate["candidate_id"] in scores]
-        choose = max if protocol["selection_direction"] == "maximize" else min
-        winner = choose(ordered, key=scores.get) if ordered else None
-        return {"candidate_id": winner, "metric": protocol["selection_metric"], "scores": scores, "excluded": excluded}
+        # Validation trials can be inserted in training-rank order. Ties always use the frozen candidate order.
+        ranked = [c["candidate_id"] for c in experiment["candidates"] if c["candidate_id"] in scores]
+        ranked.sort(key=scores.__getitem__, reverse=protocol["selection_direction"] == "maximize")
+        return {"metric": protocol["selection_metric"], "scores": scores, "excluded": excluded}, ranked
 
     def fail_experiment(self, experiment_id: str, error: str) -> None:
         with self._lock, self._conn:

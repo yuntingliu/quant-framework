@@ -98,3 +98,17 @@ def get_experiment(experiment_id: str) -> dict:
         return result
     finally:
         repository.close()
+
+
+@router.get("/{experiment_id}/walk-forward-results")
+def walk_forward_results(experiment_id: str) -> dict:
+    repository = StrategyRepository()
+    try:
+        record = repository.get_experiment(experiment_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="experiment not found")
+        return experiment_service.walk_forward_results(record, repository.path)
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        repository.close()
