@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 from threading import Barrier, Event
 
@@ -12,15 +13,15 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from alphalab import StrategyRepository, create_runtime_engine
-from alphalab.dataio.runtime import RuntimeStore
+from alphalab import SnapshotStore, StrategyRepository, create_runtime_engine
+from alphalab.dataio.runtime import OperationsStore, RuntimeStore
 from alphalab.store import ResultStore
 from alphalab.strategy.source import update_parameter_default
 from alphalab.validation.repository import ValidationRepository
 from apps.api.routers import experiments
 from apps.api.services import strategy_service
 from apps.api.services.backtest_job_service import BacktestJobManager
-from apps.api.services.experiment_service import ExperimentManager
+from apps.api.services.experiment_service import ExperimentManager, walk_forward_results
 
 
 @pytest.mark.parametrize("value", [0, -1, 1.5, True, "10"])
@@ -217,6 +218,32 @@ def test_cancel_and_budget_keep_first_stop_reason(setup_experiment, order):
     assert repository._conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_walk_forward_migration_preserves_existing_trial_jobs(setup_experiment):
+    repo, spec = setup_experiment
+    identity = repo.create_experiment(spec)["id"]
+    repo.start_experiment(identity)
+    first_job = repo.advance_experiment(identity)
+    complete_trial(repo, first_job, 1.0)
+    queued_job = repo.advance_experiment(identity)
+    before = repo.get_experiment(identity)
+    columns = "id, experiment_id, candidate_id, stage, start_date, end_date, status, job_id, result_id, error"
+    with repo._conn:
+        repo._conn.execute("ALTER TABLE experiment_trials RENAME TO saved_trials")
+        repo._conn.execute("""CREATE TABLE experiment_trials (
+            id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, candidate_id TEXT NOT NULL,
+            stage TEXT NOT NULL CHECK(stage IN ('validation','test')), start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'planned', job_id TEXT REFERENCES backtest_jobs(id),
+            result_id TEXT REFERENCES backtests(id), error TEXT,
+            FOREIGN KEY(experiment_id, candidate_id) REFERENCES experiment_candidates(experiment_id, candidate_id))""")
+        repo._conn.execute(f"INSERT INTO experiment_trials ({columns}) SELECT {columns} FROM saved_trials ORDER BY rowid")
+        repo._conn.execute("DROP TABLE saved_trials")
+
+    with closing(StrategyRepository(repo.path)) as migrated:
+        assert migrated.get_experiment(identity) == before
+        assert migrated.advance_experiment(identity) == queued_job
+        assert migrated._conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_cancellation_migrates_existing_execution_table(setup_experiment):
     repository, spec = setup_experiment
     identity = repository.create_experiment(spec)["id"]
@@ -342,12 +369,79 @@ def test_cancellation_api_and_queued_recovery(setup_experiment, monkeypatch):
     assert calls == []
 
 
-def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch):
-    repository, spec = setup_experiment
-    root = tmp_path / "runtime"
+def _run_to_completion(repository, manager, experiment_id):
+    manager.start(experiment_id)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        state = repository.get_experiment(experiment_id)
+        if state["execution"]["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert state["execution"]["status"] == "succeeded", state
+    return state
+
+
+def _verify_whole_experiment_replay(repository, manager, original, runtime, bars):
+    project_id = original["protocol"]["project_id"]
+    project = repository.get_project(project_id)
+    changed, _ = update_parameter_default(
+        project["draft_source"], entrypoint_id="monthly_momentum", parameter="top_n", value=2,
+    )
+    repository.update_draft(project_id, changed)
+    repository.update_metadata(project_id, name=project["name"], description="", profile="runtime",
+                               settings={**project["settings"], "portfolio_value": 1000})
+    with closing(ValidationRepository(repository.path)) as validations:
+        source = validations.get_or_create(project_id)["source"]
+        edited = validations.update_source(project_id, source.replace(
+            "periods_per_year: int = 252", "periods_per_year: int = 52",
+        ))
+        assert edited["current_revision"] > original["protocol"]["validation_revision"]
+    runtime.write("rq.bars", bars.assign(close=bars.close * 3, raw_close=bars.raw_close * 3))
+    OperationsStore(runtime.root).save_recipe_draft(project_id, "# changed before replay")
+
+    with closing(ResultStore(repository.path)) as results:
+        originals = []
+        for trial in original["trials"]:
+            result_id = trial["result_id"]
+            originals.append((results.get_backtest_record(result_id), results.load_returns(result_id),
+                              results.load_weights(result_id)))
+        replay = repository.replay_experiment(original["id"])
+        assert replay["id"] != original["id"]
+        assert replay["replay_of"] == original["id"]
+        assert replay["protocol"] == original["protocol"]
+        assert replay["execution"] is None
+        repeated = _run_to_completion(repository, manager, replay["id"])
+        assert repeated["execution"]["selection"] == original["execution"]["selection"]
+        assert repeated["execution"]["out_of_sample_verified"] is False
+        for old, new, (record, returns, weights) in zip(original["trials"], repeated["trials"], originals, strict=True):
+            assert old["id"] != new["id"] and old["job_id"] != new["job_id"]
+            assert new["status"] == "succeeded"
+            assert (old["stage"], old["candidate_id"]) == (new["stage"], new["candidate_id"])
+            old_id, new_id = old["result_id"], new["result_id"]
+            assert old_id != new_id
+            replay_record = results.get_backtest_record(new_id)
+            assert (record["batch_id"], replay_record["batch_id"]) == (original["id"], replay["id"])
+            for key in ("strategy_source_sha256", "validation_source_sha256", "settings_json",
+                        "execution_json", "validation_output_json", "total_return", "sharpe"):
+                assert replay_record[key] == record[key], key
+            evidence = json.loads(record["provenance_json"])
+            repeated_evidence = json.loads(replay_record["provenance_json"])
+            for key in ("data_manifest_id", "data_read_trace", "recipe_version"):
+                assert repeated_evidence[key] == evidence[key], key
+            assert json.loads(record["execution_json"])
+            for load, original_frame in ((results.load_returns, returns), (results.load_weights, weights)):
+                assert not original_frame.empty
+                pd.testing.assert_frame_equal(original_frame, load(new_id), check_exact=True)
+                pd.testing.assert_frame_equal(original_frame, load(old_id), check_exact=True)
+            assert results.get_backtest_record(old_id) == record
+    assert repository.get_experiment(original["id"]) == original
+
+
+def _experiment_market(root, db_path, monkeypatch, *, end="2024-06-28"):
+
     monkeypatch.setenv("ALPHALAB_RUNTIME_DIR", str(root))
     store = RuntimeStore(root)
-    dates = pd.bdate_range("2023-11-01", "2024-06-28")
+    dates = pd.bdate_range("2023-11-01", end)
     prices = pd.Series([10 + i * 0.02 + (i % 7) * 0.01 for i in range(len(dates))])
     bars = pd.DataFrame({"date": dates, "symbol": "000001.SZ"})
     for field in ("open", "high", "low", "close", "raw_open", "raw_high", "raw_low", "raw_close"):
@@ -364,33 +458,59 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
         "de_listed_date": "2999-12-31", "exchange": "XSHE", "board_type": "MainBoard",
         "round_lot": 100, "snapshot_date": "2023-11-01",
     }]))
-    monkeypatch.setattr(strategy_service, "repository", lambda: StrategyRepository(repository.path))
-    monkeypatch.setattr(strategy_service, "ResultStore", lambda: ResultStore(repository.path))
+    monkeypatch.setattr(strategy_service, "repository", lambda: StrategyRepository(db_path))
+    monkeypatch.setattr(strategy_service, "ResultStore", lambda: ResultStore(db_path))
     monkeypatch.setattr(strategy_service, "_engine", lambda profile: create_runtime_engine(root))
     monkeypatch.setattr(strategy_service, "RuntimeStore", lambda: RuntimeStore(root))
+    return store, bars
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["live_tie_break", "whole_snapshot_replay"])
+def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch, pinned):
+    repository, spec = setup_experiment
+    root = tmp_path / "runtime"
+    store, bars = _experiment_market(root, repository.path, monkeypatch)
     spec["validation"] = {"start": "2024-01-01", "end": "2024-03-29"}
     spec["test"] = {"start": "2024-04-01", "end": "2024-06-28"}
+    if pinned:
+        snapshots = SnapshotStore(root)
+        spec["data_manifest_id"] = snapshots.capture()["id"]
+        spec["candidates"] = [{"equal_weight": {"max_weight": weight}} for weight in (0.10, 0.50)]
+        spec["selection_metric"] = "total_return"
+        monkeypatch.setattr("alphalab.dataio.snapshots.RUNTIME_DIR", root)
+        monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
+        operations = OperationsStore(root)
+        recipe = operations.save_recipe_draft(spec["project_id"], "# at experiment creation")
     experiment = repository.create_experiment(spec)
+    if pinned:
+        operations.save_recipe_draft(spec["project_id"], "# edited after creation")
+        store.write("rq.bars", bars.assign(close=bars.close * 2, raw_close=bars.raw_close * 2))
     jobs = BacktestJobManager(repository.path)
     manager = ExperimentManager(repository.path, jobs)
     try:
-        manager.start(experiment["id"])
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            state = repository.get_experiment(experiment["id"])
-            if state["execution"]["status"] != "running":
-                break
-            time.sleep(0.05)
-        assert state["execution"]["status"] == "succeeded", state
+        state = _run_to_completion(repository, manager, experiment["id"])
         assert [trial["stage"] for trial in state["trials"]] == ["validation", "validation", "test"]
         assert all(trial["status"] == "succeeded" for trial in state["trials"])
         assert state["trials"][-1]["candidate_id"] == state["execution"]["selection"]["candidate_id"]
-        assert state["execution"]["selection"]["candidate_id"] == "1"
+        selection = state["execution"]["selection"]
+        if pinned:
+            assert selection["scores"]["2"] > selection["scores"]["1"]
+            assert selection["candidate_id"] == "2"
+        else:
+            assert selection["candidate_id"] == "1"
         results = ResultStore(repository.path)
         try:
             for trial in state["trials"]:
                 record = results.get_backtest_record(trial["result_id"])
                 assert record is not None
+                if pinned:
+                    request = results.get_backtest_job(trial["job_id"])["request"]
+                    provenance = json.loads(record["provenance_json"])
+                    assert request["data_manifest_id"] == provenance["data_manifest_id"] == spec["data_manifest_id"]
+                    assert provenance["recipe_version"] == recipe
+                    assert state["execution"]["data_mode"] == "snapshot"
+                else:
+                    assert state["execution"]["data_mode"] == "current_runtime"
                 assert record["strategy_project_id"] == spec["project_id"]
                 candidate = next(item for item in experiment["candidates"] if item["candidate_id"] == trial["candidate_id"])
                 package = repository.get_package(spec["project_id"], candidate["revision"])
@@ -406,9 +526,91 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
         assert manager.start(experiment["id"])["trials"] == state["trials"]
         assert repository._conn.execute("SELECT COUNT(*) FROM backtest_jobs").fetchone()[0] == 3
         assert state["execution"]["out_of_sample_verified"] is False
+        if pinned:
+            _verify_whole_experiment_replay(repository, manager, state, store, bars)
     finally:
         manager.shutdown()
         jobs.shutdown()
+
+
+def test_walk_forward_future_prices_cannot_change_earlier_trials(setup_experiment, tmp_path, monkeypatch):
+    repository, spec = setup_experiment
+    runtime = tmp_path / "runtime"
+    store, bars = _experiment_market(runtime, repository.path, monkeypatch, end="2024-12-31")
+    monkeypatch.setattr("alphalab.dataio.snapshots.RUNTIME_DIR", runtime)
+    monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
+    snapshots = SnapshotStore(runtime)
+    first = snapshots.capture()["id"]
+    quarters = [
+        {"start": "2024-01-01", "end": "2024-03-29"},
+        {"start": "2024-04-01", "end": "2024-06-28"},
+        {"start": "2024-07-01", "end": "2024-09-30"},
+        {"start": "2024-10-01", "end": "2024-12-31"},
+    ]
+    # Change only the last held-out quarter, including its daily returns.
+    future = bars.loc[bars["date"].ge(quarters[-1]["start"])].copy()
+    growth = 1 + 0.003 * pd.Series(range(len(future)), index=future.index)
+    for field in ("open", "high", "low", "close", "raw_open", "raw_high", "raw_low", "raw_close",
+                  "amount", "limit_up", "limit_down"):
+        future[field] *= growth
+    store.write("rq.bars", future)
+    second = snapshots.capture()["id"]
+    assert first != second
+
+    del spec["validation"], spec["test"]
+    spec.update(
+        candidates=[{"equal_weight": {"max_weight": weight}} for weight in (0.10, 0.50)],
+        selection_metric="total_return", max_trials=8,
+        walk_forward={"train_top_k": 1, "folds": [
+            {"training": quarters[i], "validation": quarters[i + 1], "test": quarters[i + 2]}
+            for i in range(2)
+        ]},
+    )
+    jobs = BacktestJobManager(repository.path)
+    manager = ExperimentManager(repository.path, jobs)
+    try:
+        states = []
+        for identity in (first, second):
+            experiment = repository.create_experiment({**spec, "data_manifest_id": identity})
+            states.append(_run_to_completion(repository, manager, experiment["id"]))
+    finally:
+        manager.shutdown()
+        jobs.shutdown()
+
+    original, changed = states
+    for state in states:
+        assert state["execution"]["out_of_sample_verified"] is False
+        assert len(state["trials"]) == 8
+        assert all(t["status"] == "succeeded" for t in state["trials"])
+    assert changed["execution"]["selection"] == original["execution"]["selection"]
+    reports = [walk_forward_results(state, repository.path) for state in states]
+    for report in reports:
+        assert report["complete"] and report["compounded_return"] is not None
+        assert all(fold["return_count"] > 1 for fold in report["folds"])
+        assert [r["date"] for r in report["returns"]] == sorted({r["date"] for r in report["returns"]})
+    assert reports[0]["compounded_return"] != reports[1]["compounded_return"]
+    with closing(ResultStore(repository.path)) as results:
+        for old, new in zip(original["trials"], changed["trials"], strict=True):
+            assert (old["fold_index"], old["stage"], old["candidate_id"]) == (
+                new["fold_index"], new["stage"], new["candidate_id"],
+            )
+            left = results.load_returns(old["result_id"])
+            right = results.load_returns(new["result_id"])
+            assert old["start_date"] <= str(left.index.min().date()) <= str(left.index.max().date()) <= old["end_date"]
+            records = [results.get_backtest_record(t["result_id"]) for t in (old, new)]
+            for identity, record in zip((first, second), records, strict=True):
+                trace = json.loads(record["provenance_json"])["data_read_trace"]
+                assert trace["data_manifest_id"] == identity
+                bar_queries = [q for q in trace["queries"] if q["operation"] == "get_bars"]
+                assert bar_queries and all(q["end"] <= old["end_date"] for q in bar_queries)
+            if old["fold_index"] == 2 and old["stage"] == "test":
+                assert not left.equals(right)
+            else:
+                pd.testing.assert_frame_equal(left, right, check_exact=True)
+                pd.testing.assert_frame_equal(results.load_weights(old["result_id"]),
+                                              results.load_weights(new["result_id"]), check_exact=True)
+                for field in ("total_return", "execution_json", "validation_output_json"):
+                    assert records[0][field] == records[1][field]
 
 
 @pytest.mark.parametrize("state", ["none", "recorded", "active", "terminal", "failed"])
@@ -603,6 +805,50 @@ def test_experiment_queries_preserve_failed_and_cancelled_trials(setup_experimen
     assert all(trial["error"] == "test fixture outcome" for trial in recorded["trials"])
 
 
+def test_legacy_unverified_protocol_keeps_current_runtime_mode(setup_experiment):
+    repository, spec = setup_experiment
+    experiment = repository.create_experiment(spec)
+    protocol = {**experiment["protocol"], "data_manifest_id": "future-snapshot", "data_snapshot_status": "unverified"}
+    with repository._conn:
+        repository._conn.execute("UPDATE research_experiments SET protocol_json=? WHERE id=?",
+                                 (json.dumps(protocol), experiment["id"]))
+    state = repository.start_experiment(experiment["id"])
+    assert state["execution"]["data_mode"] == "current_runtime"
+    assert state["protocol"] == protocol
+    job_id = repository.advance_experiment(experiment["id"])
+    with sqlite3.connect(repository.path) as database:
+        request = database.execute("SELECT request_json FROM backtest_jobs WHERE id=?", (job_id,)).fetchone()[0]
+    assert "data_manifest_id" not in json.loads(request)
+
+
+def test_pinned_experiment_fails_trial_if_manifest_is_damaged(setup_experiment, tmp_path, monkeypatch):
+    repository, spec = setup_experiment
+    snapshots = SnapshotStore(tmp_path / "runtime")
+    manifest = snapshots.capture()
+    monkeypatch.setattr("alphalab.strategy.repository.SnapshotStore", lambda: snapshots)
+    monkeypatch.setattr(strategy_service, "SnapshotStore", lambda: snapshots)
+    monkeypatch.setattr(strategy_service, "repository", lambda: StrategyRepository(repository.path))
+    monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
+    experiment = repository.create_experiment({**spec, "data_manifest_id": manifest["id"]})
+    (snapshots.manifests / f"{manifest['id']}.json").write_bytes(b"{}")
+    repository.start_experiment(experiment["id"])
+    job_id = repository.advance_experiment(experiment["id"])
+    jobs = BacktestJobManager(repository.path)
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            job = jobs.wait(job_id, 1)
+            if job["status"] == "failed":
+                break
+        assert job["error_code"] == "DATA_LOAD_FAILED", job
+        assert "Corrupt snapshot manifest" in job["error_summary"]
+        repository.advance_experiment(experiment["id"])
+        trial = repository.get_experiment(experiment["id"])["trials"][0]
+        assert trial["status"] == "failed" and trial["result_id"] is None
+    finally:
+        jobs.shutdown()
+
+
 def test_experiments_reuse_identical_packages_without_sharing_trial_records(setup_experiment):
     repository, spec = setup_experiment
     first = repository.create_experiment(spec)
@@ -621,11 +867,15 @@ def test_experiment_api_requires_confirmation_and_exposes_records(setup_experime
     with TestClient(app) as client:
         assert client.post("/api/experiments", json=spec).status_code == 409
         assert repository.list_experiments(spec["project_id"]) == []
-        payload = {**spec, "confirm_python_execution": True, "data_manifest_id": "future-snapshot"}
+        payload = {**spec, "confirm_python_execution": True}
+        assert client.post("/api/experiments", json={**payload, "data_manifest_id": "future-snapshot"}).status_code == 422
+        assert client.post("/api/experiments", json={**payload, "data_manifest_id": "0" * 64}).status_code == 409
+        assert repository.list_experiments(spec["project_id"]) == []
+        payload["data_manifest_id"] = SnapshotStore().capture(["rq.bars"])["id"]
         response = client.post("/api/experiments", json=payload)
         assert response.status_code == 201, response.text
         result = response.json()
-        assert result["protocol"]["data_snapshot_status"] == "unverified"
+        assert result["protocol"]["data_snapshot_status"] == "pinned"
         assert client.get(f"/api/experiments/{result['id']}").json() == result
         assert client.get("/api/experiments", params={"project_id": spec["project_id"]}).json() == [result]
         assert client.get("/api/experiments/missing").status_code == 404

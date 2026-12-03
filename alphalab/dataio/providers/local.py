@@ -21,6 +21,7 @@ import pyarrow.parquet as pq
 
 from alphalab.dataio.catalog import DataCatalog
 from alphalab.dataio.errors import MissingDataError
+from alphalab.dataio.instrument_history import InstrumentHistory
 from alphalab.utils.paths import FACTOR_DIR, FUNDAMENTAL_DIR, MARKET_DIR
 
 
@@ -139,6 +140,8 @@ class LocalParquetMarketDataProvider:
 class LocalParquetInstrumentProvider:
     """Instrument metadata with listing intervals and optional dated snapshots."""
 
+    _strict_instrument_asof = False
+
     def __init__(
         self,
         instrument_dir: str | Path,
@@ -204,12 +207,18 @@ class LocalParquetInstrumentProvider:
             return frame.copy()
         cutoff = pd.Timestamp(asof_date) if asof_date is not None else None
         selected = frame
-        if "snapshot_date" in frame and frame["snapshot_date"].notna().any():
+        if cutoff is not None and self._strict_instrument_asof:
+            if self._history is None:
+                self._history = InstrumentHistory(frame)
+            selected = self._history.at(cutoff)
+        elif "snapshot_date" in frame and frame["snapshot_date"].notna().any():
             snapshots = frame["snapshot_date"].dropna()
             eligible_snapshots = (
                 snapshots.loc[snapshots.le(cutoff)] if cutoff is not None else snapshots
             )
-            snapshot = eligible_snapshots.max() if not eligible_snapshots.empty else snapshots.min()
+            snapshot = eligible_snapshots.max()
+            if eligible_snapshots.empty and not self._strict_instrument_asof:
+                snapshot = snapshots.min()
             selected = frame.loc[frame["snapshot_date"].eq(snapshot)].copy()
         if cutoff is not None:
             if "listed_date" in selected:
@@ -346,8 +355,8 @@ class LocalParquetFactorProvider:
 class PartitionedParquetMarketDataProvider(LocalParquetMarketDataProvider):
     """Market provider for ignored runtime partitions."""
 
-    def __init__(self, runtime_root: str | Path):
-        self.catalog = DataCatalog(runtime_root)
+    def __init__(self, runtime_root: str | Path, *, read_trace=None):
+        self.catalog = DataCatalog(runtime_root, read_trace=read_trace)
         self.market_dir = self.catalog.path("rq.bars")
         self.path = Path(runtime_root)
         self._cache: pd.DataFrame | None = None
@@ -396,7 +405,7 @@ class PartitionedParquetMarketDataProvider(LocalParquetMarketDataProvider):
         files = self.catalog.files("rq.bars", start=start, end=end)
         if not files:
             return pd.DataFrame(columns=["date", "symbol", "close"])
-        frame = pd.concat((self._read_partition(path, symbols, start, end) for path in files), ignore_index=True)
+        frame = pd.concat((self.catalog.read_partition(path, self._read_partition, symbols, start, end) for path in files), ignore_index=True)
         frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
         frame["symbol"] = frame["symbol"].astype(str).str.upper()
         for dataset, field in (("rq.paused", "paused"), ("rq.is_st", "is_st")):
@@ -404,7 +413,7 @@ class PartitionedParquetMarketDataProvider(LocalParquetMarketDataProvider):
             if not state_files:
                 continue
             state = pd.concat(
-                (self._read_partition(path, symbols, start, end) for path in state_files), ignore_index=True
+                (self.catalog.read_partition(path, self._read_partition, symbols, start, end) for path in state_files), ignore_index=True
             )
             if not {"date", "symbol", field}.issubset(state.columns):
                 continue
@@ -426,8 +435,10 @@ class PartitionedParquetMarketDataProvider(LocalParquetMarketDataProvider):
 class PartitionedParquetInstrumentProvider(LocalParquetInstrumentProvider):
     """Instrument provider for ignored runtime snapshots."""
 
-    def __init__(self, runtime_root: str | Path):
-        self.catalog = DataCatalog(runtime_root)
+    def __init__(self, runtime_root: str | Path, *, strict_instrument_asof: bool = False, read_trace=None):
+        self._strict_instrument_asof = strict_instrument_asof
+        self._history: InstrumentHistory | None = None
+        self.catalog = DataCatalog(runtime_root, read_trace=read_trace)
         self.instrument_dir = self.catalog.path("rq.instruments")
         self.path = self.instrument_dir
         self._cache: pd.DataFrame | None = None
@@ -441,7 +452,7 @@ class PartitionedParquetInstrumentProvider(LocalParquetInstrumentProvider):
                 columns=["snapshot_date", "symbol", "listed_date", "de_listed_date"]
             )
             return self._cache
-        frame = pd.concat((pd.read_parquet(path) for path in files), ignore_index=True)
+        frame = pd.concat((self.catalog.read_partition(path) for path in files), ignore_index=True)
         self._cache = _normalize_instrument_frame(frame)
         return self._cache
 
@@ -449,8 +460,8 @@ class PartitionedParquetInstrumentProvider(LocalParquetInstrumentProvider):
 class PartitionedParquetFundamentalProvider(LocalParquetFundamentalProvider):
     """Fundamental provider for canonical runtime partitions."""
 
-    def __init__(self, runtime_root: str | Path):
-        self.catalog = DataCatalog(runtime_root)
+    def __init__(self, runtime_root: str | Path, *, read_trace=None):
+        self.catalog = DataCatalog(runtime_root, read_trace=read_trace)
         self.fundamental_dir = self.catalog.path("canonical.fundamentals")
         self.path = self.fundamental_dir
         self._cache: pd.DataFrame | None = None
@@ -462,7 +473,7 @@ class PartitionedParquetFundamentalProvider(LocalParquetFundamentalProvider):
         if not files:
             self._cache = pd.DataFrame(columns=["quarter", "available_date", "symbol"])
             return self._cache
-        frame = pd.concat((pd.read_parquet(path) for path in files), ignore_index=True)
+        frame = pd.concat((self.catalog.read_partition(path) for path in files), ignore_index=True)
         frame["available_date"] = pd.to_datetime(frame["available_date"], errors="coerce")
         frame["symbol"] = frame["symbol"].astype(str).str.upper()
         self._cache = (
@@ -477,8 +488,8 @@ class PartitionedParquetFundamentalProvider(LocalParquetFundamentalProvider):
 class PartitionedParquetFactorProvider(LocalParquetFactorProvider):
     """Factor provider for derived runtime factor-return partitions."""
 
-    def __init__(self, runtime_root: str | Path):
-        self.catalog = DataCatalog(runtime_root)
+    def __init__(self, runtime_root: str | Path, *, read_trace=None):
+        self.catalog = DataCatalog(runtime_root, read_trace=read_trace)
         self.factor_dir = self.catalog.path("runtime.factor_returns")
         self.path = self.factor_dir
         self._cache: pd.DataFrame | None = None
@@ -490,7 +501,7 @@ class PartitionedParquetFactorProvider(LocalParquetFactorProvider):
         if not files:
             self._cache = pd.DataFrame()
             return self._cache
-        frame = pd.concat((pd.read_parquet(path) for path in files), ignore_index=True)
+        frame = pd.concat((self.catalog.read_partition(path) for path in files), ignore_index=True)
         if "date" not in frame:
             raise MissingDataError("Runtime factor partitions must include date")
         frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
@@ -506,8 +517,8 @@ class PartitionedParquetFactorProvider(LocalParquetFactorProvider):
 class PartitionedParquetResearchDataProvider:
     """Historical state/factor/membership provider for the runtime store."""
 
-    def __init__(self, runtime_root: str | Path):
-        self.catalog = DataCatalog(runtime_root)
+    def __init__(self, runtime_root: str | Path, *, read_trace=None):
+        self.catalog = DataCatalog(runtime_root, read_trace=read_trace)
         self.path = Path(runtime_root)
         self._cache: dict[str, pd.DataFrame] = {}
 
@@ -516,7 +527,7 @@ class PartitionedParquetResearchDataProvider:
             return self._cache[dataset]
         files = self.catalog.files(dataset)
         frame = (
-            pd.concat((pd.read_parquet(path) for path in files), ignore_index=True)
+            pd.concat((self.catalog.read_partition(path) for path in files), ignore_index=True)
             if files
             else pd.DataFrame()
         )

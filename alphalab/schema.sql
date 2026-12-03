@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS research_experiments (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES strategy_projects(id),
     protocol_json TEXT NOT NULL,
+    replay_of TEXT REFERENCES research_experiments(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -31,7 +32,9 @@ CREATE TABLE IF NOT EXISTS experiment_trials (
     id TEXT PRIMARY KEY,
     experiment_id TEXT NOT NULL,
     candidate_id TEXT NOT NULL,
-    stage TEXT NOT NULL CHECK(stage IN ('validation', 'test')),
+    fold_index INTEGER CHECK(fold_index >= 1),
+    stage TEXT NOT NULL CHECK(stage IN ('training', 'validation', 'test'))
+        CHECK(stage != 'training' OR fold_index IS NOT NULL),
     start_date TEXT NOT NULL,
     end_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'planned'

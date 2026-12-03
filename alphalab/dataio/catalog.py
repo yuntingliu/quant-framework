@@ -12,6 +12,7 @@ import pandas as pd
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from alphalab.dataio.read_trace import SnapshotReadTrace
 from alphalab.utils.paths import RUNTIME_DIR
 
 DatasetState = Literal["ready", "missing", "invalid", "not_configured"]
@@ -205,8 +206,19 @@ def _coverage(path: Path, date_column: str | None) -> _FileCoverage:
 
 
 class DataCatalog:
-    def __init__(self, root: str | Path | None = None):
+    def __init__(self, root: str | Path | None = None, *, read_trace: SnapshotReadTrace | None = None):
         self.root = Path(root) if root is not None else RUNTIME_DIR
+        self.read_trace = read_trace
+
+    def read_partition(self, path, reader=None, *args):
+        if self.read_trace is not None:
+            self.read_trace.partition(path)
+        return pd.read_parquet(path) if reader is None else reader(path, *args)
+
+    def _partition_coverage(self, path, date_column):
+        if self.read_trace is not None:
+            self.read_trace.partition(path, coverage=True)
+        return _coverage(path, date_column)
 
     def spec(self, dataset: str) -> DatasetSpec:
         try:
@@ -234,7 +246,7 @@ class DataCatalog:
         selected = []
         date_column = self.spec(dataset).date_column
         for path in files:
-            info = _coverage(path, date_column)
+            info = self._partition_coverage(path, date_column)
             if lower is not None and info.end is not None and info.end < lower:
                 continue
             if upper is not None and info.start is not None and info.start > upper:
@@ -246,7 +258,7 @@ class DataCatalog:
         spec = self.spec(dataset)
         symbols: set[str] = set()
         for path in self.files(dataset):
-            coverage = _coverage(path, spec.date_column)
+            coverage = self._partition_coverage(path, spec.date_column)
             symbols.update(coverage.dated_symbols if dated_only else coverage.symbols)
         return sorted(symbols)
 
@@ -274,7 +286,7 @@ class DataCatalog:
             date_end: pd.Timestamp | None = None
             symbols: set[str] = set()
             for path in files:
-                coverage = _coverage(path, spec.date_column)
+                coverage = self._partition_coverage(path, spec.date_column)
                 rows += coverage.rows
                 if coverage.start is not None:
                     date_start = coverage.start if date_start is None else min(date_start, coverage.start)
