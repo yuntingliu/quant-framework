@@ -337,6 +337,15 @@ custom sources can use the versioned provider facade and receive the same
 provider-specific strategy API or a second backtest path. The contract is documented in
 [05_DATA_SDK_V1_CONTRACT.md](05_DATA_SDK_V1_CONTRACT.md).
 
+A readiness evaluation binds the catalog, quality checks, and PIT transforms to
+one explicit research contract: universe, date range, field set, and decision
+date. It is a separate, budgeted read path - `/api/health` never evaluates it -
+and its findings carry the minimal sync request that would close each gap.
+Repair submits that request, then re-evaluates the same scope; a successful job
+without the required data is a failed repair. Stored reports and repair runs live
+in the runtime operations database. See
+[14_RESEARCH_READINESS.md](14_RESEARCH_READINESS.md).
+
 The bundled demo derives an explicit instrument snapshot from its market file
 only because the shipped sample has no separate instrument parquet. Runtime
 providers must supply their own instrument snapshots.
@@ -404,6 +413,8 @@ and cannot create a second authoritative result.
 | `alphalab/dataio/recipes.py` | Built-in recipe source, AST inspection, LibCST edits, local execution |
 | `alphalab/dataio/rq_frames.py` | Stable adapters from raw rqdatac frames to runtime contracts |
 | `alphalab/dataio/rq_templates.py` | Declarative RQ acquisition templates |
+| `alphalab/dataio/readiness.py` | Research-scope readiness rules, point-in-time audits, evidence, and report digest |
+| `alphalab/dataio/repair.py` | Minimal repair plans, bounded execution, and post-repair verification |
 | `alphalab/strategy/factor_templates.py` | Built-in SDK Python factor templates and CST-aware installation |
 | `alphalab/strategy/source.py` | Source-unit split/assembly, AST inspection, dependency checks, and LibCST edits |
 | `alphalab/strategy/repository.py` | Authoring units, assembled drafts, immutable packages, probes, migration |

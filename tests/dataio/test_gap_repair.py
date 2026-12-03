@@ -1,0 +1,277 @@
+"""Minimal repair plans: scope clamping, verification, and stop conditions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pytest
+
+from alphalab.dataio.readiness import Finding, ReadinessReport
+from alphalab.dataio.repair import execute_repair, plan_repair
+
+SCOPE = {
+    "project_id": "repair-tests",
+    "symbols": ["000001.SZ", "600000.SH"],
+    "start": "2023-01-01",
+    "end": "2024-04-21",
+    "as_of": "2024-04-21",
+    "fields": {},
+    "indexes": [],
+    "max_rows": 2_000_000,
+}
+
+
+def _report(findings: list[Finding], status: str = "blocked") -> ReadinessReport:
+    return ReadinessReport(
+        scope=SCOPE,
+        status=status,
+        complete=False,
+        findings=tuple(findings),
+        evaluated_rules=("coverage.fields",),
+        unevaluated_rules=(),
+        data_version={},
+        checked_at="2026-01-01T00:00:00+00:00",
+        report_id="report-1",
+    )
+
+
+def _field_finding(symbols: list[str], fields: list[str]) -> Finding:
+    return Finding(
+        rule="coverage.fields",
+        level="blocked",
+        message="field missing",
+        evidence={"dataset": "rq.daily_factors"},
+        remedy={
+            "dataset": "daily-factors",
+            "datasets": ["daily-factors"],
+            "symbols": symbols,
+            "start": "2023-01-01",
+            "end": "2024-04-21",
+            "fields": fields,
+        },
+    )
+
+
+def test_plan_groups_findings_and_skips_manual_ones() -> None:
+    report = _report(
+        [
+            _field_finding(["000001.SZ", "600000.SH"], ["roe"]),
+            Finding(
+                rule="universe.future_constituent",
+                level="blocked",
+                message="only future snapshots",
+                evidence={"index": "000300.SH"},
+            ),
+        ]
+    )
+    plan = plan_repair(report)
+
+    assert len(plan.steps) == 1
+    step = plan.steps[0]
+    assert step.dataset == "daily-factors"
+    assert step.symbols == ("000001.SZ", "600000.SH")
+    assert step.fields == ("roe",)
+    assert step.start == "2023-01-01" and step.end == "2024-04-21"
+    assert plan.skipped and plan.skipped[0]["rule"] == "universe.future_constituent"
+    assert plan.status_before == "blocked"
+
+
+def test_plan_drops_out_of_scope_symbols_and_clamps_dates() -> None:
+    report = _report(
+        [
+            Finding(
+                rule="coverage.fields",
+                level="blocked",
+                message="field missing",
+                evidence={},
+                remedy={
+                    "dataset": "daily-factors",
+                    "symbols": ["000001.SZ", "999999.SZ"],
+                    "start": "2020-01-01",
+                    "end": "2025-12-31",
+                    "fields": ["roe"],
+                },
+            )
+        ]
+    )
+    plan = plan_repair(report)
+
+    assert plan.steps[0].symbols == ("000001.SZ",)
+    assert plan.steps[0].start == "2023-01-01"
+    assert plan.steps[0].end == "2024-04-21"
+    assert plan.warnings
+
+
+def test_plan_is_empty_for_not_evaluated_only_reports() -> None:
+    report = _report(
+        [
+            Finding(
+                rule="prices.adjustment",
+                level="not_evaluated",
+                message="no corporate-action data",
+                evidence={},
+            )
+        ],
+        status="partial",
+    )
+    plan = plan_repair(report)
+
+    assert plan.steps == ()
+    assert plan.skipped
+
+
+@dataclass
+class _Recorder:
+    requests: list[dict]
+    statuses: list[str]
+
+    def submit(self, request: dict) -> dict:
+        self.requests.append(dict(request))
+        return {"id": f"job-{len(self.requests)}"}
+
+    def wait(self, job_id: str) -> dict:
+        status = self.statuses.pop(0) if self.statuses else "succeeded"
+        return {"id": job_id, "status": status}
+
+
+def test_repair_verifies_stored_data_and_requests_only_the_gap() -> None:
+    report = _report([_field_finding(["000001.SZ"], ["roe"])])
+    plan = plan_repair(report)
+    recorder = _Recorder(requests=[], statuses=["succeeded"])
+    healed = _report([], status="ready")
+
+    outcome = execute_repair(
+        plan, store=object(), submit=recorder.submit, wait=recorder.wait, recheck=lambda scope: healed
+    )
+
+    assert outcome.status == "succeeded"
+    assert outcome.stopped is False
+    assert outcome.steps[0].resolved is True
+    assert recorder.requests[0]["datasets"] == ["daily-factors"]
+    assert recorder.requests[0]["symbols"] == ["000001.SZ"]
+    assert recorder.requests[0]["daily_factors"] == ["roe"]
+    assert recorder.requests[0]["force"] is True
+
+
+def test_successful_job_with_missing_data_is_a_failure() -> None:
+    report = _report([_field_finding(["000001.SZ"], ["roe"])])
+    plan = plan_repair(report)
+    recorder = _Recorder(requests=[], statuses=["succeeded"])
+
+    outcome = execute_repair(
+        plan,
+        store=object(),
+        submit=recorder.submit,
+        wait=recorder.wait,
+        recheck=lambda scope: report,
+    )
+
+    assert outcome.status == "failed"
+    assert outcome.steps[0].status == "failed"
+    assert "still missing" in outcome.steps[0].message
+
+
+def test_failed_job_stops_the_remaining_steps() -> None:
+    second = Finding(
+        rule="coverage.fields",
+        level="blocked",
+        message="canonical missing",
+        evidence={},
+        remedy={
+            "dataset": "fundamentals",
+            "symbols": ["600000.SH"],
+            "start": "2023-01-01",
+            "end": "2024-04-21",
+            "fields": ["roe"],
+        },
+    )
+    report = _report([_field_finding(["000001.SZ"], ["roe"]), second])
+    plan = plan_repair(report)
+    assert len(plan.steps) == 2
+    recorder = _Recorder(requests=[], statuses=["failed"])
+
+    outcome = execute_repair(
+        plan, store=object(), submit=recorder.submit, wait=recorder.wait, recheck=lambda scope: report
+    )
+
+    assert outcome.status == "failed"
+    assert outcome.stopped is True
+    assert len(recorder.requests) == 1
+    assert outcome.steps[1].status == "skipped"
+
+
+def test_no_repairable_findings_short_circuits() -> None:
+    plan = plan_repair(_report([], status="ready"))
+
+    outcome = execute_repair(plan, store=object(), submit=lambda request: {}, wait=lambda job: {})
+
+    assert outcome.status == "nothing_to_repair"
+    assert outcome.steps == ()
+
+
+def test_a_step_is_verified_against_its_own_dataset() -> None:
+    daily = _field_finding(["000001.SZ"], ["roe"])
+    canonical = Finding(
+        rule="coverage.fields",
+        level="blocked",
+        message="canonical missing",
+        evidence={"dataset": "canonical.fundamentals", "symbols": ["600000.SH"]},
+        remedy={"dataset": "fundamentals", "symbols": ["600000.SH"], "fields": ["roe"]},
+    )
+    plan = plan_repair(_report([daily, canonical]))
+    assert len(plan.steps) == 2
+    recorder = _Recorder(requests=[], statuses=["succeeded", "succeeded"])
+
+    outcome = execute_repair(
+        plan,
+        store=object(),
+        submit=recorder.submit,
+        wait=recorder.wait,
+        recheck=lambda scope: _report([canonical]),
+    )
+
+    assert outcome.steps[0].status == "succeeded"
+    assert outcome.steps[0].resolved is True
+
+
+def test_plan_rejects_symbols_outside_scope() -> None:
+    report = _report(
+        [
+            Finding(
+                rule="coverage.fields",
+                level="blocked",
+                message="gap",
+                evidence={},
+                remedy={"dataset": "daily-factors", "symbols": ["999999.SZ"]},
+            )
+        ]
+    )
+    plan = plan_repair(report)
+    assert plan.steps[0].symbols == ("000001.SZ", "600000.SH")
+    assert plan.warnings
+
+
+def test_plan_digest_is_stable() -> None:
+    report = _report([_field_finding(["000001.SZ"], ["roe"])])
+    first = plan_repair(report)
+    second = plan_repair(report)
+    assert first.digest == second.digest
+
+
+@pytest.mark.parametrize("dataset", ["daily-factors", "fundamentals", "bars"])
+def test_request_shape_per_dataset(dataset: str) -> None:
+    report = _report(
+        [
+            Finding(
+                rule="coverage.fields",
+                level="blocked",
+                message="gap",
+                evidence={},
+                remedy={"dataset": dataset, "symbols": ["000001.SZ"], "fields": ["roe"]},
+            )
+        ]
+    )
+    request = plan_repair(report).steps[0].to_request()
+    assert request["datasets"] == [dataset]
+    if dataset == "daily-factors":
+        assert request["daily_factors"] == ["roe"]

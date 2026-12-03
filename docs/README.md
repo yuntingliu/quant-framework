@@ -5,6 +5,7 @@
 - [Overview and installation](../README.md): capabilities, prerequisites, and startup.
 - [SDK guide](06_ALPHALAB_SDK_GUIDE.md): strategy, factor, data recipe, validation, and technical-evidence examples; also the source for the workstation documentation panel.
 - [Data operations](04_DATA_OPERATIONS.md): RQ templates, synchronization, resumption, coverage checks, and financial definitions.
+- [Research data readiness](14_RESEARCH_READINESS.md): scoped readiness reports, point-in-time audits, evidence, and minimal gap repair.
 - [Conexus Agent](04_CONEXUS_AGENT.md): optional Agent tools, conversations, reports, and delivery contracts.
 
 - [First research project](guides/first-research-project.md): a guided experiment and codebase walkthrough.
