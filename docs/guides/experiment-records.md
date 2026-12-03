@@ -141,10 +141,13 @@ idempotent, requires no Python execution consent, and preserves terminal states.
   The first stop reason wins. Committed experiment completion is preserved;
   otherwise expiry precedes reconciliation, without discarding stored results.
 
-This does not forcibly stop running work or guarantee a hard deadline. After a
-restart, call run/cancel to resume stopping. Recovery may rerun jobs still marked
-running after a crash, but never completed or cancelled jobs. Existing execution
-tables migrate transactionally.
+A live worker retains its job lock and can finish after a stop. If the worker
+exits, the recovering job manager acquires that lock and reconciles the stopped
+trial. It adopts the result already saved under the job ID, or records
+`EXPERIMENT_WORKER_INTERRUPTED` when no result was committed. Recovery also
+settles expired queued trials when the job manager starts. A failed status poll
+is retried while the experiment driver is active. These controls impose a soft
+deadline. Existing execution tables migrate transactionally.
 
 ## Run a recorded experiment
 

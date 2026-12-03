@@ -1,6 +1,7 @@
 """Serial experiment orchestration using durable canonical backtest jobs."""
 
 import logging
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from threading import Event, Lock
@@ -9,6 +10,13 @@ from alphalab.strategy.repository import StrategyRepository
 from apps.api.services import backtest_job_service
 
 logger = logging.getLogger(__name__)
+
+
+def _sqlite_busy(error: sqlite3.DatabaseError) -> bool:
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        return code & 0xff in {5, 6}  # SQLite BUSY and LOCKED, including extended codes.
+    return str(error).lower().startswith(("database is locked", "database table is locked", "database is busy"))
 
 
 class ExperimentManager:
@@ -54,11 +62,25 @@ class ExperimentManager:
     def _drive(self, experiment_id):
         repository = StrategyRepository(self._db_path)
         try:
+            retry_delay = 0.1
             while not self._stopping.is_set():
-                job_id = repository.advance_experiment(experiment_id)
-                if job_id is None:
-                    return
-                self._jobs.get(job_id)
+                job_id = None
+                try:
+                    job_id = repository.advance_experiment(experiment_id)
+                    if job_id is None:
+                        return
+                    self._jobs.get(job_id)
+                except Exception as exc:
+                    if isinstance(exc, sqlite3.DatabaseError):
+                        if not _sqlite_busy(exc):
+                            raise
+                    elif job_id is None:
+                        raise
+                    logger.warning("Retrying experiment reconciliation %s", experiment_id, exc_info=True)
+                    self._stopping.wait(retry_delay)
+                    retry_delay = min(5.0, retry_delay * 2)
+                    continue
+                retry_delay = 0.1
                 self._stopping.wait(0.1)
         except Exception as exc:
             logger.exception("Experiment %s stopped", experiment_id)
