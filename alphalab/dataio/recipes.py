@@ -911,6 +911,7 @@ def execute_data_recipe(
     *,
     mode: str,
     root: str | Path | None = None,
+    job_id: str | None = None,
     timeout_seconds: float = 1800.0,
     cancelled: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
@@ -919,7 +920,7 @@ def execute_data_recipe(
     parent, child = context.Pipe(duplex=False)
     process = context.Process(
         target=_recipe_worker,
-        args=(child, source, mode, str(root) if root is not None else None),
+        args=(child, source, mode, str(root) if root is not None else None, job_id),
         daemon=True,
         name="alphalab-data-recipe-v1",
     )
@@ -974,7 +975,7 @@ def probe_data_recipe(source: str, *, mode: str = "plan", root: str | Path | Non
     return _execute_loaded_recipe(source, mode=mode, root=str(root) if root is not None else None)
 
 
-def _execute_loaded_recipe(source: str, *, mode: str, root: str | None) -> dict[str, Any]:
+def _execute_loaded_recipe(source: str, *, mode: str, root: str | None, job_id: str | None = None) -> dict[str, Any]:
     module = types.ModuleType("alphalab_user_data_recipe")
     module.__file__ = "<alphalab-data-recipe>"
     exec(compile(source, module.__file__, "exec"), module.__dict__)
@@ -985,7 +986,7 @@ def _execute_loaded_recipe(source: str, *, mode: str, root: str | None) -> dict[
     ]
     if len(functions) != 1:
         raise DataRecipeError("runtime requires exactly one data recipe", phase="register")
-    context = DataRecipeContext(mode=mode, root=root)
+    context = DataRecipeContext(mode=mode, root=root, recipe_source=source, job_id=job_id)
     returned = functions[0](context)
     sync_request: dict[str, Any] | None
     if isinstance(returned, RQSyncRequest):
@@ -1011,12 +1012,12 @@ def _execute_loaded_recipe(source: str, *, mode: str, root: str | None) -> dict[
     return {**result, "sync_request": sync_request}
 
 
-def _recipe_worker(connection: Connection, source: str, mode: str, root: str | None) -> None:
+def _recipe_worker(connection: Connection, source: str, mode: str, root: str | None, job_id: str | None) -> None:
     stdout = io.StringIO()
     stderr = io.StringIO()
     try:
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            value = _execute_loaded_recipe(source, mode=mode, root=root)
+            value = _execute_loaded_recipe(source, mode=mode, root=root, job_id=job_id)
         connection.send(
             {
                 "ok": True,
