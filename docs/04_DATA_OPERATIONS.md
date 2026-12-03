@@ -129,6 +129,8 @@ alphalab data plan rq --template rq.etf_daily
 alphalab data sync rq --template rq.a_share_daily
 alphalab data validate
 alphalab data validate --datasets rq.bars,rq.paused --start 2021-01-01 --as-of 2026-08-25 --fail-on-gap
+alphalab data readiness --project example --symbols 000001.SZ --start 2023-01-01 --end 2024-04-21 --field canonical.fundamentals:roe
+alphalab data repair <report_id> --confirm
 alphalab data jobs
 ```
 
@@ -148,10 +150,23 @@ gaps in other stored symbols. Sync completion, application health, and a dataset
 freshness summary are different checks. `/api/health` intentionally does not
 scan research data; inspect data health and then validate the relevant bounds.
 
-The Data Workbench keeps symbol selection and the daily market view as its
-primary workflow. Local update planning, synchronization, catalog inspection,
-bounded queries, job history, and detailed quality reports live under its
-collapsed advanced data-management section.
+Dataset validation and research readiness answer different questions. `data
+validate` reports dataset-level integrity and optionally fails on gaps.
+`data readiness` evaluates an explicit research contract (universe, dates, field
+set, decision date, rules) and returns `blocked`, `warning`, `partial`, or
+`ready` with per-finding evidence. Readiness also audits disclosure timing,
+historical constituents, partition schemas, and adjustment consistency, none of
+which a dataset check can express. See
+[14_RESEARCH_READINESS.md](14_RESEARCH_READINESS.md).
+
+Repair follows a readiness report. `alphalab data repair <report_id> --confirm`
+requests only the missing dataset, symbols, and dates, waits for the sync job,
+and re-runs the same rules against the stored data before reporting success. A
+failed step stops the plan; it is never retried automatically.
+
+The Data Workbench currently shows connection health, template scope, and the
+latest job. It does not render readiness reports or repair plans; use the API,
+CLI, or the `data.readiness` tool until a workbench panel exists.
 
 The typed tool registry exposes `data.templates`, `data.catalog`, `data.status`,
 `data.plan_sync`, `data.run_sync`, `data.validate`, and `data.query`. The query

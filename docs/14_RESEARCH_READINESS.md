@@ -1,0 +1,181 @@
+# Research Data Readiness
+
+The runtime catalog answers "does this dataset have files and rows". Readiness
+answers the research question: for an explicit universe, date range, field set,
+and decision date, is the stored data usable, and if not, which exact gaps must
+be repaired before a result can be treated as evidence.
+
+This document covers the contract, the rule set, the report format, repair
+execution, and the remaining limits. The implementation is
+`alphalab/dataio/readiness.py` and `alphalab/dataio/repair.py`.
+
+## Research contract
+
+A `ResearchScope` is the only input. It is persisted with every report and
+hashed into the report digest.
+
+| Field | Meaning |
+| --- | --- |
+| `project_id` | Owning research project. Reports are listed per project. |
+| `symbols` | Explicit universe. Index membership is not expanded in this iteration. |
+| `start`, `end` | Requested research sample bounds. |
+| `as_of` | Decision date used by point-in-time audits; defaults to `end`. |
+| `fields` | Dataset id to required field names, for example `{"rq.daily_factors": ["market_cap"]}`. |
+| `indexes` | Optional index ids whose constituent snapshots are audited. |
+| `max_rows` | Scan budget for one evaluation. |
+
+`scope.datasets` is derived: every declared dataset plus `rq.bars`, which is the
+local research calendar.
+
+The contract is intentionally explicit. A project's `DATA_REQUIREMENTS` already
+lists factor inputs; the caller maps those to dataset fields. A readiness check
+without declared fields can only judge dataset presence and date coverage.
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `ready` | Every applicable rule was evaluated and produced no finding. |
+| `warning` | Something worth knowing, but the data is usable. |
+| `partial` | No blocker, but at least one condition could not be evaluated. |
+| `blocked` | At least one confirmed defect makes the scope unusable as evidence. |
+
+`complete` is separate from `status`: it is `false` whenever any finding is
+`not_evaluated`. A report lists both `evaluated_rules` and `unevaluated_rules`
+with a reason so "not checked" can never be read as "passed".
+
+Finding levels are `blocked`, `warning`, and `not_evaluated`. Rules that do not
+apply to a scope (for example constituent audits without `indexes`) are omitted
+from `evaluated_rules` instead of reporting a pass.
+
+## Rule set
+
+| Rule | Checks | Default level |
+| --- | --- | --- |
+| `coverage.fields` | Required field coverage over scoped bar keys, canonical rows, and symbol coverage | `blocked` at zero, `warning` below complete |
+| `coverage.dates` | Each dataset's stored date range against the requested bounds, 7-day tolerance | `blocked` |
+| `keys.duplicates` | Duplicate primary keys inside the scope | `blocked` |
+| `schema.partitions` | Partition columns against the dataset contract; emits a schema fingerprint | `blocked` when a key column is missing, otherwise `warning` |
+| `pit.available_date` | Canonical `available_date` against the later first disclosure of both statements | `blocked` when availability precedes disclosure, `warning` after 31 days |
+| `pit.first_disclosure` | Canonical row built from the earliest original vintage rather than a revision | `blocked` |
+| `pit.revision_present` | Revised statement rows exist for the scope | `warning` |
+| `pit.late_disclosure` | Original disclosure after the reporting deadline (30/62/31/120 days by quarter) | `warning` |
+| `universe.future_constituent` | Only future constituent snapshots exist, or the used snapshot is old | `blocked` / `warning` |
+| `prices.adjustment` | Adjusted and raw prices yield a positive, finite ratio; large ratio jumps are reported | `blocked` for invalid ratios, otherwise `warning` |
+| `execution.partial_state` | Suspension state covers the scoped bar keys | `not_evaluated` when incomplete |
+
+Point-in-time rules only read statement rows disclosed on or before `as_of`. A
+revision found later is reported as an existing revision, never used to
+reinterpret an earlier decision.
+
+## Report
+
+A report contains the scope, `rule_version`, `checked_at`, `data_version`
+(per-dataset partition counts and a metadata digest), `counts`, findings, and the
+evaluated/unevaluated rule lists.
+
+```json
+{
+  "report_id": "8b0f...",
+  "status": "blocked",
+  "complete": true,
+  "rule_version": "readiness-v1:...",
+  "scope": {"project_id": "example", "symbols": ["000001.SZ"], "start": "2023-01-01", "end": "2024-04-21", "as_of": "2024-04-21"},
+  "data_version": {"aggregate": "3f2c...", "datasets": {"rq.bars": {"files": 17, "digest": "..."}}},
+  "findings": [
+    {"rule": "coverage.fields", "level": "blocked", "message": "Daily factor 'roe' is absent from the stored data",
+     "evidence": {"dataset": "rq.daily_factors", "field": "roe", "covered": 0, "expected": 330},
+     "remedy": {"dataset": "daily-factors", "datasets": ["daily-factors"], "symbols": ["000001.SZ"], "start": "2023-01-01", "end": "2024-04-21", "fields": ["roe"]}}
+  ]
+}
+```
+
+Evidence is part of the contract. A finding must name the dataset, the field or
+partition, and a count or sample so it can be rechecked without rerunning the
+whole rule.
+
+## Repair
+
+`plan_repair(report)` groups repairable findings by `(dataset, start, end)`,
+merges symbols and fields, and clamps every request to the original scope.
+Out-of-scope symbols are dropped with a warning. Findings without a remedy, and
+`not_evaluated` conditions, are listed as skipped.
+
+`execute_repair(plan)` submits one `SyncRequest` per step with `force=true`,
+waits for the terminal status, and then re-runs the same scope. A step is
+`resolved` only when the corresponding findings are gone from the new report.
+The rules are:
+
+- Only the gap is requested: dataset, symbols, dates, and fields come from the
+  remedy, never from the whole store.
+- A successful job is not evidence. The report after repair is.
+- The first failure stops the plan and marks the remaining steps `skipped`.
+- Repair never deletes rows and never removes a symbol to make a report pass.
+
+Repair runs are stored in `repair_runs` with the plan, per-step job ids, and the
+resulting report, so a repaired result can be audited later.
+
+## Bounds
+
+- Every read is projected to the columns a rule needs and filtered to the scope.
+- Partitions outside the scope range are skipped through the catalog.
+- `max_rows` bounds the work; exceeding it turns the rule into `not_evaluated`
+  with the scanned row count.
+- Schema checks read Parquet footers only.
+- `data_version` hashes file metadata, not file contents.
+- `/api/health` is unchanged and never evaluates readiness.
+
+## Interfaces
+
+CLI:
+
+```text
+alphalab data readiness --project example --symbols 000001.SZ,600000.SH \
+  --start 2023-01-01 --end 2024-04-21 \
+  --field rq.daily_factors:market_cap,roe \
+  --field canonical.fundamentals:roe
+alphalab data repair <report_id> --confirm
+```
+
+HTTP, below `/api/data-sync`:
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /readiness` | Evaluate and persist one scope. |
+| `GET /readiness?project_id=` | List stored reports, newest first. |
+| `GET /readiness/{report_id}` | Read one stored report. |
+| `POST /readiness/{report_id}/repair?confirm_repair=true` | Plan and start a repair in the background. |
+| `GET /repairs/{repair_id}` | Read repair status, steps, and the resulting report. |
+
+The Agent tool `data.readiness` exposes the same evaluation without persisting a
+report.
+
+## Limits
+
+- Constituent snapshots are month-end. Intra-month membership cannot be judged,
+  so the audit reports snapshot age rather than daily accuracy.
+- No corporate-action dataset exists. Adjustment audits can detect impossible
+  ratios and unexplained jumps, but cannot confirm the corporate action.
+- The local calendar is the observed sessions in stored market data. A session
+  missing from every dataset cannot be detected.
+- Canonical fundamentals do not retain `info_date` or `if_adjusted`; point-in-time
+  rules join statement staging. If staging is missing, the rule reports
+  `not_evaluated` rather than assuming the canonical row is correct.
+- Repair scheduling reuses the existing single-worker sync manager. The unified
+  plan, queue, and concurrency work in issue #13 is not a prerequisite for
+  planning, but complete scheduling semantics depend on it.
+- The Data Workbench does not render readiness reports yet; the API, CLI, and
+  tool surfaces are the current interfaces.
+- Readiness judges data availability, not strategy outcomes. A repaired but
+  still empty result (zero trades or a flat return) remains a research finding
+  to investigate; it is never treated as proof that the data is complete.
+
+## Verification
+
+- `tests/dataio/test_research_readiness.py` seeds missing fields, late
+  disclosure, revisions, future constituents, old partitions, duplicate keys,
+  budget exhaustion, scope isolation, and deterministic reports.
+- `tests/dataio/test_gap_repair.py` covers plan minimality, scope clamping,
+  verification of a successful job, stop-on-failure, and request shape.
+- `tests/api/test_readiness_api.py` covers persistence, history, confirmation,
+  background repair, and explicit errors.
