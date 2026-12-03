@@ -283,7 +283,7 @@ class BacktestJobManager:
             if "backtest_id" in parameters:
                 keyword_arguments["backtest_id"] = job_id
             for key in ("strategy_id", "strategy_name", "settings", "batch_id", "data_manifest_id", "recipe_version",
-                        "replay_of", "replay_pins"):
+                        "replay_of", "replay_pins", "experiment_source_pins"):
                 if key in parameters and key in request:
                     keyword_arguments[key] = request[key]
             if keyword_arguments:

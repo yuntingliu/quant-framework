@@ -55,15 +55,13 @@ separate concern; syncing the shared fix and rerunning full CI remain follow-up 
 
 ## Record an experiment
 
-The bounded integration test `test_experiment_with_real_runtime_engine` uses
-isolated synthetic runtime partitions and the real job manager, backtest service,
-strategy engine, validation and result store. It checks two validation trials,
-one selected test trial, pinned strategy hashes/validation revisions, persisted
-returns within each date window, and no new jobs on a repeated terminal start.
-The built-in signal explicitly overrides the momentum window, so these candidates
-exercise deterministic tie-breaking, not proof of parameter influence. This is
-offline execution-path coverage, not live-market validation, a data snapshot,
-or verified out-of-sample evidence.
+The integration test `test_experiment_with_real_runtime_engine` runs two
+validation trials and one winner-only test trial on synthetic market data.
+The current-runtime case exercises the candidate-order tie-break. In the frozen
+case, two portfolio weight limits produce different validation returns. The
+test changes live inputs and independently reruns the original protocol,
+comparing the candidate scores, winner and all three trials' outputs.
+A repeated `/run` on the original terminal experiment reuses its existing jobs.
 
 `POST /api/experiments` creates a recorded experiment, immutable source
 candidates, and one planned validation trial per candidate in one transaction.
@@ -183,3 +181,28 @@ strategy is profitable or investment-valid. Execution reports `data_mode=snapsho
 pinned protocol, and `data_mode=current_runtime` otherwise. The latter can read different partitions
 between trials. Both report `out_of_sample_verified=false`: freezing data alone
 does not establish PIT correctness or prevent access to held-out observations.
+
+
+## Replay a frozen experiment
+
+Call `POST /api/experiments/{id}/replay` with an empty body after a snapshot-backed
+experiment has succeeded, failed or been cancelled. The 201 response contains a
+new experiment ID and a `replay_of` link to the source. The new record reuses the
+source protocol, candidate packages, validation revision, snapshot and settings.
+It starts with fresh planned validation trials. Call `POST /api/experiments/{new_id}/run`
+with `{"confirm_python_execution": true}` to execute them. The original record keeps
+its own trials and results. Each successful replay request creates a separate record.
+
+The `protocol.candidate_source_sha256` map identifies each candidate's saved
+source. For older pinned protocols, replay derives these checksums from the saved
+base source and parameter edits and validates them against the retained revisions.
+The new record stores the checksums. Legacy records marked `unverified` cannot
+be replayed. If a replay itself is replayed, `replay_of` identifies its immediate
+parent.
+
+An unknown source ID returns 404. A source that is still running, has never run,
+or lacks the required frozen inputs returns 409. The endpoint rejects input
+overrides with 422. A replay repeats candidate selection on validation data and
+then evaluates the selected candidate on the original held-out dates. Reusing
+those dates checks historical reproducibility. An independent out-of-sample
+conclusion requires an untouched period. Execution retains `out_of_sample_verified=false`.

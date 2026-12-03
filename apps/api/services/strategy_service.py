@@ -12,7 +12,7 @@ from alphalab.analytics import (
     FACTOR_NAMES,
     equal_weight_benchmark,
 )
-from alphalab.dataio import MissingDataError
+from alphalab.dataio import DataLoadError, MissingDataError
 from alphalab.dataio.catalog import DataCatalog
 from alphalab.dataio.recipes import (
     inspect_data_recipe_source,
@@ -65,7 +65,7 @@ from alphalab.validation.source import (
     inspect_validation_source,
     update_validation_parameters,
 )
-from apps.api.services.backtest_replay import strategy_manifest, verify_packages
+from apps.api.services.backtest_replay import check_source, strategy_manifest, verify_packages
 from apps.api.services.data_service import _engine, _profile_range
 
 
@@ -774,18 +774,19 @@ def factor_research(
         repo.close()
 
 
-def load_run_packages(repo, project_id, revision, validation_revision, replay_pins):
+def load_run_packages(repo, project_id, revision, validation_revision, replay_pins, *, use_saved_revisions=False):
     package = repo.get_package(project_id, revision)
     if package is None:
         raise KeyError(f"{project_id}@{revision}")
     with closing(ValidationRepository(repo.path)) as validation_repo:
-        if replay_pins is None:
-            validation = validation_repo.get_package(project_id, validation_revision)
-        else:
+        if use_saved_revisions or replay_pins is not None:
             if not repo.has_strategy_package(project_id, revision):
                 raise KeyError(f"{project_id}@{revision}")
             validation = validation_repo.get_saved_package(project_id, validation_revision)
-            verify_packages(package, validation, replay_pins)
+        else:
+            validation = validation_repo.get_package(project_id, validation_revision)
+    if replay_pins is not None:
+        verify_packages(package, validation, replay_pins)
     return package, validation
 
 
@@ -805,6 +806,7 @@ def run_project_backtest(
     recipe_version: dict | None = None,
     replay_of: str | None = None,
     replay_pins: dict | None = None,
+    experiment_source_pins: dict | None = None,
 ) -> dict[str, Any]:
     if profile not in {"demo", "runtime"}:
         raise ValueError("profile must be demo or runtime")
@@ -818,7 +820,18 @@ def run_project_backtest(
         if selected_project is None:
             raise KeyError(project_id)
         strategy_name = strategy_name or next(row["name"] for row in selected_project["strategies"] if row["id"] == strategy_id)
-        package, validation_package = load_run_packages(repo, project_id, revision, validation_revision, replay_pins)
+        frozen_revisions = data_manifest_id is not None and revision is not None and validation_revision is not None
+        if experiment_source_pins is not None and not frozen_revisions:
+            raise DataLoadError("Experiment package verification requires pinned data and source revisions")
+        package, validation_package = load_run_packages(
+            repo, project_id, revision, validation_revision, replay_pins, use_saved_revisions=frozen_revisions,
+        )
+        if experiment_source_pins is not None:
+            for label, saved in (("strategy", package), ("validation", validation_package)):
+                digest = experiment_source_pins.get(label)
+                if saved["source_sha256"] != digest:
+                    raise DataLoadError(f"The retained {label} revision differs from the frozen experiment")
+                check_source(saved["source"], digest, label)
         pinned_revision = int(package["revision"])
         runtime_datasets = _runtime_datasets_for_backtest(package)
         with ExitStack() as data_locks:
@@ -860,7 +873,7 @@ def run_project_backtest(
                 end_date,
                 engine,
                 revision=pinned_revision,
-                expected_package=package if replay_pins is not None else None,
+                expected_package=package if frozen_revisions or replay_pins is not None else None,
                 execution_data_policy="strict" if profile == "runtime" else "illustrative",
             )
             returns = run.returns

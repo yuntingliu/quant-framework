@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 from threading import Barrier, Event
 
@@ -342,7 +343,75 @@ def test_cancellation_api_and_queued_recovery(setup_experiment, monkeypatch):
     assert calls == []
 
 
-@pytest.mark.parametrize("pinned", [False, True])
+def _run_to_completion(repository, manager, experiment_id):
+    manager.start(experiment_id)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        state = repository.get_experiment(experiment_id)
+        if state["execution"]["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert state["execution"]["status"] == "succeeded", state
+    return state
+
+
+def _verify_whole_experiment_replay(repository, manager, original, runtime, bars):
+    project_id = original["protocol"]["project_id"]
+    project = repository.get_project(project_id)
+    changed, _ = update_parameter_default(
+        project["draft_source"], entrypoint_id="monthly_momentum", parameter="top_n", value=2,
+    )
+    repository.update_draft(project_id, changed)
+    repository.update_metadata(project_id, name=project["name"], description="", profile="runtime",
+                               settings={**project["settings"], "portfolio_value": 1000})
+    with closing(ValidationRepository(repository.path)) as validations:
+        source = validations.get_or_create(project_id)["source"]
+        edited = validations.update_source(project_id, source.replace(
+            "periods_per_year: int = 252", "periods_per_year: int = 52",
+        ))
+        assert edited["current_revision"] > original["protocol"]["validation_revision"]
+    runtime.write("rq.bars", bars.assign(close=bars.close * 3, raw_close=bars.raw_close * 3))
+    OperationsStore(runtime.root).save_recipe_draft(project_id, "# changed before replay")
+
+    with closing(ResultStore(repository.path)) as results:
+        originals = []
+        for trial in original["trials"]:
+            result_id = trial["result_id"]
+            originals.append((results.get_backtest_record(result_id), results.load_returns(result_id),
+                              results.load_weights(result_id)))
+        replay = repository.replay_experiment(original["id"])
+        assert replay["id"] != original["id"]
+        assert replay["replay_of"] == original["id"]
+        assert replay["protocol"] == original["protocol"]
+        assert replay["execution"] is None
+        repeated = _run_to_completion(repository, manager, replay["id"])
+        assert repeated["execution"]["selection"] == original["execution"]["selection"]
+        assert repeated["execution"]["out_of_sample_verified"] is False
+        for old, new, (record, returns, weights) in zip(original["trials"], repeated["trials"], originals, strict=True):
+            assert old["id"] != new["id"] and old["job_id"] != new["job_id"]
+            assert new["status"] == "succeeded"
+            assert (old["stage"], old["candidate_id"]) == (new["stage"], new["candidate_id"])
+            old_id, new_id = old["result_id"], new["result_id"]
+            assert old_id != new_id
+            replay_record = results.get_backtest_record(new_id)
+            assert (record["batch_id"], replay_record["batch_id"]) == (original["id"], replay["id"])
+            for key in ("strategy_source_sha256", "validation_source_sha256", "settings_json",
+                        "execution_json", "validation_output_json", "total_return", "sharpe"):
+                assert replay_record[key] == record[key], key
+            evidence = json.loads(record["provenance_json"])
+            repeated_evidence = json.loads(replay_record["provenance_json"])
+            for key in ("data_manifest_id", "data_read_trace", "recipe_version"):
+                assert repeated_evidence[key] == evidence[key], key
+            assert json.loads(record["execution_json"])
+            for load, original_frame in ((results.load_returns, returns), (results.load_weights, weights)):
+                assert not original_frame.empty
+                pd.testing.assert_frame_equal(original_frame, load(new_id), check_exact=True)
+                pd.testing.assert_frame_equal(original_frame, load(old_id), check_exact=True)
+            assert results.get_backtest_record(old_id) == record
+    assert repository.get_experiment(original["id"]) == original
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["live_tie_break", "whole_snapshot_replay"])
 def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch, pinned):
     repository, spec = setup_experiment
     root = tmp_path / "runtime"
@@ -374,8 +443,9 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
     if pinned:
         snapshots = SnapshotStore(root)
         spec["data_manifest_id"] = snapshots.capture()["id"]
-        monkeypatch.setattr("alphalab.strategy.repository.SnapshotStore", lambda: snapshots)
-        monkeypatch.setattr(strategy_service, "SnapshotStore", lambda: snapshots)
+        spec["candidates"] = [{"equal_weight": {"max_weight": weight}} for weight in (0.10, 0.50)]
+        spec["selection_metric"] = "total_return"
+        monkeypatch.setattr("alphalab.dataio.snapshots.RUNTIME_DIR", root)
         monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
         operations = OperationsStore(root)
         recipe = operations.save_recipe_draft(spec["project_id"], "# at experiment creation")
@@ -386,18 +456,16 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
     jobs = BacktestJobManager(repository.path)
     manager = ExperimentManager(repository.path, jobs)
     try:
-        manager.start(experiment["id"])
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            state = repository.get_experiment(experiment["id"])
-            if state["execution"]["status"] != "running":
-                break
-            time.sleep(0.05)
-        assert state["execution"]["status"] == "succeeded", state
+        state = _run_to_completion(repository, manager, experiment["id"])
         assert [trial["stage"] for trial in state["trials"]] == ["validation", "validation", "test"]
         assert all(trial["status"] == "succeeded" for trial in state["trials"])
         assert state["trials"][-1]["candidate_id"] == state["execution"]["selection"]["candidate_id"]
-        assert state["execution"]["selection"]["candidate_id"] == "1"
+        selection = state["execution"]["selection"]
+        if pinned:
+            assert selection["scores"]["2"] > selection["scores"]["1"]
+            assert selection["candidate_id"] == "2"
+        else:
+            assert selection["candidate_id"] == "1"
         results = ResultStore(repository.path)
         try:
             for trial in state["trials"]:
@@ -426,6 +494,8 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
         assert manager.start(experiment["id"])["trials"] == state["trials"]
         assert repository._conn.execute("SELECT COUNT(*) FROM backtest_jobs").fetchone()[0] == 3
         assert state["execution"]["out_of_sample_verified"] is False
+        if pinned:
+            _verify_whole_experiment_replay(repository, manager, state, store, bars)
     finally:
         manager.shutdown()
         jobs.shutdown()

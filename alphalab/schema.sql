@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS research_experiments (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES strategy_projects(id),
     protocol_json TEXT NOT NULL,
+    replay_of TEXT REFERENCES research_experiments(id),
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

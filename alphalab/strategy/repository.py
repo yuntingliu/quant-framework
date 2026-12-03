@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pandas as pd
 
+from alphalab.dataio.errors import DataLoadError
 from alphalab.dataio.runtime import OperationsStore
 from alphalab.dataio.snapshots import SnapshotStore
 from alphalab.store import ResultStore
@@ -57,6 +58,23 @@ def normalize_project_id(value: str) -> str:
     return normalized
 
 
+def _candidate_source(source, parameters):
+    inspection = inspect_strategy_source(source)
+    for entrypoint_id, values in parameters.items():
+        for parameter, value in values.items():
+            source, inspection = update_parameter_default(
+                source, entrypoint_id=entrypoint_id, parameter=parameter, value=value
+            )
+    return source, inspection
+
+
+def _check_experiment_source(package, expected, label):
+    source = package["source"] if package is not None else None
+    if (not isinstance(source, str) or package["source_sha256"] != expected
+            or hashlib.sha256(source.encode("utf-8")).hexdigest() != expected):
+        raise DataLoadError(f"Frozen {label} source is missing or has changed")
+
+
 class StrategyRepository(ProjectStrategies, ExperimentRuns):
     """Own mutable source units, their runtime bundle, and immutable packages."""
 
@@ -70,7 +88,7 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
         self._conn.execute("PRAGMA busy_timeout = 30000")
         self._lock = threading.RLock()
         self._conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
-        self._migrate_experiment_cancellation()
+        self._migrate_experiment_tables()
         self._seed_default()
         self._migrate_pipeline_projects()
         self._repair_legacy_factor_migrations()
@@ -84,9 +102,11 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
     def close(self) -> None:
         self._conn.close()
 
-    def _migrate_experiment_cancellation(self) -> None:
+    def _migrate_experiment_tables(self) -> None:
         with self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
+            if "replay_of" not in {row["name"] for row in self._conn.execute("PRAGMA table_info(research_experiments)")}:
+                self._conn.execute("ALTER TABLE research_experiments ADD COLUMN replay_of TEXT REFERENCES research_experiments(id)")
             schema = self._conn.execute("SELECT sql FROM sqlite_master WHERE name = 'experiment_execution'").fetchone()[0]
             if "'cancelling'" in schema:
                 return
@@ -543,13 +563,7 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
             if not self.has_strategy_package(normalized, base_revision):
                 raise KeyError(f"{normalized}/{self._strategy_id}@{base_revision}")
             base = self.get_package(normalized, base_revision)
-            source = base["source"]
-            inspection = inspect_strategy_source(source)
-            for entrypoint_id, values in parameters.items():
-                for parameter, value in values.items():
-                    source, inspection = update_parameter_default(
-                        source, entrypoint_id=entrypoint_id, parameter=parameter, value=value
-                    )
+            source, inspection = _candidate_source(base["source"], parameters)
             self._probe_source(source, inspection)
             try:
                 self._conn.execute("SAVEPOINT candidate_package")
@@ -614,30 +628,110 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
                     **snapshot_fields,
                     execution_status="not_scheduled",
                 )
-                experiment_id = uuid4().hex
-                self._conn.execute(
-                    "INSERT INTO research_experiments(id, project_id, protocol_json) VALUES (?, ?, ?)",
-                    (experiment_id, spec.project_id, _json(protocol)),
-                )
-                for index, parameters in enumerate(spec.candidates):
-                    candidate_id = str(index + 1)
+                candidates = []
+                for index, parameters in enumerate(spec.candidates, start=1):
                     package = self.create_candidate_package(spec.project_id, spec.base_revision, parameters)
-                    self._conn.execute(
-                        "INSERT INTO experiment_candidates VALUES (?, ?, ?, ?, ?)",
-                        (experiment_id, candidate_id, spec.project_id, package["revision"], _json(parameters)),
-                    )
-                    self._conn.execute(
-                        """INSERT INTO experiment_trials
-                           (id, experiment_id, candidate_id, stage, start_date, end_date)
-                           VALUES (?, ?, ?, 'validation', ?, ?)""",
-                        (uuid4().hex, experiment_id, candidate_id,
-                         spec.validation.start.isoformat(), spec.validation.end.isoformat()),
-                    )
+                    candidates.append({"candidate_id": str(index), "revision": package["revision"],
+                                       "parameters": parameters, "source_sha256": package["source_sha256"]})
+                if spec.data_manifest_id:
+                    protocol["candidate_source_sha256"] = {c["candidate_id"]: c["source_sha256"] for c in candidates}
+                experiment_id = self._record_experiment(protocol, candidates)
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()
                 raise
             return self.get_experiment(experiment_id)
+
+    def _record_experiment(self, protocol, candidates, *, replay_of=None):
+        experiment_id = uuid4().hex
+        project_id = protocol["project_id"]
+        self._conn.execute(
+            "INSERT INTO research_experiments(id, project_id, protocol_json, replay_of) VALUES (?, ?, ?, ?)",
+            (experiment_id, project_id, _json(protocol), replay_of),
+        )
+        for candidate in candidates:
+            candidate_id = candidate["candidate_id"]
+            self._conn.execute(
+                "INSERT INTO experiment_candidates VALUES (?, ?, ?, ?, ?)",
+                (experiment_id, candidate_id, project_id, candidate["revision"], _json(candidate["parameters"])),
+            )
+            self._conn.execute(
+                """INSERT INTO experiment_trials (id, experiment_id, candidate_id, stage, start_date, end_date)
+                   VALUES (?, ?, ?, 'validation', ?, ?)""",
+                (uuid4().hex, experiment_id, candidate_id, protocol["validation"]["start"], protocol["validation"]["end"]),
+            )
+        return experiment_id
+
+    def replay_experiment(self, experiment_id: str) -> dict[str, Any]:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                original = self.get_experiment(experiment_id)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise DataLoadError("Unreadable experiment record") from exc
+            if original is None:
+                raise KeyError(experiment_id)
+            if not original["execution"] or original["execution"]["status"] not in {"succeeded", "failed", "cancelled"}:
+                raise DataLoadError("Only a terminal experiment can be replayed")
+            protocol = original["protocol"]
+            if protocol.get("data_snapshot_status") != "pinned" or not protocol.get("data_manifest_id"):
+                raise DataLoadError("Experiment replay requires a pinned data snapshot")
+            candidates = original["candidates"]
+            try:
+                SnapshotStore().manifest(protocol["data_manifest_id"])
+                if original["project_id"] != protocol["project_id"] or not candidates:
+                    raise DataLoadError("Frozen experiment project or candidates are inconsistent")
+                if not isinstance(protocol.get("settings"), dict) or not protocol["settings"]:
+                    raise DataLoadError("Frozen execution settings are missing")
+                protocol_fields = {key: protocol[key] for key in ExperimentSpec.model_fields if key in protocol}
+                ExperimentSpec.model_validate({**protocol_fields, "candidates": [c["parameters"] for c in candidates]})
+                protocol["candidate_source_sha256"] = self._experiment_source_pins(protocol, candidates)
+                new_id = self._record_experiment(protocol, candidates, replay_of=experiment_id)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise DataLoadError("Frozen experiment inputs are missing or inconsistent") from exc
+            return self.get_experiment(new_id)
+
+    def _experiment_source_pins(self, protocol, candidates):
+        project = protocol["project_id"]
+
+        def strategy(revision):
+            row = self._conn.execute(
+                """SELECT p.source, p.source_sha256 FROM strategy_source_packages p
+                   JOIN project_strategy_packages s USING(project_id, revision)
+                   WHERE s.project_id=? AND s.strategy_id=? AND s.revision=?""",
+                (project, protocol["strategy_id"], revision),
+            ).fetchone()
+            if row is None:
+                raise DataLoadError(f"Missing frozen strategy package: {project}@{revision}")
+            return row
+
+        base = strategy(protocol["base_revision"])
+        _check_experiment_source(base, protocol["base_source_sha256"], "base strategy")
+        validation = self._conn.execute(
+            "SELECT source, source_sha256 FROM validation_source_packages WHERE project_id=? AND revision=?",
+            (project, protocol["validation_revision"]),
+        ).fetchone()
+        if validation is None or validation["source"] != protocol["validation_source"]:
+            raise DataLoadError("Frozen validation package is missing or has changed")
+        _check_experiment_source(validation, protocol["validation_source_sha256"], "validation")
+        recipe = protocol["recipe_version"]
+        if recipe is not None:
+            _check_experiment_source(recipe, recipe["source_sha256"], "recipe")
+        pins = protocol.get("candidate_source_sha256")
+        if pins is not None and set(pins) != {c["candidate_id"] for c in candidates}:
+            raise DataLoadError("Frozen candidate list differs from its recorded checksums")
+        verified = {}
+        for candidate in candidates:
+            key = candidate["candidate_id"]
+            package = strategy(candidate["revision"])
+            # Earlier pinned protocols retain the base code and parameter edits, but no per-candidate digest.
+            expected = (pins[key] if pins is not None else
+                        _candidate_source(base["source"], candidate["parameters"])[1].source_sha256)
+            if candidate["project_id"] != project:
+                raise DataLoadError(f"Frozen candidate {key} belongs to another project")
+            _check_experiment_source(package, expected, f"candidate {key}")
+            verified[key] = expected
+        return verified
 
     def get_experiment(self, experiment_id: str) -> dict[str, Any] | None:
         with self._lock:

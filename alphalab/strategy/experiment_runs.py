@@ -142,6 +142,11 @@ class ExperimentRuns:
             if protocol["data_snapshot_status"] == "pinned":
                 request["data_manifest_id"] = protocol["data_manifest_id"]
                 request["recipe_version"] = protocol["recipe_version"]
+                if "candidate_source_sha256" in protocol:
+                    request["experiment_source_pins"] = {
+                        "strategy": protocol["candidate_source_sha256"][candidate["candidate_id"]],
+                        "validation": protocol["validation_source_sha256"],
+                    }
             job_id = pending["id"]
             self._conn.execute(
                 "INSERT INTO backtest_jobs(id, status, request_json, message) VALUES (?, 'queued', ?, 'Experiment trial')",

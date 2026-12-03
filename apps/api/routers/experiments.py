@@ -1,4 +1,4 @@
-"""Create, inspect and explicitly start serial strategy experiments."""
+"""Record, replay and run serial strategy experiments."""
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -41,6 +41,23 @@ def start_experiment(experiment_id: str, request: ExperimentStartRequest) -> dic
         raise HTTPException(status_code=404, detail="experiment not found") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class ExperimentReplayRequest(BaseModel, extra="forbid"):
+    """Replay uses the inputs stored on the source experiment."""
+
+
+@router.post("/{experiment_id}/replay", status_code=201)
+def replay_experiment(experiment_id: str, request: ExperimentReplayRequest | None = None) -> dict:
+    repository = StrategyRepository()
+    try:
+        return repository.replay_experiment(experiment_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="experiment not found") from None
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        repository.close()
 
 
 @router.post("", status_code=201)

@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 
 import pandas as pd
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -10,7 +11,8 @@ from alphalab import ResultStore, SnapshotStore
 from apps.api.routers import data
 
 
-def test_retention_api_lists_frozen_runs_and_all_job_states(tmp_path, monkeypatch):
+@pytest.mark.parametrize("has_experiment_table", [False, True], ids=["pre_experiments", "current_schema"])
+def test_retention_api_lists_frozen_runs_and_all_job_states(tmp_path, monkeypatch, has_experiment_table):
     snapshots = SnapshotStore(tmp_path)
     manifest = snapshots.capture(["rq.bars"])
     identity = manifest["id"]
@@ -30,6 +32,9 @@ def test_retention_api_lists_frozen_runs_and_all_job_states(tmp_path, monkeypatc
             jobs.append({"id": job_id, "status": status})
         store.create_backtest_job({"data_manifest_id": other["id"]})
 
+    if not has_experiment_table:
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("DROP TABLE research_experiments")
     before = database.read_bytes()
     monkeypatch.setattr(data, "SnapshotStore", lambda: snapshots)
     app = FastAPI()
@@ -43,7 +48,8 @@ def test_retention_api_lists_frozen_runs_and_all_job_states(tmp_path, monkeypatc
         assert sorted(check["jobs"], key=lambda job: job["id"]) == sorted(jobs, key=lambda job: job["id"])
         assert check["experiments"] == []
         assert check["research_indexes"] == {
-            "backtests": "available", "jobs": "available", "experiments": "not_initialized",
+            "backtests": "available", "jobs": "available",
+            "experiments": "available" if has_experiment_table else "not_initialized",
         }
         assert {"BACKTEST_REFERENCES_EXIST", "JOB_REFERENCES_EXIST", "REFERENCE_COVERAGE_UNVERIFIED"} <= set(check["reasons"])
         rejected = client.delete(path)
