@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -220,10 +220,11 @@ class OperationsStore:
                     "ALTER TABLE data_recipe_drafts ADD COLUMN selected_template_id TEXT"
                 )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(str(self.path), timeout=30)
-        connection.row_factory = sqlite3.Row
-        return connection
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(str(self.path), timeout=30)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            yield connection
 
     def mark_interrupted(self) -> int:
         with self._connect() as connection:
