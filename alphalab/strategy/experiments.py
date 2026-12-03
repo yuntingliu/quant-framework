@@ -36,7 +36,7 @@ class ExperimentSpec(BaseModel):
     max_trials: int = Field(ge=2, le=1000)
     max_concurrency: Literal[1] = 1
     max_runtime_seconds: int | None = Field(default=None, gt=0, strict=True)
-    data_manifest_id: str | None = Field(default=None, min_length=1)
+    data_manifest_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def validate_protocol(self):

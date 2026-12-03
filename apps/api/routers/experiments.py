@@ -3,6 +3,7 @@
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
+from alphalab.dataio import DataLoadError
 from alphalab.strategy.experiments import ExperimentSpec
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
@@ -51,6 +52,8 @@ def create_experiment(request: ExperimentRequest) -> dict:
         return repository.create_experiment(request.model_dump(exclude={"confirm_python_execution"}))
     except KeyError:
         raise HTTPException(status_code=404, detail="strategy or validation package not found") from None
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ValueError, StrategySourceError, SdkRuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:

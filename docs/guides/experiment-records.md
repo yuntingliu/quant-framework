@@ -114,9 +114,11 @@ explicit arguments in strategy code can override those defaults. Parameter
 influence is not automatically certified.
 
 `data_manifest_id` is an optional reference for the snapshot interface in #15.
-Its presence is marked `unverified`; absence is marked `missing`. Neither state
-claims reproducibility after market-data updates. Date validation alone does not
-establish PIT correctness or prevent arbitrary Python from accessing future data.
+When supplied, creation verifies the manifest and pins its ID plus the current recipe
+draft in the protocol. Every validation and test job uses this ID; missing or corrupt
+objects fail the job. Without an ID, the experiment reads current runtime data.
+Existing protocols marked `unverified` keep their original current-runtime behavior.
+Date validation alone does not establish PIT correctness or prevent arbitrary Python from accessing future data.
 Queries retain failed, cancelled, and interrupted rows. There is no model-fitting
 stage, rolling-window orchestration, or frontend yet.
 
@@ -174,8 +176,7 @@ terminate user Python.
 Read `execution.status`, `execution.selection` (scores and exclusions), and each
 trial's status/job/result/error. The frozen protocol's `execution_status` describes
 its creation state only. `succeeded` means the workflow completed, not that the
-strategy is profitable or investment-valid. Execution explicitly reports
-`data_mode=current_runtime` and `out_of_sample_verified=false`: data snapshots,
-full PIT auditing, and protection against arbitrary Python accessing held-out
-data are not implemented. Runtime partitions can change between trials; results
-must not be presented as a frozen-data out-of-sample finding.
+strategy is profitable or investment-valid. Execution reports `data_mode=snapshot` for a
+pinned protocol, and `data_mode=current_runtime` otherwise. The latter can read different partitions
+between trials. Both report `out_of_sample_verified=false`: freezing data alone
+does not establish PIT correctness or prevent access to held-out observations.

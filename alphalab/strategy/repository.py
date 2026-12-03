@@ -16,6 +16,8 @@ from uuid import uuid4
 
 import pandas as pd
 
+from alphalab.dataio.runtime import OperationsStore
+from alphalab.dataio.snapshots import SnapshotStore
 from alphalab.store import ResultStore
 from alphalab.strategy.builtins import DEFAULT_STRATEGY_SOURCE
 from alphalab.strategy.experiment_runs import ExperimentRuns
@@ -577,14 +579,18 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
             return self.get_package(normalized, revision)
 
     def create_experiment(self, specification: Mapping[str, Any]) -> dict[str, Any]:
-        """Atomically record a protocol, source candidates and validation trials.
-
-        Candidate probes execute trusted Python. No backtest is submitted, and
-        a manifest identifier is only a reference, not a verified data snapshot.
-        """
+        """Record a frozen protocol and its candidate packages atomically."""
         spec = ExperimentSpec.model_validate(specification)
         if spec.strategy_id != self._strategy_id:
             raise ValueError("select the experiment strategy before creating it")
+        snapshot_fields = {"data_snapshot_status": "missing"}
+        if spec.data_manifest_id is not None:
+            snapshots = SnapshotStore()
+            snapshots.manifest(spec.data_manifest_id)
+            snapshot_fields = {
+                "data_snapshot_status": "pinned",
+                "recipe_version": OperationsStore(snapshots.runtime_root).get_recipe_draft(spec.project_id),
+            }
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -605,7 +611,7 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
                     validation_source_sha256=validation["source_sha256"],
                     validation_source=validation["source"],
                     environment=_environment_fingerprint(),
-                    data_snapshot_status="unverified" if spec.data_manifest_id else "missing",
+                    **snapshot_fields,
                     execution_status="not_scheduled",
                 )
                 experiment_id = uuid4().hex
@@ -648,7 +654,9 @@ class StrategyRepository(ProjectStrategies, ExperimentRuns):
             result["execution"] = dict(execution) if execution else None
             if execution:
                 result["execution"]["selection"] = json.loads(result["execution"].pop("selection_json") or "null")
-                result["execution"]["data_mode"] = "current_runtime"
+                result["execution"]["data_mode"] = (
+                    "snapshot" if result["protocol"]["data_snapshot_status"] == "pinned" else "current_runtime"
+                )
                 result["execution"]["out_of_sample_verified"] = False
             result["candidates"] = []
             for candidate in self._conn.execute(

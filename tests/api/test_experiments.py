@@ -10,8 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from alphalab import StrategyRepository, create_runtime_engine
-from alphalab.dataio.runtime import RuntimeStore
+from alphalab import SnapshotStore, StrategyRepository, create_runtime_engine
+from alphalab.dataio.runtime import OperationsStore, RuntimeStore
 from alphalab.store import ResultStore
 from alphalab.strategy.source import update_parameter_default
 from alphalab.validation.repository import ValidationRepository
@@ -336,7 +336,8 @@ def test_cancellation_api_and_queued_recovery(setup_experiment, monkeypatch):
     assert calls == []
 
 
-def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch):
+@pytest.mark.parametrize("pinned", [False, True])
+def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeypatch, pinned):
     repository, spec = setup_experiment
     root = tmp_path / "runtime"
     monkeypatch.setenv("ALPHALAB_RUNTIME_DIR", str(root))
@@ -364,7 +365,18 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
     monkeypatch.setattr(strategy_service, "RuntimeStore", lambda: RuntimeStore(root))
     spec["validation"] = {"start": "2024-01-01", "end": "2024-03-29"}
     spec["test"] = {"start": "2024-04-01", "end": "2024-06-28"}
+    if pinned:
+        snapshots = SnapshotStore(root)
+        spec["data_manifest_id"] = snapshots.capture()["id"]
+        monkeypatch.setattr("alphalab.strategy.repository.SnapshotStore", lambda: snapshots)
+        monkeypatch.setattr(strategy_service, "SnapshotStore", lambda: snapshots)
+        monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
+        operations = OperationsStore(root)
+        recipe = operations.save_recipe_draft(spec["project_id"], "# at experiment creation")
     experiment = repository.create_experiment(spec)
+    if pinned:
+        operations.save_recipe_draft(spec["project_id"], "# edited after creation")
+        store.write("rq.bars", bars.assign(close=bars.close * 2, raw_close=bars.raw_close * 2))
     jobs = BacktestJobManager(repository.path)
     manager = ExperimentManager(repository.path, jobs)
     try:
@@ -385,6 +397,14 @@ def test_experiment_with_real_runtime_engine(setup_experiment, tmp_path, monkeyp
             for trial in state["trials"]:
                 record = results.get_backtest_record(trial["result_id"])
                 assert record is not None
+                if pinned:
+                    request = results.get_backtest_job(trial["job_id"])["request"]
+                    provenance = json.loads(record["provenance_json"])
+                    assert request["data_manifest_id"] == provenance["data_manifest_id"] == spec["data_manifest_id"]
+                    assert provenance["recipe_version"] == recipe
+                    assert state["execution"]["data_mode"] == "snapshot"
+                else:
+                    assert state["execution"]["data_mode"] == "current_runtime"
                 assert record["strategy_project_id"] == spec["project_id"]
                 candidate = next(item for item in experiment["candidates"] if item["candidate_id"] == trial["candidate_id"])
                 package = repository.get_package(spec["project_id"], candidate["revision"])
@@ -597,6 +617,50 @@ def test_experiment_queries_preserve_failed_and_cancelled_trials(setup_experimen
     assert all(trial["error"] == "test fixture outcome" for trial in recorded["trials"])
 
 
+def test_legacy_unverified_protocol_keeps_current_runtime_mode(setup_experiment):
+    repository, spec = setup_experiment
+    experiment = repository.create_experiment(spec)
+    protocol = {**experiment["protocol"], "data_manifest_id": "future-snapshot", "data_snapshot_status": "unverified"}
+    with repository._conn:
+        repository._conn.execute("UPDATE research_experiments SET protocol_json=? WHERE id=?",
+                                 (json.dumps(protocol), experiment["id"]))
+    state = repository.start_experiment(experiment["id"])
+    assert state["execution"]["data_mode"] == "current_runtime"
+    assert state["protocol"] == protocol
+    job_id = repository.advance_experiment(experiment["id"])
+    with sqlite3.connect(repository.path) as database:
+        request = database.execute("SELECT request_json FROM backtest_jobs WHERE id=?", (job_id,)).fetchone()[0]
+    assert "data_manifest_id" not in json.loads(request)
+
+
+def test_pinned_experiment_fails_trial_if_manifest_is_damaged(setup_experiment, tmp_path, monkeypatch):
+    repository, spec = setup_experiment
+    snapshots = SnapshotStore(tmp_path / "runtime")
+    manifest = snapshots.capture()
+    monkeypatch.setattr("alphalab.strategy.repository.SnapshotStore", lambda: snapshots)
+    monkeypatch.setattr(strategy_service, "SnapshotStore", lambda: snapshots)
+    monkeypatch.setattr(strategy_service, "repository", lambda: StrategyRepository(repository.path))
+    monkeypatch.setattr(strategy_service, "_engine", lambda _: pytest.fail("opened live engine"))
+    experiment = repository.create_experiment({**spec, "data_manifest_id": manifest["id"]})
+    (snapshots.manifests / f"{manifest['id']}.json").write_bytes(b"{}")
+    repository.start_experiment(experiment["id"])
+    job_id = repository.advance_experiment(experiment["id"])
+    jobs = BacktestJobManager(repository.path)
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            job = jobs.wait(job_id, 1)
+            if job["status"] == "failed":
+                break
+        assert job["error_code"] == "DATA_LOAD_FAILED", job
+        assert "Corrupt snapshot manifest" in job["error_summary"]
+        repository.advance_experiment(experiment["id"])
+        trial = repository.get_experiment(experiment["id"])["trials"][0]
+        assert trial["status"] == "failed" and trial["result_id"] is None
+    finally:
+        jobs.shutdown()
+
+
 def test_experiments_reuse_identical_packages_without_sharing_trial_records(setup_experiment):
     repository, spec = setup_experiment
     first = repository.create_experiment(spec)
@@ -615,11 +679,15 @@ def test_experiment_api_requires_confirmation_and_exposes_records(setup_experime
     with TestClient(app) as client:
         assert client.post("/api/experiments", json=spec).status_code == 409
         assert repository.list_experiments(spec["project_id"]) == []
-        payload = {**spec, "confirm_python_execution": True, "data_manifest_id": "future-snapshot"}
+        payload = {**spec, "confirm_python_execution": True}
+        assert client.post("/api/experiments", json={**payload, "data_manifest_id": "future-snapshot"}).status_code == 422
+        assert client.post("/api/experiments", json={**payload, "data_manifest_id": "0" * 64}).status_code == 409
+        assert repository.list_experiments(spec["project_id"]) == []
+        payload["data_manifest_id"] = SnapshotStore().capture(["rq.bars"])["id"]
         response = client.post("/api/experiments", json=payload)
         assert response.status_code == 201, response.text
         result = response.json()
-        assert result["protocol"]["data_snapshot_status"] == "unverified"
+        assert result["protocol"]["data_snapshot_status"] == "pinned"
         assert client.get(f"/api/experiments/{result['id']}").json() == result
         assert client.get("/api/experiments", params={"project_id": spec["project_id"]}).json() == [result]
         assert client.get("/api/experiments/missing").status_code == 404

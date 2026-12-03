@@ -133,6 +133,9 @@ class ExperimentRuns:
                 "profile": "runtime", "start_date": pending["start_date"], "end_date": pending["end_date"],
                 "batch_id": experiment_id,
             }
+            if protocol["data_snapshot_status"] == "pinned":
+                request["data_manifest_id"] = protocol["data_manifest_id"]
+                request["recipe_version"] = protocol["recipe_version"]
             job_id = pending["id"]
             self._conn.execute(
                 "INSERT INTO backtest_jobs(id, status, request_json, message) VALUES (?, 'queued', ?, 'Experiment trial')",
