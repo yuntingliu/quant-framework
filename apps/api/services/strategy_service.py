@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import date
 from typing import Any, Mapping, Sequence
 
@@ -65,6 +65,7 @@ from alphalab.validation.source import (
     inspect_validation_source,
     update_validation_parameters,
 )
+from apps.api.services.backtest_replay import strategy_manifest, verify_packages
 from apps.api.services.data_service import _engine, _profile_range
 
 
@@ -773,6 +774,21 @@ def factor_research(
         repo.close()
 
 
+def load_run_packages(repo, project_id, revision, validation_revision, replay_pins):
+    package = repo.get_package(project_id, revision)
+    if package is None:
+        raise KeyError(f"{project_id}@{revision}")
+    with closing(ValidationRepository(repo.path)) as validation_repo:
+        if replay_pins is None:
+            validation = validation_repo.get_package(project_id, validation_revision)
+        else:
+            if not repo.has_strategy_package(project_id, revision):
+                raise KeyError(f"{project_id}@{revision}")
+            validation = validation_repo.get_saved_package(project_id, validation_revision)
+            verify_packages(package, validation, replay_pins)
+    return package, validation
+
+
 def run_project_backtest(
     project_id: str,
     start_date: str,
@@ -787,6 +803,8 @@ def run_project_backtest(
     batch_id: str | None = None,
     data_manifest_id: str | None = None,
     recipe_version: dict | None = None,
+    replay_of: str | None = None,
+    replay_pins: dict | None = None,
 ) -> dict[str, Any]:
     if profile not in {"demo", "runtime"}:
         raise ValueError("profile must be demo or runtime")
@@ -800,14 +818,7 @@ def run_project_backtest(
         if selected_project is None:
             raise KeyError(project_id)
         strategy_name = strategy_name or next(row["name"] for row in selected_project["strategies"] if row["id"] == strategy_id)
-        validation_repo = ValidationRepository(repo.path)
-        try:
-            validation_package = validation_repo.get_package(project_id, validation_revision)
-        finally:
-            validation_repo.close()
-        package = repo.get_package(project_id, revision)
-        if package is None:
-            raise KeyError(f"{project_id}@{revision}")
+        package, validation_package = load_run_packages(repo, project_id, revision, validation_revision, replay_pins)
         pinned_revision = int(package["revision"])
         runtime_datasets = _runtime_datasets_for_backtest(package)
         with ExitStack() as data_locks:
@@ -836,6 +847,12 @@ def run_project_backtest(
                 provenance["data_manifest_id"] = data_manifest_id
                 provenance["recipe_version"] = recipe_version
                 provenance["recipe_version_status"] = "recorded_at_submission" if recipe_version else "not_recorded"
+            if replay_pins is not None:
+                provenance["replay_of"] = replay_of
+                provenance["replay_runtime"] = {
+                    "same_code": replay_pins["code"] == provenance["code"]["source_sha256"],
+                    "same_environment": replay_pins["environment"] == provenance["environment"],
+                }
             run = run_strategy_backtest(
                 repo,
                 project_id,
@@ -843,6 +860,7 @@ def run_project_backtest(
                 end_date,
                 engine,
                 revision=pinned_revision,
+                expected_package=package if replay_pins is not None else None,
                 execution_data_policy="strict" if profile == "runtime" else "illustrative",
             )
             returns = run.returns
@@ -882,6 +900,8 @@ def run_project_backtest(
                 settings=dict(run.project["settings"]),
                 diagnostics=_compact_run_diagnostics(run.diagnostics),
             )
+            if snapshot_manifest is not None:
+                provenance["data_read_trace"] = engine.read_trace.to_dict()
     finally:
         repo.close()
     metrics = dict(validation_output["performance"])
@@ -896,15 +916,7 @@ def run_project_backtest(
         *run.diagnostics.get("warnings", []),
         *(research_assessment or {}).get("warnings", []),
     ]))
-    frozen_strategy_manifest = [
-        {
-            **dict(item),
-            "parameters": dict(
-                (run.package.get("parameters") or {}).get(str(item.get("id"))) or {}
-            ),
-        }
-        for item in run.package["manifest"]
-    ]
+    frozen_strategy_manifest = strategy_manifest(run.package)
     provenance["strategy_source_package"] = run.diagnostics["strategy_source_package"]
     provenance["validation_source_package"] = {
         "revision": validation_package["revision"],
