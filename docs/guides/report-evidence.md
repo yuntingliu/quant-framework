@@ -13,29 +13,37 @@ server-validation snapshot.
 - `factor_evidence`, with an evidence `id`;
 - `recipe_revision`, with `revision`;
 - `backtest`, with a run `id`;
-- `data_manifest`, `experiment`, and `trial` for dependency-aware links.
+- `data_manifest`, with the manifest ID recorded by a linked frozen backtest;
+- `experiment`, with the ID returned by the experiment API, and `trial`, with the trial row's own ID.
 
-The server checks ownership and fixed records. Status is `verified`, `missing`,
-`unavailable`, `not_linked`, or `mismatch`. Backtest references that conflict with
-the stated strategy or validation versions show the frozen backtest revision.
-An empty reference list is incomplete. Recipe history is only opened for recipe
-references.
-Preparation also patches the current Document's `data.provenance` in the same
-operation batch, so each report retains its own references after later reports and
-reloads. The read-only delivery path can validate and project metadata but never
-reserves or confirms references.
+The server checks project ownership and the exact stored records. A trial carries
+its parent experiment, candidate, stage, sample, execution status and any saved
+project-owned result. A planned trial can be a verified record with no return.
+A cited trial outside the cited experiments is a mismatch. A missing result or
+an ID from another project is missing. An omitted experiment or trial ID is
+unlinked. A workspace awaiting the experiment schema reports the link as
+unavailable. Backtests also show a mismatch when the cited code revisions
+disagree with their frozen inputs. An empty reference list is incomplete.
 
-Reservation rows live in `alphalab.db` and contain only reference JSON, never report
-Markdown. Reservations are created only after semantic validation, are rebound to the
-report request ID, and are revalidated under `BEGIN IMMEDIATE`. A confirmed reservation
-keeps its status when retried.
+A manifest link verifies the hash of the manifest recorded by the linked run.
+Historical replay additionally reads the separately retained snapshot objects
+and frozen strategy, validation and recipe inputs.
 
-Before Issue #15 is integrated, new runs on this branch cannot pin a data snapshot.
-When a linked backtest contains Issue #15 snapshot provenance, its recorded manifest
-can be verified against the manifest ID and shown in the report. This check covers
-the recorded manifest. Replaying the stored data requires the snapshot objects,
-which are kept separately from the export. Issue #18 remains
-optional: experiment/trial references are `not_linked` or `unavailable`.
+## Publication and restart
+
+Create a fresh Host Document draft for each report. During
+`workspace.outputs.prepare`, the API validates the references inside a SQLite
+write transaction, reserves the verified ones and stages report metadata in
+`alphalab.db`. The Host commits the three workspace outputs and the draft's
+publication marker together. The marker carries a receipt in the Document
+content. The report body stays in the Host.
+
+On workspace read, the API matches the Document ID and receipt, returns the
+staged provenance and confirms the exact reservations covered by that receipt.
+This also handles a restart between Host commit and the first read. A rejected
+Host batch leaves a draft and unconfirmed reservations. Reading an older
+report still retrieves that report's publication metadata. Opening Evidence
+performs a fresh validation against the records currently available.
 
 ## Search, comparison, and navigation
 
@@ -48,28 +56,17 @@ called out instead of treated as comparable.
 
 Evidence links first select the owning project. Source links open the exact historical
 revision; factor links open the selected evidence; backtest links open the saved run.
-Viewing any of them never starts a backtest, recipe, validation, or factor evaluation.
+For an experiment or trial, **View results** selects the owning project and
+shows its recorded trials in the report. A trial link shows just that trial.
+Select the saved backtest ID to open its historical result. Viewing records
+does not schedule research.
 
-## Declared limits
+## Reproduce the checks
 
-- A local run against the pinned Conexus Host rejected the prepared report edit batch.
-  Its Document node rejects `data` updates. Durable publication of these references
-  requires storage supported by the Host and a successful restart test.
-- Production post-commit reservation confirmation is not wired. The local store's
-  confirm method is tested, but no production confirmation lifecycle is claimed.
-- The browser check uses isolated Documents and real stores/APIs; it is not a real
-  Conexus Host integration test.
-
-## Deterministic demo
-
-Run:
-
-```bash
-python scripts/demo_issue17.py
-```
-
-The disposable demo covers a shared 20-day momentum factor, 20 → 60 → restore,
-version-bound evidence, status reset, same-name copying, a stale restore conflict,
-recipe and validation restoration, report-reference validation, and an idempotent
-repository reopen. It starts no backtest, sync, validation, factor evaluation, or real
-Conexus publication. `tests/integration/test_issue17_demo.py` asserts the same flow.
+- Run `PYTHONPATH=. python scripts/demo_issue17.py` for the disposable,
+  repository-only fixture covering source restoration, factor evidence and
+  legacy unlinked references.
+- The [frozen momentum and publication walkthrough](research-report-replay.md)
+  runs actual backtests, publishes reports through the local Host and reopens
+  them after restarting the Host and API. Use its experiment option to check
+  the held-out trial, report navigation and historical replay in the built UI.

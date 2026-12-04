@@ -35,6 +35,15 @@ CREATE INDEX IF NOT EXISTS idx_report_reference_reservations_report
 """
 
 
+_TRIAL_RESULTS = """
+SELECT t.id, t.experiment_id, t.candidate_id, t.stage, t.fold_index,
+       t.start_date, t.end_date, t.status AS execution_status,
+       t.result_id, b.id AS backtest_id, b.total_return
+FROM experiment_trials t JOIN research_experiments e ON e.id=t.experiment_id
+LEFT JOIN backtests b ON b.id=t.result_id AND b.strategy_project_id=e.project_id
+"""
+
+
 class ReportReferenceStore:
     def __init__(self, alphalab_path: str | Path | None = None, dataio_path: str | Path | None = None):
         self.alphalab_path = Path(alphalab_path) if alphalab_path else RUNTIME_APP_DIR / "alphalab.db"
@@ -144,13 +153,15 @@ class ReportReferenceStore:
                 elif kind == "data_manifest":
                     item.update(status="unavailable", label="Data manifest unavailable in linked backtest provenance")
                 elif kind in {"experiment", "trial"}:
-                    item.update({
-                        "status": "not_linked" if not reference.get("id") else "unavailable",
-                        "label": "No experiment linked" if not reference.get("id") else "Issue #18 experiment integration is unavailable",
-                    })
+                    item.update(self._experiment_reference(alphalab, project_id, kind, item["id"]))
                 else:
                     raise ValueError(f"unsupported report reference kind: {kind}")
                 results.append(item)
+            experiments = {ref["id"] for ref in results if ref["kind"] == "experiment" and ref["id"]}
+            for ref in results:
+                if (experiments and ref["kind"] == "trial" and ref["status"] == "verified"
+                        and ref["details"]["experiment_id"] not in experiments):
+                    ref.update(status="mismatch", reason="Trial belongs to a different experiment.")
             self._check_backtest_links(results)
             self._link_data_manifests(results)
             return {
@@ -158,6 +169,62 @@ class ReportReferenceStore:
                 "references": results,
                 "status": "verified" if results and all(item["status"] == "verified" for item in results) else "incomplete",
             }
+
+    @staticmethod
+    def _experiment_reference(
+        connection: sqlite3.Connection, project_id: str, kind: str, record_id: str | None,
+    ) -> dict[str, Any]:
+        if record_id is not None and not isinstance(record_id, str):
+            raise ValueError(f"{kind} id must be a string")
+        label = kind.capitalize()
+        if not record_id:
+            return {"status": "not_linked", "label": label}
+        try:
+            if kind == "experiment":
+                row = connection.execute(
+                    """SELECT e.id AS experiment_id, COALESCE(x.status, 'recorded') AS execution_status,
+                              (SELECT COUNT(*) FROM experiment_trials t WHERE t.experiment_id=e.id) AS trial_count
+                       FROM research_experiments e LEFT JOIN experiment_execution x ON x.experiment_id=e.id
+                       WHERE e.id=? AND e.project_id=?""", (record_id, project_id),
+                ).fetchone()
+            else:
+                row = connection.execute(
+                    _TRIAL_RESULTS + " WHERE t.id=? AND e.project_id=?", (record_id, project_id),
+                ).fetchone()
+        except sqlite3.OperationalError as exc:
+            # Older workspaces may be read before the experiment schema is initialized.
+            if not str(exc).startswith(("no such table:", "no such column:")):
+                raise
+            return {"status": "unavailable", "label": label}
+        if row is None:
+            return {"status": "missing", "label": label}
+        details = dict(row)
+        if kind == "trial":
+            result_id = details.pop("result_id")
+            if (result_id or details["execution_status"] == "succeeded") and not details["backtest_id"]:
+                return {"status": "missing", "label": label, "details": details,
+                        "reason": "The trial result is missing from the owning project."}
+        return {"status": "verified", "label": label, "details": details}
+
+    def experiment_trials(
+        self, project_id: str, experiment_id: str, trial_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        with closing(self._connect(self.alphalab_path, readonly=True)) as connection:
+            connection.execute("BEGIN")
+            if not connection.execute(
+                "SELECT 1 FROM research_experiments WHERE id=? AND project_id=?", (experiment_id, project_id),
+            ).fetchone():
+                raise KeyError(experiment_id)
+            query = _TRIAL_RESULTS + " WHERE e.id=? AND e.project_id=?"
+            params = [experiment_id, project_id]
+            if trial_id is not None:
+                query += " AND t.id=?"
+                params.append(trial_id)
+            rows = connection.execute(query + " ORDER BY t.fold_index, t.rowid", params).fetchall()
+            if trial_id is not None and not rows:
+                raise KeyError(trial_id)
+            # Only expose result IDs whose backtests belong to this project.
+            return [{key: row[key] for key in row.keys() if key != "result_id"} for row in rows]
 
     @staticmethod
     def _frozen_manifest(provenance_json: str | None) -> dict[str, Any] | None:

@@ -1,6 +1,6 @@
 # Reproduce a versioned momentum report
 
-The case exercises the strategy repository, snapshot-backed backtest service, validation bundle, report history and local Conexus Host. It uses the snapshot implementation from AlphaLab PR #45 at `d562d99` together with the issue #17 implementation based on `901e138`. The query benchmark loads the earlier reference validator from Git commit `332d61f`; keep that commit available in the checkout.
+The case exercises the strategy repository, snapshot-backed backtest service, validation bundle, report history and local Conexus Host. The integration uses the snapshot implementation from PR #45 at `ee88606` and experiment records from PR #63 at `7d58a2d` with the report implementation from PR #57 at `8b8713c`. The query benchmark loads the earlier reference validator from Git commit `332d61f`; keep that commit available in the checkout.
 
 From the repository root, use Python 3.12 and Node 22.18 or newer. The local deployment guide covers building the workstation. A fresh checkout needs the Python application dependencies and the Host runtime.
 
@@ -37,3 +37,25 @@ ALPHALAB_RUNTIME_DIR="$case_dir/runtime" ALPHALAB_APP_DATA_DIR="$case_dir/seed" 
 ```
 
 Select **Momentum comparison**, open **Report**, select either momentum report and open **Evidence**. Compare the observed return, sample, strategy version and snapshot, then open the linked backtest. The two reports remain separately selectable after restart.
+
+## Include an experiment and its held-out trial
+
+On a fresh finance demo directory, pass `--experiment` to the publication step.
+The experiment uses the same frozen bars to validate the 20- and 60-session
+candidates in January–March 2024 and tests the selected candidate in April–June.
+The Agent reads the recorded IDs through its production tools, and publishes a
+third report. After restart the script checks the experiment, held-out trial,
+exact backtest and return. It writes their IDs to `experiment-evidence.json`.
+
+```bash
+PYTHONPATH=. python scripts/demo_issue17_publication.py --experiment "$case_dir"
+python -m pip install playwright
+python -m playwright install chromium
+PYTHONPATH=. python scripts/check_issue17_integrated_ui.py "$case_dir"
+```
+
+The browser check changes a validation parameter in this disposable case,
+restores it in the workbench, reloads the page and replays the original full
+sample. It compares every daily return. It opens both report links from another
+project, checks the held-out result and counts jobs before and after navigation.
+Screenshots and the resulting IDs are saved under `browser/`.

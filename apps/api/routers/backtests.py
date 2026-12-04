@@ -91,8 +91,8 @@ def create_backtest_batch(request: BacktestBatchRequest) -> dict:
 
 
 @router.get("")
-def backtests(limit: int = 20) -> list[dict]:
-    return list_backtests(limit=limit)
+def backtests(limit: int = 20, project_id: str | None = None, include_id: str | None = None) -> list[dict]:
+    return list_backtests(limit=limit, project_id=project_id, include_id=include_id)
 
 
 @router.post("/compare")

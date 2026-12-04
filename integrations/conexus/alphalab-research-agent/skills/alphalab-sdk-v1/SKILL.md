@@ -182,6 +182,14 @@ For a new research project, create it first and retain the returned `project_id`
 For a new strategy within an existing project, create it there and retain both
 `project_id` and `strategy_id` for file, preview, run, and focus operations.
 Use `set_focus` with both `projectId` and `strategyId` to show that strategy.
+For a report on a recorded experiment, use `experiment.list` with `project_id`,
+then `experiment.results` with that project and `experiment_id`. Pass `trial_id`
+to inspect one exact trial. These reads return the recorded stage, execution
+status and project-owned backtest ID when available. Put the experiment ID and
+the trial row's own ID into `workspaceResult.references` with kinds `experiment`
+and `trial`. Only cite a backtest returned for the intended trial. Planned or
+failed trials may be cited with their recorded status.
+
 For comparison experiments, reuse shared factors and compare independent runs;
 never assemble multiple strategies into a single runtime module.
 Default to the full point-in-time ordinary-stock universe: start with

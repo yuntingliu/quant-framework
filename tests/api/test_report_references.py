@@ -247,3 +247,71 @@ def test_only_committed_receipt_confirms_even_if_preparation_is_retried(stores, 
     rows = store.list_reservations("report-1")
     assert [row["id"] for row in rows if row["status"] == "confirmed"] == [committed["reservations"][0]["id"]]
     assert any(row["status"] == "reserved" for row in rows)
+
+
+def test_experiment_trial_links_require_exact_owners_and_results(stores, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    from apps.api.routers import experiments
+
+    store, _ = stores
+    with closing(sqlite3.connect(store.alphalab_path)) as db, db:
+        db.executemany("INSERT INTO research_experiments(id, project_id, protocol_json) VALUES (?, 'research', '{}')",
+                       [("first",), ("second",)])
+        db.execute("INSERT INTO experiment_candidates VALUES ('first', '1', 'research', 1, '{}')")
+        db.execute("INSERT INTO backtests(id, config_yaml, strategy_project_id) VALUES ('foreign', '', 'sdk-v1-default')")
+        db.executemany(
+            """INSERT INTO experiment_trials(id, experiment_id, candidate_id, stage, start_date, end_date, status, result_id)
+               VALUES (?, 'first', '1', 'validation', '2024-01-01', '2024-03-29', ?, ?)""",
+            [("finished", "succeeded", "run-1"), ("planned", "planned", None),
+             ("wrong-owner", "succeeded", "foreign")],
+        )
+    experiment = {"kind": "experiment", "id": "first"}
+    trial = {"kind": "trial", "id": "finished"}
+    result = store.validate("research", [trial, experiment])
+    assert result["status"] == "verified"
+    details = result["references"][0]["details"]
+    assert (details["experiment_id"], details["backtest_id"], details["stage"]) == ("first", "run-1", "validation")
+    assert result["references"][1]["details"]["trial_count"] == 3
+    wrong_pair = store.validate("research", [{**experiment, "id": "second"}, trial])
+    assert wrong_pair["references"][1]["status"] == "mismatch"
+    assert [r["status"] for r in store.validate("sdk-v1-default", [trial, experiment])["references"]] == ["missing"] * 2
+    references = [{"kind": "trial", "id": key} for key in ("planned", "wrong-owner", "absent", "")]
+    planned, broken, absent, empty = store.validate("research", references)["references"]
+    assert planned["details"]["execution_status"] == "planned" and planned["details"]["backtest_id"] is None
+    assert planned["status"] == "verified" and broken["details"]["backtest_id"] is None
+    assert [r["status"] for r in (broken, absent, empty)] == ["missing", "missing", "not_linked"]
+    monkeypatch.setattr(report_reference_service, "store", lambda: store)
+    app = FastAPI()
+    app.include_router(experiments.router)
+    client = TestClient(app)
+    path = "/api/experiments/first/trial-results"
+    assert client.get(path, params={"project_id": "sdk-v1-default"}).status_code == 404
+    assert client.get(path, params={"project_id": "research", "trial_id": "absent"}).status_code == 404
+    exact = client.get(path, params={"project_id": "research", "trial_id": "finished"}).json()
+    assert [r["id"] for r in exact] == ["finished"]
+    rows = client.get(path, params={"project_id": "research"}).json()
+    assert [r["backtest_id"] for r in rows] == ["run-1", None, None]
+    with closing(sqlite3.connect(store.alphalab_path)) as db, db:
+        assert db.execute("SELECT count(*) FROM backtest_jobs").fetchone()[0] == 0
+        db.execute("DROP TABLE experiment_trials")
+    legacy = store.validate("research", [{"kind": "strategy_package", "revision": 1}, trial, experiment])
+    assert [r["status"] for r in legacy["references"]] == ["verified", "unavailable", "unavailable"]
+
+
+def test_project_history_includes_pinned_trial_outside_recent_window(stores):
+    from alphalab import ResultStore
+
+    store, _ = stores
+    results = ResultStore(store.alphalab_path)
+    try:
+        with results._conn as db:
+            db.execute("UPDATE backtests SET run_at='2024-01-01' WHERE id='run-1'")
+            db.executemany("INSERT INTO backtests(id, config_yaml, strategy_project_id, run_at) VALUES (?, '', ?, ?)",
+                           [("newer", "research", "2024-02-01"), ("foreign", "sdk-v1-default", "2024-03-01")])
+        assert list(results.list_backtests(project_id="research", limit=1).id) == ["newer"]
+        assert list(results.list_backtests(project_id="research", limit=1, include_id="run-1").id) == ["run-1"]
+        assert list(results.list_backtests(project_id="research", limit=1, include_id="foreign").id) == ["newer"]
+    finally:
+        results.close()

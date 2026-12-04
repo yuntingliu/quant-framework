@@ -148,7 +148,7 @@ def run(root: Path) -> dict:
         "report_reference_statuses": statuses,
         "migrated_asset_count": len(assets),
         "implicit_jobs_started": 0,
-        "data_manifest": "unavailable (#15 not implemented)",
+        "data_manifest": "unavailable (this fixture supplies no frozen backtest)",
         "conexus_revision_contract": "not_verified",
     }
 

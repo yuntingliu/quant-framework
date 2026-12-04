@@ -385,10 +385,10 @@ def get_backtest_event_page(
     }
 
 
-def list_backtests(limit: int = 20) -> list[dict]:
+def list_backtests(limit: int = 20, project_id: str | None = None, include_id: str | None = None) -> list[dict]:
     store = ResultStore()
     try:
-        frame = store.list_backtests(limit=limit)
+        frame = store.list_backtests(limit=limit, project_id=project_id, include_id=include_id)
     finally:
         store.close()
     if frame.empty:

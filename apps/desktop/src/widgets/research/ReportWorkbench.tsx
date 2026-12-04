@@ -367,7 +367,7 @@ export function ReportWorkbenchWidget() {
           </div>
         ) : null}
 
-        {activeView === "evidence" ? <ReportEvidencePanel result={result} /> : activeView === "compare" ? <ReportComparePanel key={result.id} reports={visibleReports} initialLeft={selectedReportId} initialRight={visibleReports.find(item => item.id !== selectedReportId)?.id} /> : activeView === "document" || (activeView === "table" && !table) || (activeView === "charts" && !charts) ? (
+        {activeView === "evidence" ? <ReportEvidencePanel key={result.id} result={result} /> : activeView === "compare" ? <ReportComparePanel key={result.id} reports={visibleReports} initialLeft={selectedReportId} initialRight={visibleReports.find(item => item.id !== selectedReportId)?.id} /> : activeView === "document" || (activeView === "table" && !table) || (activeView === "charts" && !charts) ? (
           <div className="min-h-0 flex-1 overflow-auto p-5">
             <SafeMarkdown className="mx-auto max-w-5xl">{result.markdown}</SafeMarkdown>
           </div>

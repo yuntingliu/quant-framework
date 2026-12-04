@@ -13,6 +13,9 @@ export interface ReportReference {
   reason?: string
   issues?: { kind: string; actual_revision: number | null; message: string }[]
   details?: {
+    experiment_id?: string
+    execution_status?: string
+    trial_count?: number
     datasets?: string[]
     captured_at?: string
     partition_count?: number

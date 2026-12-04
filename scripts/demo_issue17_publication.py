@@ -131,6 +131,69 @@ class ScriptedRun:
         raise AssertionError("Unexpected extra model call")
 
 
+class ExperimentReport(ScriptedRun):
+    """Look up both IDs using the Agent's published read tools before citing them."""
+
+    lookup_step = 0
+
+    def call(self, messages):
+        if self.lookup_step == 2:
+            if self.step == 0:
+                evidence = next(row for row in self._tool_rows(messages) if row.get("id") == self.run["trial"])
+                assert evidence["backtest_id"] == self.run["id"]
+                assert evidence["total_return"] == self.run["total_return"]
+            return super().call(messages)
+        args = {"project_id": self.project}
+        command = "experiment.list"
+        if self.lookup_step == 1:
+            assert any(row.get("id") == self.run["experiment"] for row in self._tool_rows(messages))
+            command = "experiment.results"
+            args.update(experiment_id=self.run["experiment"], trial_id=self.run["trial"])
+        self.lookup_step += 1
+        return "use", {"node_id": "alphalab-project-run", "capability": "tool.invoke",
+                       "input": {"command": command, "args": args}}
+
+    @staticmethod
+    def _tool_rows(messages):
+        return objects(next(m["content"] for m in reversed(messages) if m["role"] == "tool"))
+
+
+def held_out_report(client, case):
+    original = case["runs"][0]
+    validation = next(r["revision"] for r in original["references"] if r["kind"] == "validation_package")
+    response = client.post("/api/experiments", json={
+        "project_id": case["project"], "base_revision": original["revision"], "validation_revision": validation,
+        "candidates": [{"momentum_20d": {"window": window}} for window in (20, 60)],
+        "validation": {"start": "2024-01-02", "end": "2024-03-29"},
+        "test": {"start": "2024-04-01", "end": "2024-06-28"},
+        "selection_metric": "total_return", "max_trials": 3, "data_manifest_id": case["manifest"],
+        "confirm_python_execution": True,
+    })
+    response.raise_for_status()
+    experiment_id = response.json()["id"]
+    path = "/api/experiments/" + experiment_id
+    client.post(path + "/run", json={"confirm_python_execution": True}).raise_for_status()
+    record = wait_for(client, path, lambda v: v["execution"]["status"] in {"succeeded", "failed", "cancelled"})
+    assert record["execution"]["status"] == "succeeded", record["execution"]
+    assert [t["stage"] for t in record["trials"]] == ["validation", "validation", "test"]
+    trial = record["trials"][-1]
+    assert trial["status"] == "succeeded" and trial["candidate_id"] == record["execution"]["selection"]["candidate_id"]
+    result = client.get("/api/backtests/" + trial["result_id"])
+    result.raise_for_status()
+    run = result.json()
+    assert run["project_id"] == case["project"] and run["provenance"]["data_manifest_id"] == case["manifest"]
+    title = "Momentum experiment · held-out trial"
+    return ExperimentReport(case, {
+        "id": run["id"], "total_return": run["total_return"], "revision": run["strategy_revision"],
+        "experiment": experiment_id, "trial": trial["id"],
+        "publication": {"title": title, "sources": ["Frozen synthetic daily bars"], "limitation": "Synthetic sample",
+                        "markdown": f"# {title}\n\nCandidate {trial['candidate_id']} returned "
+                                    f"{run['total_return']:.4%} from {trial['start_date']} to {trial['end_date']}."},
+        "references": [{"kind": "experiment", "id": experiment_id}, {"kind": "trial", "id": trial["id"]},
+                       {"kind": "backtest", "id": run["id"]}, {"kind": "data_manifest", "id": case["manifest"]}],
+    })
+
+
 def wait_for(client, url, predicate):
     deadline = time.monotonic() + 75
     while time.monotonic() < deadline:
@@ -169,7 +232,7 @@ def workstation(root, folder):
             server.wait(timeout=20)
 
 
-def verify(folder):
+def verify(folder, *, include_experiment=False):
     from apps.api.services.report_reference_service import ReportReferenceStore
 
     case = json.loads((folder / "case.json").read_text())
@@ -242,6 +305,8 @@ def verify(folder):
                 },
             )
             response.raise_for_status()
+            if include_experiment:
+                runs.append(held_out_report(client, case))
             for active in runs:
                 prior = {n["id"]: n.get("updatedByRunId") for n in workspace(client)["nodes"]}
                 response = client.post(
@@ -292,7 +357,17 @@ def verify(folder):
                 assert backtest["id"] == run.run["id"]
                 assert backtest["details"]["total_return"] == run.run["total_return"]
                 assert backtest["details"]["strategy_revision"] == run.run["revision"]
-            assert len({run.report for run in expected}) == 2
+                if isinstance(run, ExperimentReport):
+                    experiment = next(ref for ref in refs if ref["kind"] == "experiment")
+                    trial = next(ref for ref in refs if ref["kind"] == "trial")
+                    assert experiment["id"] == trial["details"]["experiment_id"] == run.run["experiment"]
+                    assert trial["id"] == run.run["trial"] and trial["details"]["backtest_id"] == backtest["id"]
+                    assert trial["details"]["stage"] == "test" and trial["details"]["total_return"] == run.run["total_return"]
+                    (folder / "experiment-evidence.json").write_text(json.dumps({
+                        "project": run.project, "report": run.report, "experiment": experiment["id"],
+                        "trial": trial["id"], "backtest": backtest["id"], "total_return": run.run["total_return"],
+                    }, indent=2))
+            assert len({run.report for run in expected}) == len(runs) - 1
             assert nodes[runs[1].report]["description"] == "AlphaLab report draft"
             print(
                 json.dumps(
@@ -320,7 +395,9 @@ def verify(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Output from demo_issue17_finance")
-    directory = parser.parse_args().directory.resolve()
+    parser.add_argument("--experiment", action="store_true", help="Run the frozen momentum experiment and publish its held-out trial")
+    args = parser.parse_args()
+    directory = args.directory.resolve()
     os.environ.update(
         ALPHALAB_AGENT_MODE="local",
         ALPHALAB_RUNTIME_DIR=str(directory / "runtime"),
@@ -329,4 +406,4 @@ if __name__ == "__main__":
         CONEXUS_MODEL_BASE_URL="",
         CONEXUS_MODEL_API_KEY="",
     )
-    verify(directory)
+    verify(directory, include_experiment=args.experiment)

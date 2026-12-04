@@ -8,7 +8,7 @@ from alphalab.strategy.experiments import ExperimentSpec
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from alphalab.strategy.source import StrategySourceError
-from apps.api.services import experiment_service
+from apps.api.services import experiment_service, report_reference_service
 
 router = APIRouter(prefix="/api/experiments", tags=["experiments"])
 
@@ -98,6 +98,15 @@ def get_experiment(experiment_id: str) -> dict:
         return result
     finally:
         repository.close()
+
+
+@router.get("/{experiment_id}/trial-results")
+def experiment_trial_results(experiment_id: str, project_id: str, trial_id: str | None = None) -> list[dict]:
+    """Read project-owned trial IDs, stages, and saved results without running the experiment."""
+    try:
+        return report_reference_service.store().experiment_trials(project_id, experiment_id, trial_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="experiment or trial not found in project") from None
 
 
 @router.get("/{experiment_id}/walk-forward-results")

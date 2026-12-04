@@ -66,6 +66,12 @@ function jobGroupId(job: BacktestJob) {
   return job.request.batch_id ?? job.id
 }
 
+function projectRunHistory(projectId: string, selectedId: string | null, limit = 50) {
+  const params = new URLSearchParams({ project_id: projectId, limit: String(limit) })
+  if (selectedId) params.set("include_id", selectedId)
+  return api.get<BacktestRecord[]>(`/backtests?${params}`)
+}
+
 function parameterKey(entrypointId: string, parameter: string) {
   return `${entrypointId}.${parameter}`
 }
@@ -147,9 +153,10 @@ export function ValidationWorkbenchWidget() {
       setStartDate((value) => value || profile.start_date)
       setEndDate((value) => value || profile.end_date)
     }).catch((reason: Error) => { if (current) setProfileError(reason.message) })
+    const requestedRun = selectedBacktestRef.current
     void Promise.all([
       api.get<ValidationWorkspace>(`/validation/projects/${projectId}`),
-      api.get<BacktestRecord[]>("/backtests?limit=50"),
+      projectRunHistory(projectId, requestedRun),
       api.get<BacktestJob[]>("/backtests/jobs?limit=100"),
     ]).then(([validationWorkspace, runRows, jobRows]) => {
       if (!current) return
@@ -168,7 +175,7 @@ export function ValidationWorkbenchWidget() {
         if (active?.request.batch_id) setSelectedStrategies(groupJobs.map((item) => item.request.strategy_id ?? "main"))
         setComparisonIds(groupJobs.flatMap((item) => item.status === "succeeded" && item.result_id ? [item.result_id] : []))
       }
-      if (!projectRuns.some((item) => item.id === selectedBacktestRef.current)) {
+      if (requestedRun === selectedBacktestRef.current && !projectRuns.some((item) => item.id === requestedRun)) {
         setSelectedBacktest(projectRuns[0]?.id ?? null)
       }
     }).catch((reason: Error) => { if (current) setError(reason.message) })
@@ -190,7 +197,7 @@ export function ValidationWorkbenchWidget() {
         const rows = await api.get<BacktestJob[]>("/backtests/jobs?limit=100")
         if (!current) return
         const projectJobs = rows.filter((job) => job.request.project_id === projectId)
-        const completedRuns = await api.get<BacktestRecord[]>("/backtests?limit=100")
+        const completedRuns = await projectRunHistory(projectId, selectedBacktestRef.current, 100)
         if (!current) return
         setJobs(projectJobs)
         setRuns(completedRuns.filter((run) => (run.project_id || run.strategy_id) === projectId))
@@ -212,6 +219,19 @@ export function ValidationWorkbenchWidget() {
   }, [hasActiveJobs, projectId, groupId, setSelectedBacktest])
 
   const currentRunId = runs.find((run) => run.id === selectedBacktest && (run.project_id || run.strategy_id) === projectId)?.id
+  const loadedOwner = validation?.project_id
+  useEffect(() => {
+    // A previously mounted workbench can receive a report link older than its loaded history.
+    if (!projectId || loadedOwner !== projectId || !selectedBacktest || currentRunId) return
+    let current = true
+    void projectRunHistory(projectId, selectedBacktest).then(records => {
+      if (!current) return
+      if (records.some(run => run.id === selectedBacktest)) setRuns(records)
+      else setError("当前项目中找不到所选回测。")
+    }).catch((reason: Error) => { if (current) setError(reason.message) })
+    return () => { current = false }
+  }, [projectId, loadedOwner, selectedBacktest, currentRunId])
+
   useEffect(() => {
     setAnalysis(null); setSignals(null); setAttribution(null); setRobustness(null); setFrozenValidation(null)
     if (!currentRunId) {
@@ -597,7 +617,7 @@ export function ValidationWorkbenchWidget() {
       {tab === "compare" ? <BacktestCompareWidget embedded projectId={project.id} initialIds={comparisonIds} /> : null}
 
       {tab === "history" ? <div className="workbench-body">
-        <div className="backtest-section-heading"><div><strong><History size={15} /> 历史 Run</strong><span>每条记录都保留当时的策略代码和运行输入。</span></div><Button size="sm" variant="outline" onClick={() => void api.get<BacktestRecord[]>("/backtests?limit=50").then((rows) => setRuns(rows.filter((item) => (item.project_id || item.strategy_id) === project.id)))}><RefreshCw />刷新</Button></div>
+        <div className="backtest-section-heading"><div><strong><History size={15} /> 历史 Run</strong><span>每条记录都保留当时的策略代码和运行输入。</span></div><Button size="sm" variant="outline" onClick={() => void projectRunHistory(project.id, selectedBacktest).then(setRuns)}><RefreshCw />刷新</Button></div>
         <div className="editor-list">{runs.map((run) => <button key={run.id} type="button" className={selectedBacktest === run.id ? "active" : ""} onClick={() => { setSelectedBacktest(run.id); setTab("performance") }}><strong>{run.strategy_name || run.strategy_id} · {run.start_date} → {run.end_date}</strong><small>{run.run_at.slice(0, 16).replace("T", " ")} · {run.profile}</small><em>{percent(run.total_return)} · Sharpe {number(run.sharpe)}</em></button>)}</div>
         {!runs.length ? <div className="analytics-empty">当前项目尚无历史回测。</div> : null}
       </div> : null}
