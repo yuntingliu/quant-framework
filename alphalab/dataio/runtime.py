@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -68,6 +68,16 @@ CREATE TABLE IF NOT EXISTS partitions (
     min_date TEXT,
     max_date TEXT,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS acquisition_recipes (
+    sha256 TEXT PRIMARY KEY,
+    source TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partition_publications (
+    path TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    publication_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sync_jobs (
     id TEXT PRIMARY KEY,
@@ -198,6 +208,16 @@ def _safe_error(exc: BaseException) -> str:
     return text[:2000]
 
 
+def read_acquisition_recipe(connection: sqlite3.Connection, digest: str) -> str | None:
+    row = connection.execute("SELECT source FROM acquisition_recipes WHERE sha256=?", (digest,)).fetchone()
+    if row is None:
+        return None
+    source = row[0]
+    if not isinstance(source, str) or hashlib.sha256(source.encode("utf-8")).hexdigest() != digest:
+        raise DataLoadError(f"Retained acquisition recipe checksum mismatch: {digest}")
+    return source
+
+
 class OperationsStore:
     def __init__(self, root: str | Path | None = None):
         self.root = Path(root) if root is not None else RUNTIME_DIR
@@ -244,10 +264,11 @@ class OperationsStore:
                 (_now(),),
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(str(self.path), timeout=30)
-        connection.row_factory = sqlite3.Row
-        return connection
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(str(self.path), timeout=30)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            yield connection
 
     def mark_interrupted(self) -> int:
         with self._connect() as connection:
@@ -381,6 +402,27 @@ class OperationsStore:
                 (job_id, dataset, checkpoint, _now()),
             )
 
+    def retain_acquisition_recipe(self, source: str) -> str:
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        with self._connect() as connection:
+            connection.execute("INSERT OR IGNORE INTO acquisition_recipes VALUES (?, ?)", (digest, source))
+        return digest
+
+    def acquisition_recipe(self, digest: str) -> str | None:
+        with self._connect() as connection:
+            return read_acquisition_recipe(connection, digest)
+
+    def partition_publications(self, dataset: str) -> dict:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT path, sha256, publication_json FROM partition_publications WHERE dataset_id=?",
+                (dataset,),
+            )
+            try:
+                return {(path, digest): json.loads(publication) for path, digest, publication in rows}
+            except (TypeError, ValueError) as exc:
+                raise DataLoadError(f"Unreadable acquisition records for {dataset}") from exc
+
     def record_partition(
         self,
         dataset: str,
@@ -389,8 +431,13 @@ class OperationsStore:
         *,
         min_date: str | None,
         max_date: str | None,
+        previous_sha256: str | None = None,
+        job_id: str | None = None,
+        recipe_sha256: str | None = None,
     ) -> None:
         relative = path.relative_to(self.root).as_posix()
+        digest = _sha256(path)
+        now = _now()
         with self._connect() as connection:
             connection.execute(
                 """INSERT INTO partitions
@@ -400,7 +447,28 @@ class OperationsStore:
                    rows=excluded.rows, sha256=excluded.sha256,
                    min_date=excluded.min_date, max_date=excluded.max_date,
                    updated_at=excluded.updated_at""",
-                (dataset, relative, rows, _sha256(path), min_date, max_date, _now()),
+                (dataset, relative, rows, digest, min_date, max_date, now),
+            )
+            prior = connection.execute(
+                "SELECT publication_json FROM partition_publications WHERE path=? AND sha256=?",
+                (relative, previous_sha256),
+            ).fetchone()
+            history = json.loads(prior[0]) if prior else {}
+            versions = set(history.get("recipe_versions", []))
+            if recipe_sha256:
+                versions.add(recipe_sha256)
+            publication = {
+                "status": "recorded", "written_at": now, "job_id": job_id,
+                "recipe_sha256": recipe_sha256, "recipe_versions": sorted(versions),
+                "merged": previous_sha256 is not None,
+                "includes_unattributed_writes": (
+                    recipe_sha256 is None
+                    or (previous_sha256 is not None and history.get("includes_unattributed_writes", True))
+                ),
+            }
+            connection.execute(
+                "INSERT OR REPLACE INTO partition_publications VALUES (?, ?, ?, ?)",
+                (relative, dataset, digest, json.dumps(publication)),
             )
             summary = connection.execute(
                 """SELECT COUNT(*) AS files, COALESCE(SUM(rows), 0) AS rows,
@@ -649,10 +717,15 @@ class OperationsStore:
 
 
 class RuntimeStore:
-    def __init__(self, root: str | Path | None = None):
+    def __init__(self, root: str | Path | None = None, *, job_id: str | None = None,
+                 recipe_source: str | None = None):
         self.root = Path(root) if root is not None else RUNTIME_DIR
         self.catalog = DataCatalog(self.root)
         self.operations = OperationsStore(self.root)
+        self.job_id = job_id
+        self.recipe_sha256 = (
+            self.operations.retain_acquisition_recipe(recipe_source) if recipe_source is not None else None
+        )
 
     @contextmanager
     def _dataset_lock(
@@ -761,7 +834,8 @@ class RuntimeStore:
         with self.dataset_lock(dataset):
             for path, part in self._partitions(dataset, frame):
                 merged = part
-                if path.exists():
+                previous_sha256 = _sha256(path) if path.exists() else None
+                if previous_sha256 is not None:
                     previous = pd.read_parquet(path)
                     merged = pd.concat([previous, part], ignore_index=True)
                 keys = [key for key in spec.key_columns if key in merged]
@@ -776,6 +850,7 @@ class RuntimeStore:
                     len(merged),
                     min_date=min_date,
                     max_date=max_date,
+                    previous_sha256=previous_sha256, job_id=self.job_id, recipe_sha256=self.recipe_sha256,
                 )
                 written.append(str(path))
         files = self.catalog.files(dataset)

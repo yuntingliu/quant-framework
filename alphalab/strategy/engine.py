@@ -12,6 +12,7 @@ import pandas as pd
 
 from alphalab.analytics.factor_evidence import factor_research_report
 from alphalab.dataio import DataEngine, MissingDataError
+from alphalab.dataio.instrument_history import InstrumentHistory
 from alphalab.strategy.config import ExecutionSpec
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkExecutionSession
@@ -54,6 +55,10 @@ class PreparedRunData:
     daily_factors: pd.DataFrame
     index_components: pd.DataFrame
     all_symbols: tuple[str, ...]
+    instrument_history: InstrumentHistory | None = None
+
+    def instruments_at(self, as_of: pd.Timestamp) -> pd.DataFrame:
+        return self.instrument_history.at(as_of) if self.instrument_history is not None else self.instruments
 
 
 def preview_strategy(
@@ -76,7 +81,7 @@ def preview_strategy(
         as_of - pd.Timedelta(max(lookback * 2, 365), unit="D"),
         as_of,
     )
-    available = _available_symbols(prepared.instruments, as_of, _rows_on(prepared.bars, as_of))
+    available = _available_symbols(prepared.instruments_at(as_of), as_of, _rows_on(prepared.bars, as_of))
     payload = _static_payload(prepared)
     with SdkExecutionSession(package["source"], timeout_seconds=20.0) as session:
         session.configure(payload)
@@ -124,7 +129,7 @@ def evaluate_factor_snapshot(
         as_of - pd.Timedelta(max(lookback * 2, 365), unit="D"),
         as_of,
     )
-    available = _available_symbols(prepared.instruments, as_of, _rows_on(prepared.bars, as_of))
+    available = _available_symbols(prepared.instruments_at(as_of), as_of, _rows_on(prepared.bars, as_of))
     with SdkExecutionSession(package["source"], timeout_seconds=20.0) as session:
         session.configure(_static_payload(prepared))
         result = session.execute(
@@ -188,7 +193,7 @@ def evaluate_factor_history(
                     "event": "session_close",
                     "as_of": as_of,
                     "available_symbols": _available_symbols(
-                        prepared.instruments, as_of, _rows_on(prepared.bars, as_of)
+                        prepared.instruments_at(as_of), as_of, _rows_on(prepared.bars, as_of)
                     ),
                     "factor_id": factor_id,
                     "parameters": dict(parameters or {}),
@@ -258,7 +263,7 @@ def evaluate_factor_research(
                     "event": "session_close",
                     "as_of": as_of,
                     "available_symbols": _available_symbols(
-                        prepared.instruments, as_of, _rows_on(prepared.bars, as_of)
+                        prepared.instruments_at(as_of), as_of, _rows_on(prepared.bars, as_of)
                     ),
                     "factor_id": factor_id,
                     "parameters": dict(parameters or {}),
@@ -303,10 +308,13 @@ def run_strategy_backtest(
     revision: int | None = None,
     seed: int = 0,
     execution_data_policy: str = "strict",
+    expected_package: Mapping[str, Any] | None = None,
 ) -> StrategyBacktestResult:
     if execution_data_policy not in {"strict", "illustrative"}:
         raise ValueError("execution_data_policy must be strict or illustrative")
     project, package = _project_package(repository, project_id, revision)
+    if expected_package is not None and package != expected_package:
+        raise ValueError("Strategy package changed before replay execution")
     start, end = pd.Timestamp(start_date), pd.Timestamp(end_date)
     if start >= end:
         raise ValueError("start_date must be before end_date")
@@ -400,7 +408,7 @@ def run_strategy_backtest(
         session.configure(_static_payload(prepared))
         for session_index, current_date in enumerate(sessions):
             rows = bars_by_date.get(current_date, pd.DataFrame())
-            available = _available_symbols(prepared.instruments, current_date, rows)
+            available = _available_symbols(prepared.instruments_at(current_date), current_date, rows)
 
             delisted = _settle_delisted_positions(
                 asset_values,
@@ -748,25 +756,34 @@ def _prepare_data(
         raise MissingDataError("point-in-time instrument snapshots are required")
     instruments = instruments.copy()
     instruments["symbol"] = instruments["symbol"].astype(str).str.upper()
-    listed_field = next(
-        (name for name in ("listed_date", "list_date") if name in instruments), None
-    )
-    delisted_field = next(
-        (name for name in ("de_listed_date", "delisted_date") if name in instruments),
-        None,
-    )
-    if listed_field is not None:
-        listed = pd.to_datetime(instruments[listed_field], errors="coerce")
-        instruments = instruments.loc[listed.isna() | listed.le(end)].copy()
-    if delisted_field is not None:
-        delisted = pd.to_datetime(instruments[delisted_field], errors="coerce")
-        instruments = instruments.loc[delisted.isna() | delisted.gt(start)].copy()
-    if instruments.empty:
-        raise MissingDataError("no instruments overlap the selected research range")
-    if "snapshot_date" in instruments:
-        instruments["source_snapshot_date"] = instruments["snapshot_date"]
-    instruments["snapshot_date"] = pd.Timestamp(start).normalize()
-    instruments = instruments.drop_duplicates("symbol", keep="last").reset_index(drop=True)
+    instrument_history = None
+    if getattr(engine, "strict_instrument_asof", False):
+        if "snapshot_date" not in instruments:
+            raise MissingDataError("frozen instrument data has no observation dates")
+        instruments = instruments.loc[instruments["snapshot_date"].le(end)].copy()
+        if instruments.empty:
+            raise MissingDataError("no frozen instrument observations on or before the end date")
+        instrument_history = InstrumentHistory(instruments)
+    else:
+        listed_field = next(
+            (name for name in ("listed_date", "list_date") if name in instruments), None
+        )
+        delisted_field = next(
+            (name for name in ("de_listed_date", "delisted_date") if name in instruments),
+            None,
+        )
+        if listed_field is not None:
+            listed = pd.to_datetime(instruments[listed_field], errors="coerce")
+            instruments = instruments.loc[listed.isna() | listed.le(end)].copy()
+        if delisted_field is not None:
+            delisted = pd.to_datetime(instruments[delisted_field], errors="coerce")
+            instruments = instruments.loc[delisted.isna() | delisted.gt(start)].copy()
+        if instruments.empty:
+            raise MissingDataError("no instruments overlap the selected research range")
+        if "snapshot_date" in instruments:
+            instruments["source_snapshot_date"] = instruments["snapshot_date"]
+        instruments["snapshot_date"] = pd.Timestamp(start).normalize()
+        instruments = instruments.drop_duplicates("symbol", keep="last").reset_index(drop=True)
     symbols = tuple(sorted(instruments["symbol"].dropna().unique()))
     declared_bar_fields = list(
         dict.fromkeys(
@@ -934,6 +951,7 @@ def _prepare_data(
         daily_factors=daily_factors,
         index_components=index_components,
         all_symbols=symbols,
+        instrument_history=instrument_history,
     )
 
 
@@ -941,7 +959,8 @@ def _static_payload(prepared: PreparedRunData) -> dict[str, Any]:
     return {
         "sessions": prepared.sessions,
         "bars": prepared.bars,
-        "instruments": prepared.instruments,
+        "instruments": prepared.instruments if prepared.instrument_history is None else None,
+        "instrument_history": prepared.instrument_history,
         "fundamentals": prepared.fundamentals,
         "daily_factors": prepared.daily_factors,
         "index_components": prepared.index_components,
@@ -995,7 +1014,6 @@ def _available_symbols(
         frame = frame.loc[snapshot.notna() & snapshot.le(as_of)]
         if frame.empty:
             return []
-        frame = frame.loc[snapshot.loc[frame.index].eq(snapshot.loc[frame.index].max())]
     for field in ("listed_date", "list_date"):
         if field in frame:
             listed = frame[field]
@@ -1817,10 +1835,10 @@ def _settle_delisted_positions(
     )
     if delisted_field is None:
         return []
-    frame = instruments.loc[
-        instruments["symbol"].astype(str).str.upper().isin(held),
-        ["symbol", delisted_field],
-    ].copy()
+    frame = instruments.loc[instruments["symbol"].astype(str).str.upper().isin(held)]
+    if "snapshot_date" in frame:
+        frame = frame.loc[frame["snapshot_date"].le(as_of)].sort_values("snapshot_date", kind="stable")
+        frame = frame.drop_duplicates("symbol", keep="last")
     delisted = pd.to_datetime(frame[delisted_field], errors="coerce")
     affected = sorted(
         frame.loc[delisted.notna() & delisted.le(pd.Timestamp(as_of)), "symbol"]

@@ -139,7 +139,9 @@ class ValidationRepository:
 
     def get_package(self, project_id: str, revision: int | None = None) -> dict[str, Any]:
         current = self.get_or_create(project_id)
-        selected = int(revision or current["current_revision"])
+        return self.get_saved_package(project_id, int(revision or current["current_revision"]))
+
+    def get_saved_package(self, project_id: str, selected: int) -> dict[str, Any]:
         row = self._conn.execute(
             """SELECT * FROM validation_source_packages
                WHERE project_id = ? AND revision = ?""",

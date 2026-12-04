@@ -1,11 +1,42 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import test from 'node:test'
+import { createGzip } from 'node:zlib'
 
 const require = createRequire(import.meta.url)
+
+test('desktop packaging and node-gyp can create and extract header archives', async (t) => {
+  const builderTar = createRequire(require.resolve('app-builder-lib'))('tar')
+  const gypTar = createRequire(require.resolve('node-gyp'))('tar')
+  const dir = await mkdtemp(path.join(tmpdir(), 'alphalab-tar-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const source = path.join(dir, 'source')
+  const unpacked = path.join(dir, 'unpacked')
+  const localHeaders = path.join(dir, 'local-headers')
+  const headers = path.join(dir, 'headers')
+  const file = path.join(dir, 'headers.tar')
+  for (const destination of [source, unpacked, localHeaders, headers]) await mkdir(destination)
+  await writeFile(path.join(source, 'node.h'), 'header')
+  await writeFile(path.join(source, 'notes.txt'), 'notes')
+  await builderTar.create({ cwd: source, file, prefix: 'node', portable: true }, ['.'])
+  await builderTar.extract({ file, cwd: unpacked, strip: 1 })
+  assert.equal(await readFile(path.join(unpacked, 'notes.txt'), 'utf8'), 'notes')
+
+  const options = {
+    strip: 1, filter: (name: string) => name.endsWith('.h'),
+    onwarn: (code: string, message: string) => assert.fail(`${code}: ${message}`),
+  }
+  await gypTar.extract({ ...options, cwd: localHeaders, file })
+  assert.deepEqual(await readdir(localHeaders), ['node.h'])
+  await pipeline(createReadStream(file), createGzip(), gypTar.extract({ ...options, cwd: headers }))
+  assert.deepEqual(await readdir(headers), ['node.h'])
+  assert.equal(await readFile(path.join(headers, 'node.h'), 'utf8'), 'header')
+})
 
 test('patched matcher supports legacy CommonJS and modern ESM consumers', async () => {
   const legacy = require('minimatch')
