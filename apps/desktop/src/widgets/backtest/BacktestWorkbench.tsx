@@ -1,3 +1,4 @@
+import { SourceReviewWorkspace } from "@/components/shared/SourceReviewWorkspace"
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { CheckCircle2, Code2, Database, History, Play, RefreshCw, Save, ShieldCheck } from "lucide-react"
 
@@ -20,6 +21,7 @@ import {
 } from "@/lib/api"
 import { Widget } from "@/widgets/Widget"
 import { BacktestCompareWidget } from "./BacktestCompare"
+import { SnapshotEvidence } from "./SnapshotEvidence"
 
 interface ProfileFields { start_date: string; end_date: string }
 interface ValidationParameter {
@@ -60,6 +62,16 @@ const PARAMETER_LABELS: Record<string, string> = {
   newey_west_lags: "Newey-West 滞后阶数",
 }
 
+function jobGroupId(job: BacktestJob) {
+  return job.request.batch_id ?? job.id
+}
+
+function projectRunHistory(projectId: string, selectedId: string | null, limit = 50) {
+  const params = new URLSearchParams({ project_id: projectId, limit: String(limit) })
+  if (selectedId) params.set("include_id", selectedId)
+  return api.get<BacktestRecord[]>(`/backtests?${params}`)
+}
+
 function parameterKey(entrypointId: string, parameter: string) {
   return `${entrypointId}.${parameter}`
 }
@@ -97,11 +109,13 @@ export function ValidationWorkbenchWidget() {
   const [validationParameters, setValidationParameters] = useState<Record<string, unknown>>({})
   const [startDate, setStartDate] = useState("")
   const [endDate, setEndDate] = useState("")
+  const [snapshotInput, setSnapshotInput] = useState("")
   const [profileBounds, setProfileBounds] = useState<ProfileFields | null>(null)
+  const [profileError, setProfileError] = useState("")
   const [configPaneWidth, setConfigPaneWidth] = useState(34)
   const [jobs, setJobs] = useState<BacktestJob[]>([])
   const [selectedStrategies, setSelectedStrategies] = useState<string[]>([])
-  const [batchId, setBatchId] = useState<string | null>(null)
+  const [groupId, setGroupId] = useState<string | null>(null)
   const [comparisonIds, setComparisonIds] = useState<string[]>([])
   const [runs, setRuns] = useState<BacktestRecord[]>([])
   const [analysis, setAnalysis] = useState<BacktestAnalysis | null>(null)
@@ -110,11 +124,14 @@ export function ValidationWorkbenchWidget() {
   const [robustness, setRobustness] = useState<BacktestRobustness | null>(null)
   const [frozenValidation, setFrozenValidation] = useState<BacktestValidation | null>(null)
   const [busy, setBusy] = useState(false)
+  const [restoreRefreshFailed, setRestoreRefreshFailed] = useState(false)
   const [loadingResult, setLoadingResult] = useState(false)
   const [error, setError] = useState("")
   const authoringSplit = useRef<HTMLDivElement>(null)
   const resultsSection = useRef<HTMLElement>(null)
   const projectId = project?.id
+  const currentProjectId = useRef(projectId)
+  currentProjectId.current = projectId
   const projectProfile = project?.profile
   const selectedBacktestRef = useRef(selectedBacktest)
   const strategySelectionRef = useRef(project?.strategy_id ?? "main")
@@ -124,35 +141,41 @@ export function ValidationWorkbenchWidget() {
 
   useEffect(() => {
     let current = true
-    setValidation(null); setSource(""); setValidationParameters({})
+    setValidation(null); setSource(""); setValidationParameters({}); setRestoreRefreshFailed(false)
     setAnalysis(null); setSignals(null); setAttribution(null); setRobustness(null); setFrozenValidation(null)
-    setRuns([]); setJobs([]); setBatchId(null); setComparisonIds([]); setError("")
+    setRuns([]); setJobs([]); setGroupId(null); setComparisonIds([]); setError("")
     setSelectedStrategies([strategySelectionRef.current])
-    setProfileBounds(null); setStartDate(""); setEndDate("")
+    setProfileBounds(null); setProfileError(""); setStartDate(""); setEndDate(""); setSnapshotInput("")
     if (!projectId || !projectProfile) return
+    void api.get<ProfileFields>(`/strategy/fields?profile=${projectProfile}`).then((profile) => {
+      if (!current) return
+      setProfileBounds(profile)
+      setStartDate((value) => value || profile.start_date)
+      setEndDate((value) => value || profile.end_date)
+    }).catch((reason: Error) => { if (current) setProfileError(reason.message) })
+    const requestedRun = selectedBacktestRef.current
     void Promise.all([
       api.get<ValidationWorkspace>(`/validation/projects/${projectId}`),
-      api.get<ProfileFields>(`/strategy/fields?profile=${projectProfile}`),
-      api.get<BacktestRecord[]>("/backtests?limit=50"),
+      projectRunHistory(projectId, requestedRun),
       api.get<BacktestJob[]>("/backtests/jobs?limit=100"),
-    ]).then(([validationWorkspace, profile, runRows, jobRows]) => {
+    ]).then(([validationWorkspace, runRows, jobRows]) => {
       if (!current) return
       const projectRuns = runRows.filter((item) => (item.project_id || item.strategy_id) === projectId)
       setValidation(validationWorkspace)
       setSource(validationWorkspace.source)
       setValidationParameters(parameterValues(validationWorkspace))
-      setProfileBounds(profile)
-      setStartDate(profile.start_date); setEndDate(profile.end_date)
-      setRuns(projectRuns); setJobs(jobRows.filter((item) => item.request.project_id === projectId))
-      const active = jobRows.find((item) => item.request?.project_id === projectId && (item.status === "queued" || item.status === "running"))
-      const batch = active?.request.batch_id ?? jobRows.find((item) => item.request.project_id === projectId && item.request.batch_id)?.request.batch_id
-      setBatchId(batch ?? null)
-      if (batch) {
-        const batchJobs = jobRows.filter((item) => item.request.batch_id === batch)
-        if (active) setSelectedStrategies(batchJobs.map((item) => item.request.strategy_id ?? "main"))
-        setComparisonIds(batchJobs.flatMap((item) => item.status === "succeeded" && item.result_id ? [item.result_id] : []))
+      const projectJobs = jobRows.filter((job) => job.request.project_id === projectId)
+      setRuns(projectRuns); setJobs(projectJobs)
+      const active = projectJobs.find((job) => job.status === "queued" || job.status === "running")
+      const latest = active ?? projectJobs[0]
+      if (latest) {
+        const group = jobGroupId(latest)
+        const groupJobs = projectJobs.filter((job) => jobGroupId(job) === group)
+        setGroupId(group)
+        if (active?.request.batch_id) setSelectedStrategies(groupJobs.map((item) => item.request.strategy_id ?? "main"))
+        setComparisonIds(groupJobs.flatMap((item) => item.status === "succeeded" && item.result_id ? [item.result_id] : []))
       }
-      if (!projectRuns.some((item) => item.id === selectedBacktestRef.current)) {
+      if (requestedRun === selectedBacktestRef.current && !projectRuns.some((item) => item.id === requestedRun)) {
         setSelectedBacktest(projectRuns[0]?.id ?? null)
       }
     }).catch((reason: Error) => { if (current) setError(reason.message) })
@@ -161,7 +184,7 @@ export function ValidationWorkbenchWidget() {
 
   const activeJobs = jobs.filter((job) => job.status === "queued" || job.status === "running")
   const hasActiveJobs = activeJobs.length > 0
-  const visibleJobs = jobs.filter((job) => batchId ? job.request.batch_id === batchId : ["queued", "running"].includes(job.status))
+  const visibleJobs = jobs.filter((job) => jobGroupId(job) === groupId)
   const completedJobs = visibleJobs.filter((job) => job.status === "succeeded")
   useEffect(() => {
     if (!hasActiveJobs || !projectId) return
@@ -174,11 +197,11 @@ export function ValidationWorkbenchWidget() {
         const rows = await api.get<BacktestJob[]>("/backtests/jobs?limit=100")
         if (!current) return
         const projectJobs = rows.filter((job) => job.request.project_id === projectId)
-        const completedRuns = await api.get<BacktestRecord[]>("/backtests?limit=100")
+        const completedRuns = await projectRunHistory(projectId, selectedBacktestRef.current, 100)
         if (!current) return
         setJobs(projectJobs)
         setRuns(completedRuns.filter((run) => (run.project_id || run.strategy_id) === projectId))
-        const batch = batchId ? projectJobs.filter((job) => job.request.batch_id === batchId) : projectJobs
+        const batch = projectJobs.filter((job) => jobGroupId(job) === groupId)
         if (batch.length && batch.every((job) => !["queued", "running"].includes(job.status))) {
           const ids = batch.filter((job) => job.status === "succeeded" && job.result_id).map((job) => job.result_id!)
           const failures = batch.filter((job) => job.status !== "succeeded")
@@ -193,9 +216,22 @@ export function ValidationWorkbenchWidget() {
     }
     const timer = window.setInterval(() => { void reconcile() }, 1500)
     return () => { current = false; window.clearInterval(timer) }
-  }, [hasActiveJobs, projectId, batchId, setSelectedBacktest])
+  }, [hasActiveJobs, projectId, groupId, setSelectedBacktest])
 
   const currentRunId = runs.find((run) => run.id === selectedBacktest && (run.project_id || run.strategy_id) === projectId)?.id
+  const loadedOwner = validation?.project_id
+  useEffect(() => {
+    // A previously mounted workbench can receive a report link older than its loaded history.
+    if (!projectId || loadedOwner !== projectId || !selectedBacktest || currentRunId) return
+    let current = true
+    void projectRunHistory(projectId, selectedBacktest).then(records => {
+      if (!current) return
+      if (records.some(run => run.id === selectedBacktest)) setRuns(records)
+      else setError("当前项目中找不到所选回测。")
+    }).catch((reason: Error) => { if (current) setError(reason.message) })
+    return () => { current = false }
+  }, [projectId, loadedOwner, selectedBacktest, currentRunId])
+
   useEffect(() => {
     setAnalysis(null); setSignals(null); setAttribution(null); setRobustness(null); setFrozenValidation(null)
     if (!currentRunId) {
@@ -235,7 +271,7 @@ export function ValidationWorkbenchWidget() {
       }]
     })) ?? [], [validation, validationParameters])
   const visualDirty = visualEdits.length > 0
-  const hasUnsavedChanges = Boolean(project?.dirty || localDirty || visualDirty)
+  const hasUnsavedChanges = Boolean(project?.dirty || localDirty || visualDirty || restoreRefreshFailed)
   const equityData = useMemo(() => analysis?.dates.map((date, index) => ({
     date,
     strategy: analysis.equity_curve[index] ?? 1,
@@ -247,8 +283,11 @@ export function ValidationWorkbenchWidget() {
     strategy: analysis.drawdown[index] ?? 0,
     benchmark: analysis.benchmark_drawdown[index] ?? 0,
   })) ?? [], [analysis])
+  const snapshotId = projectProfile === "runtime" ? snapshotInput.trim() : ""
+  const invalidSnapshotId = snapshotId !== "" && !/^[0-9a-f]{64}$/.test(snapshotId)
   const invalidRange = Boolean(startDate && endDate && startDate >= endDate)
-  const workspaceReady = !sdk.loading && validation?.project_id === projectId && Boolean(startDate && endDate)
+  const dateBounds = snapshotId ? null : profileBounds
+  const workspaceReady = !sdk.loading && validation?.project_id === projectId && Boolean(startDate && endDate && (profileBounds || snapshotId))
 
   function beginResize(event: ReactPointerEvent<HTMLButtonElement>) {
     const container = authoringSplit.current
@@ -268,7 +307,7 @@ export function ValidationWorkbenchWidget() {
   }
 
   async function runBacktest() {
-    if (!project || !workspaceReady || hasUnsavedChanges || invalidRange || !selectedStrategies.length) return
+    if (!project || !workspaceReady || hasUnsavedChanges || invalidRange || invalidSnapshotId || !selectedStrategies.length) return
     if (!await confirm({
       title: "运行完整事件回测",
       description: `运行“${project.name}”中选中的 ${selectedStrategies.length} 个策略，共用当前日期区间和验证代码。将调用受信任的本机 Python；它不是安全沙箱。`,
@@ -279,10 +318,43 @@ export function ValidationWorkbenchWidget() {
       const batch = await api.post<{ batch_id: string; jobs: BacktestJob[] }>("/backtests/batches", {
         project_id: project.id, strategy_ids: selectedStrategies, profile: project.profile,
         start_date: startDate, end_date: endDate, confirm_python_execution: true,
+        data_manifest_id: snapshotId || undefined,
       })
-      setBatchId(batch.batch_id)
+      setGroupId(batch.batch_id)
       setComparisonIds([])
       setJobs((current) => [...batch.jobs, ...current.filter((item) => !batch.jobs.some((job) => job.id === item.id))])
+    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    finally { setBusy(false) }
+  }
+
+  async function refreshValidationWorkspace() {
+    if (!project) return
+    const owner = project.id
+    const updated = await api.get<ValidationWorkspace>(`/validation/projects/${owner}`)
+    if (currentProjectId.current !== owner) return
+    setValidation(updated)
+    setSource(updated.source)
+    setValidationParameters(parameterValues(updated))
+  }
+
+  const provenance = analysis && analysis.id === currentRunId ? analysis.provenance : undefined
+  const replayRun = provenance?.data?.kind === "data_snapshot" && provenance.data_manifest_id ? analysis : null
+
+  async function replayBacktest() {
+    if (!replayRun || busy || hasActiveJobs) return
+    if (!await confirm({
+      title: "复现历史回测",
+      description: `将使用 ${replayRun.start_date} 至 ${replayRun.end_date} 这次回测保存的数据快照、策略和验证代码，在本机执行 Python 并生成新的回测结果。请确认信任这些代码。`,
+      confirmText: "确认复现",
+    })) return
+    setBusy(true); setError("")
+    try {
+      const job = await api.post<BacktestJob>(`/backtests/${encodeURIComponent(replayRun.id)}/replay`, {
+        confirm_python_execution: true,
+      })
+      setGroupId(job.id)
+      setComparisonIds([])
+      setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)])
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setBusy(false) }
   }
@@ -344,6 +416,15 @@ export function ValidationWorkbenchWidget() {
   if (!project) return <Widget title="验证与回测" loading={sdk.loading} error={sdk.error}><span /></Widget>
   return (
     <Widget headerless className="validation-workbench-widget">
+      <SourceReviewWorkspace projectId={project.id} projectName={project.name} strategyId={project.strategy_id}
+        kind="validation" version={validation?.source_sha256} dirty={hasUnsavedChanges || busy}
+        restore={validation?.editable ? { kind: "validation", blocked: hasUnsavedChanges || busy,
+          refresh: refreshValidationWorkspace,
+          onRefreshError: (message) => {
+            setRestoreRefreshFailed(true)
+            setError(`恢复已提交，但工作台刷新失败：${message}。刷新前禁止保存或运行回测。`)
+          },
+          onRefreshSuccess: () => { setRestoreRefreshFailed(false); setError("") } } : undefined}>
       <section className="backtest-authoring">
         <div
           ref={authoringSplit}
@@ -367,9 +448,16 @@ export function ValidationWorkbenchWidget() {
               <div className="backtest-setup-card">
                 <div className="backtest-setup-card-heading"><strong>回测样本</strong></div>
                 <div className="backtest-run-controls">
-                  <label><span>开始日期</span><input type="date" min={profileBounds?.start_date} max={profileBounds?.end_date} value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
-                  <label><span>结束日期</span><input type="date" min={profileBounds?.start_date} max={profileBounds?.end_date} value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
+                  <label><span>开始日期</span><input type="date" min={dateBounds?.start_date} max={dateBounds?.end_date} value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
+                  <label><span>结束日期</span><input type="date" min={dateBounds?.start_date} max={dateBounds?.end_date} value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
+                  {projectProfile === "runtime" && <label className="col-span-full">
+                    <span>数据快照 ID（可选）</span>
+                    <input type="text" value={snapshotInput} placeholder="留空使用当前数据" spellCheck={false}
+                      aria-invalid={invalidSnapshotId} onChange={(event) => setSnapshotInput(event.target.value)} />
+                    {invalidSnapshotId && <small className="text-destructive">请输入 64 位小写十六进制快照 ID</small>}
+                  </label>}
                 </div>
+                {profileError && !snapshotId && <p className="backtest-selection-hint">{profileError}</p>}
               </div>
               {validation?.inspection.entrypoints.map((entrypoint) => entrypoint.parameters.some((parameter) => parameter.editable) ? (
                 <div className="backtest-setup-card" key={entrypoint.id}>
@@ -407,7 +495,7 @@ export function ValidationWorkbenchWidget() {
             </div>
             <footer className="backtest-run-footer">
               {invalidRange || hasUnsavedChanges ? <span className="warning">{invalidRange ? "开始日期必须早于结束日期" : project.dirty ? "请先保存策略修改" : visualDirty ? "请先应用验证参数" : "请先保存右侧 Python"}</span> : <span />}
-              <div className="backtest-run-actions"><button className="primary-command" type="button" disabled={busy || !workspaceReady || hasActiveJobs || !selectedStrategies.length || hasUnsavedChanges || invalidRange} onClick={() => void runBacktest()}>{hasActiveJobs ? <RefreshCw className="animate-spin" /> : <Play />}{hasActiveJobs ? "回测运行中" : selectedStrategies.length > 1 ? `回测并对比（${selectedStrategies.length}）` : "运行回测"}</button></div>
+              <div className="backtest-run-actions"><button className="primary-command" type="button" disabled={busy || !workspaceReady || hasActiveJobs || !selectedStrategies.length || hasUnsavedChanges || invalidRange || invalidSnapshotId} onClick={() => void runBacktest()}>{hasActiveJobs ? <RefreshCw className="animate-spin" /> : <Play />}{hasActiveJobs ? "回测运行中" : selectedStrategies.length > 1 ? `回测并对比（${selectedStrategies.length}）` : "运行回测"}</button></div>
             </footer>
           </section>
 
@@ -466,7 +554,15 @@ export function ValidationWorkbenchWidget() {
       <section className="backtest-result-identity">
         <div className="backtest-result-title"><strong>回测结果</strong><span>{analysis ? `${analysis.start_date} — ${analysis.end_date}` : "选择历史 Run 或运行一次回测"}</span></div>
         {analysis?.strategy_snapshot ? <div className="backtest-snapshot-summary"><Database size={13} /><span>运行时策略 · {analysis.strategy_snapshot.factors.length} 个因子</span></div> : null}
+        {replayRun ? <Button type="button" variant="outline" size="sm" disabled={busy || hasActiveJobs} onClick={() => void replayBacktest()}><History />复现此回测</Button> : null}
         <select aria-label="选择历史回测" value={selectedBacktest ?? ""} onChange={(event) => setSelectedBacktest(event.target.value || null)}><option value="">选择历史 Run</option>{runs.map((run) => <option key={run.id} value={run.id}>{run.strategy_name || run.strategy_id} · {run.start_date}–{run.end_date} · {percent(run.total_return)} · {run.run_at.slice(0, 10)}</option>)}</select>
+        {provenance?.data_manifest_id && <div className="col-span-full flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>数据快照 <code className="select-all break-all">{provenance.data_manifest_id}</code></span>
+          {provenance.replay_of && <span>复现来源 <code className="select-all break-all">{provenance.replay_of}</code></span>}
+          {typeof provenance.replay_runtime?.same_code === "boolean" && <span>代码指纹{provenance.replay_runtime.same_code ? "一致" : "有变化"}</span>}
+          {typeof provenance.replay_runtime?.same_environment === "boolean" && <span>环境指纹{provenance.replay_runtime.same_environment ? "一致" : "有变化"}</span>}
+        </div>}
+        {provenance?.data_manifest_id && <SnapshotEvidence key={currentRunId} provenance={provenance} />}
       </section>
 
       <div className="workbench-tabs" role="tablist" aria-label="验证结果视图">
@@ -521,11 +617,12 @@ export function ValidationWorkbenchWidget() {
       {tab === "compare" ? <BacktestCompareWidget embedded projectId={project.id} initialIds={comparisonIds} /> : null}
 
       {tab === "history" ? <div className="workbench-body">
-        <div className="backtest-section-heading"><div><strong><History size={15} /> 历史 Run</strong><span>每条记录都保留当时的策略代码和运行输入。</span></div><Button size="sm" variant="outline" onClick={() => void api.get<BacktestRecord[]>("/backtests?limit=50").then((rows) => setRuns(rows.filter((item) => (item.project_id || item.strategy_id) === project.id)))}><RefreshCw />刷新</Button></div>
+        <div className="backtest-section-heading"><div><strong><History size={15} /> 历史 Run</strong><span>每条记录都保留当时的策略代码和运行输入。</span></div><Button size="sm" variant="outline" onClick={() => void projectRunHistory(project.id, selectedBacktest).then(setRuns)}><RefreshCw />刷新</Button></div>
         <div className="editor-list">{runs.map((run) => <button key={run.id} type="button" className={selectedBacktest === run.id ? "active" : ""} onClick={() => { setSelectedBacktest(run.id); setTab("performance") }}><strong>{run.strategy_name || run.strategy_id} · {run.start_date} → {run.end_date}</strong><small>{run.run_at.slice(0, 16).replace("T", " ")} · {run.profile}</small><em>{percent(run.total_return)} · Sharpe {number(run.sharpe)}</em></button>)}</div>
         {!runs.length ? <div className="analytics-empty">当前项目尚无历史回测。</div> : null}
       </div> : null}
       </section>
+      </SourceReviewWorkspace>
     </Widget>
   )
 }

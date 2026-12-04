@@ -14,6 +14,7 @@ from alphalab.analytics.inference import (
 )
 from alphalab.analytics.metrics import PerformanceMetrics
 from alphalab.dataio import DataEngine
+from alphalab.dataio.instrument_history import InstrumentHistory
 from alphalab.strategy.config import StrategyConfig
 
 
@@ -85,7 +86,8 @@ def equal_weight_benchmark(
     instruments = (
         master_loader() if callable(master_loader) else engine.get_instruments(None)
     )
-    if not instruments.empty and "symbol" in instruments:
+    history = InstrumentHistory(instruments) if getattr(engine, "strict_instrument_asof", False) else None
+    if history is None and not instruments.empty and "symbol" in instruments:
         instruments = instruments.copy()
         instruments["symbol"] = instruments["symbol"].astype(str).str.upper()
         instruments = instruments.loc[
@@ -95,7 +97,10 @@ def equal_weight_benchmark(
     values: dict[pd.Timestamp, float] = {}
     for index, (signal_date, entry_date) in enumerate(schedule[:-1]):
         _, exit_date = schedule[index + 1]
-        eligible_symbols = _eligible_benchmark_symbols(instruments, signal_date, symbols)
+        if history is None:
+            eligible_symbols = _eligible_benchmark_symbols(instruments, signal_date, symbols)
+        else:
+            eligible_symbols = _eligible_benchmark_symbols(history.at(signal_date), signal_date, [])
         entry_values = pd.to_numeric(prices.loc[entry_date], errors="coerce")
         exit_values = pd.to_numeric(prices.loc[exit_date], errors="coerce")
         valid = (

@@ -6,7 +6,7 @@ import inspect
 import logging
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from threading import Event, Lock
@@ -18,11 +18,14 @@ import pandas as pd
 from alphalab.dataio import DataLoadError, MissingDataError
 from alphalab.dataio.runtime import RuntimeStore
 from alphalab.store import ResultStore
+from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from apps.api.services import strategy_service, validation_service
+from apps.api.services.backtest_replay import frozen_request
 from apps.api.services.result_service import (
     build_backtest_summary,
     get_backtest_summary,
+    read_backtest,
 )
 
 BacktestRunner = Callable[..., dict]
@@ -250,17 +253,21 @@ class BacktestJobManager:
         finally:
             lock_context.__exit__(None, None, None)
 
+    def _reconcile_rejected_trial(self, store: ResultStore, job_id: str, request: dict) -> None:
+        job = store.get_backtest_job(job_id)
+        if job is None or job["status"] not in {"queued", "running"}:
+            return
+        # The exclusive job lock is held. A running row here has no live worker.
+        record = read_backtest(store, job_id) if job["status"] == "running" else None
+        summary = build_backtest_summary(record) if record is not None else None
+        with closing(StrategyRepository(store.path)) as repository:
+            repository.advance_experiment(request["batch_id"], orphaned_job_id=job_id, recovered_result=summary)
+
     def _run_owned(self, job_id: str, request: dict) -> None:
         with self._store() as store:
-            current = store.get_backtest_job(job_id)
-        if current is None or current["status"] in {"succeeded", "failed", "interrupted"}:
-            return
-        with self._store() as store:
-            store.update_backtest_job(
-                job_id,
-                status="running",
-                message="Running complete strategy backtest",
-            )
+            if not store.claim_backtest_job(job_id):
+                self._reconcile_rejected_trial(store, job_id, request)
+                return
         try:
             arguments = (
                 request["project_id"],
@@ -275,7 +282,8 @@ class BacktestJobManager:
                 keyword_arguments["validation_revision"] = request.get("validation_revision")
             if "backtest_id" in parameters:
                 keyword_arguments["backtest_id"] = job_id
-            for key in ("strategy_id", "strategy_name", "settings", "batch_id"):
+            for key in ("strategy_id", "strategy_name", "settings", "batch_id", "data_manifest_id", "recipe_version",
+                        "replay_of", "replay_pins", "experiment_source_pins"):
                 if key in parameters and key in request:
                     keyword_arguments[key] = request[key]
             if keyword_arguments:
@@ -351,11 +359,34 @@ def _prepare_backtest_request(request: dict, project: dict | None = None, valida
         "strategy_name": next((row["name"] for row in project.get("strategies", []) if row["id"] == selected), selected),
         "settings": dict(project.get("settings") or {}),
     }
+    if request.get("data_manifest_id"):
+        from alphalab import SnapshotStore
+
+        identity = request["data_manifest_id"]
+        SnapshotStore().manifest(identity)
+        normalized["data_manifest_id"] = identity
+        normalized["recipe_version"] = strategy_service.operations_store().get_recipe_draft(project_id)
     return normalized
 
 
 def submit_backtest_job(request: dict) -> dict:
     return manager().submit(_prepare_backtest_request(request))
+
+
+def submit_backtest_replay(backtest_id: str) -> dict:
+    with closing(ResultStore()) as store:
+        record = store.get_backtest_record(backtest_id)
+    if record is None:
+        raise KeyError(backtest_id)
+    request = frozen_request(record, strategy_service.SnapshotStore())
+    try:
+        with closing(strategy_service._strategy_repository(request["strategy_id"])) as repo:
+            strategy_service.load_run_packages(
+                repo, request["project_id"], request["revision"], request["validation_revision"], request["replay_pins"],
+            )
+    except (KeyError, ValueError) as exc:
+        raise DataLoadError("A source revision required by this backtest is unavailable") from exc
+    return manager().submit(request)
 
 
 def submit_backtest_batch(request: dict) -> dict:

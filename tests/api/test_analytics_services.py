@@ -300,3 +300,20 @@ def test_sdk_robustness_uses_return_calendar_and_frozen_portfolio_parameters(mon
     assert report["return_periods_per_year"] == 252
     max_weight_check = next(item for item in report["checks"] if item["name"] == "max_weight")
     assert max_weight_check["passed"] is False
+
+
+def test_backtest_comparison_uses_manifest_ids_and_legacy_data_hashes(monkeypatch):
+    records = {
+        "first": {"data_manifest_id": "a" * 64, "data": {"kind": "data_snapshot"}},
+        "second": {"data_manifest_id": "b" * 64, "data": {"kind": "data_snapshot"}},
+        "replay": {"data_manifest_id": "a" * 64, "data": {"kind": "data_snapshot"}},
+        "legacy": {"data": {"kind": "runtime_partitions", "aggregate_sha256": "c" * 64}},
+    }
+
+    def analysis(identity):
+        return backtest_analytics_service.analyze_record({"id": identity, "provenance": records[identity]})
+
+    monkeypatch.setattr(backtest_analytics_service, "analyze_backtest", analysis)
+    assert analysis("legacy")["comparison_conditions"]["data_snapshot"] == "c" * 64
+    assert backtest_analytics_service.compare_backtests(["first", "second"])["warnings"]
+    assert not backtest_analytics_service.compare_backtests(["first", "replay"])["warnings"]

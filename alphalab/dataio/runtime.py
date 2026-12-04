@@ -8,7 +8,7 @@ import os
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS partitions (
     max_date TEXT,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS acquisition_recipes (
+    sha256 TEXT PRIMARY KEY,
+    source TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partition_publications (
+    path TEXT PRIMARY KEY,
+    dataset_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    publication_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sync_jobs (
     id TEXT PRIMARY KEY,
     source TEXT NOT NULL,
@@ -104,6 +114,20 @@ CREATE TABLE IF NOT EXISTS data_recipe_drafts (
     selected_template_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS data_recipe_history (
+    project_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    selected_template_id TEXT,
+    created_at TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK(origin IN ('migration_baseline', 'save')),
+    restored_from INTEGER,
+    previous_revision INTEGER,
+    request_id TEXT,
+    preview_token TEXT,
+    PRIMARY KEY (project_id, revision)
 );
 CREATE TABLE IF NOT EXISTS data_recipe_templates (
     id TEXT PRIMARY KEY,
@@ -184,6 +208,16 @@ def _safe_error(exc: BaseException) -> str:
     return text[:2000]
 
 
+def read_acquisition_recipe(connection: sqlite3.Connection, digest: str) -> str | None:
+    row = connection.execute("SELECT source FROM acquisition_recipes WHERE sha256=?", (digest,)).fetchone()
+    if row is None:
+        return None
+    source = row[0]
+    if not isinstance(source, str) or hashlib.sha256(source.encode("utf-8")).hexdigest() != digest:
+        raise DataLoadError(f"Retained acquisition recipe checksum mismatch: {digest}")
+    return source
+
+
 class OperationsStore:
     def __init__(self, root: str | Path | None = None):
         self.root = Path(root) if root is not None else RUNTIME_DIR
@@ -199,11 +233,42 @@ class OperationsStore:
                 connection.execute(
                     "ALTER TABLE data_recipe_drafts ADD COLUMN selected_template_id TEXT"
                 )
+            history_columns = {
+                str(row["name"])
+                for row in connection.execute("PRAGMA table_info(data_recipe_history)")
+            }
+            for name, kind in (
+                ("restored_from", "INTEGER"),
+                ("previous_revision", "INTEGER"),
+                ("request_id", "TEXT"),
+                ("preview_token", "TEXT"),
+            ):
+                if name not in history_columns:
+                    connection.execute(
+                        f"ALTER TABLE data_recipe_history ADD COLUMN {name} {kind}"
+                    )
+            connection.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS idx_recipe_restore_request
+                   ON data_recipe_history(project_id, request_id) WHERE request_id IS NOT NULL"""
+            )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(str(self.path), timeout=30)
-        connection.row_factory = sqlite3.Row
-        return connection
+            # Preserve only the draft that actually exists at migration time. Never
+            # invent older edit history or label this as acquisition provenance.
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """INSERT INTO data_recipe_history
+                   (project_id, revision, source, source_sha256, selected_template_id, created_at, origin)
+                   SELECT d.project_id, 1, d.source, d.source_sha256, d.selected_template_id, ?, 'migration_baseline'
+                   FROM data_recipe_drafts d
+                   WHERE NOT EXISTS (SELECT 1 FROM data_recipe_history h WHERE h.project_id=d.project_id)""",
+                (_now(),),
+            )
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        with closing(sqlite3.connect(str(self.path), timeout=30)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            yield connection
 
     def mark_interrupted(self) -> int:
         with self._connect() as connection:
@@ -337,6 +402,27 @@ class OperationsStore:
                 (job_id, dataset, checkpoint, _now()),
             )
 
+    def retain_acquisition_recipe(self, source: str) -> str:
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        with self._connect() as connection:
+            connection.execute("INSERT OR IGNORE INTO acquisition_recipes VALUES (?, ?)", (digest, source))
+        return digest
+
+    def acquisition_recipe(self, digest: str) -> str | None:
+        with self._connect() as connection:
+            return read_acquisition_recipe(connection, digest)
+
+    def partition_publications(self, dataset: str) -> dict:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT path, sha256, publication_json FROM partition_publications WHERE dataset_id=?",
+                (dataset,),
+            )
+            try:
+                return {(path, digest): json.loads(publication) for path, digest, publication in rows}
+            except (TypeError, ValueError) as exc:
+                raise DataLoadError(f"Unreadable acquisition records for {dataset}") from exc
+
     def record_partition(
         self,
         dataset: str,
@@ -345,8 +431,13 @@ class OperationsStore:
         *,
         min_date: str | None,
         max_date: str | None,
+        previous_sha256: str | None = None,
+        job_id: str | None = None,
+        recipe_sha256: str | None = None,
     ) -> None:
         relative = path.relative_to(self.root).as_posix()
+        digest = _sha256(path)
+        now = _now()
         with self._connect() as connection:
             connection.execute(
                 """INSERT INTO partitions
@@ -356,7 +447,28 @@ class OperationsStore:
                    rows=excluded.rows, sha256=excluded.sha256,
                    min_date=excluded.min_date, max_date=excluded.max_date,
                    updated_at=excluded.updated_at""",
-                (dataset, relative, rows, _sha256(path), min_date, max_date, _now()),
+                (dataset, relative, rows, digest, min_date, max_date, now),
+            )
+            prior = connection.execute(
+                "SELECT publication_json FROM partition_publications WHERE path=? AND sha256=?",
+                (relative, previous_sha256),
+            ).fetchone()
+            history = json.loads(prior[0]) if prior else {}
+            versions = set(history.get("recipe_versions", []))
+            if recipe_sha256:
+                versions.add(recipe_sha256)
+            publication = {
+                "status": "recorded", "written_at": now, "job_id": job_id,
+                "recipe_sha256": recipe_sha256, "recipe_versions": sorted(versions),
+                "merged": previous_sha256 is not None,
+                "includes_unattributed_writes": (
+                    recipe_sha256 is None
+                    or (previous_sha256 is not None and history.get("includes_unattributed_writes", True))
+                ),
+            }
+            connection.execute(
+                "INSERT OR REPLACE INTO partition_publications VALUES (?, ?, ?, ?)",
+                (relative, dataset, digest, json.dumps(publication)),
             )
             summary = connection.execute(
                 """SELECT COUNT(*) AS files, COALESCE(SUM(rows), 0) AS rows,
@@ -488,6 +600,7 @@ class OperationsStore:
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
         now = _now()
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             current = connection.execute(
                 "SELECT source_sha256, selected_template_id "
                 "FROM data_recipe_drafts WHERE project_id=?",
@@ -503,6 +616,18 @@ class OperationsStore:
                 selected = current["selected_template_id"] if current is not None else None
             else:
                 selected = str(selected_template_id).strip() if selected_template_id else None
+            latest = connection.execute(
+                "SELECT source_sha256, selected_template_id FROM data_recipe_history "
+                "WHERE project_id=? ORDER BY revision DESC LIMIT 1", (project,),
+            ).fetchone()
+            if latest is None or latest["source_sha256"] != digest or latest["selected_template_id"] != selected:
+                connection.execute(
+                    """INSERT INTO data_recipe_history
+                       (project_id, revision, source, source_sha256, selected_template_id, created_at, origin)
+                       VALUES (?, (SELECT COALESCE(MAX(revision), 0)+1 FROM data_recipe_history WHERE project_id=?),
+                               ?, ?, ?, ?, 'save')""",
+                    (project, project, source, digest, selected, now),
+                )
             connection.execute(
                 """INSERT INTO data_recipe_drafts
                    (project_id, source, source_sha256, selected_template_id, created_at, updated_at)
@@ -517,6 +642,22 @@ class OperationsStore:
         result = self.get_recipe_draft(project)
         assert result is not None
         return result
+
+    def get_latest_recipe_history(self, project_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                """SELECT revision, restored_from, selected_template_id FROM data_recipe_history
+                   WHERE project_id=? ORDER BY revision DESC LIMIT 1""",
+                (str(project_id),),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def restore_recipe_revision(
+        self, project_id: str, revision: int, token: str, request_id: str
+    ) -> dict[str, Any]:
+        from alphalab.dataio.recipe_restore import restore
+
+        return restore(self, str(project_id), revision, token, request_id)
 
     def delete_recipe_draft(self, project_id: str) -> bool:
         with self._connect() as connection:
@@ -576,10 +717,15 @@ class OperationsStore:
 
 
 class RuntimeStore:
-    def __init__(self, root: str | Path | None = None):
+    def __init__(self, root: str | Path | None = None, *, job_id: str | None = None,
+                 recipe_source: str | None = None):
         self.root = Path(root) if root is not None else RUNTIME_DIR
         self.catalog = DataCatalog(self.root)
         self.operations = OperationsStore(self.root)
+        self.job_id = job_id
+        self.recipe_sha256 = (
+            self.operations.retain_acquisition_recipe(recipe_source) if recipe_source is not None else None
+        )
 
     @contextmanager
     def _dataset_lock(
@@ -688,7 +834,8 @@ class RuntimeStore:
         with self.dataset_lock(dataset):
             for path, part in self._partitions(dataset, frame):
                 merged = part
-                if path.exists():
+                previous_sha256 = _sha256(path) if path.exists() else None
+                if previous_sha256 is not None:
                     previous = pd.read_parquet(path)
                     merged = pd.concat([previous, part], ignore_index=True)
                 keys = [key for key in spec.key_columns if key in merged]
@@ -703,6 +850,7 @@ class RuntimeStore:
                     len(merged),
                     min_date=min_date,
                     max_date=max_date,
+                    previous_sha256=previous_sha256, job_id=self.job_id, recipe_sha256=self.recipe_sha256,
                 )
                 written.append(str(path))
         files = self.catalog.files(dataset)
