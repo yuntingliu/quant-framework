@@ -1,4 +1,4 @@
-"""FastAPI app for the barebone workstation."""
+
 
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ from apps.api.routers import (
     python_editor,
     sdk_docs,
     search_providers,
+    settings_transfer,
     strategy,
     system,
     validation,
@@ -140,6 +141,7 @@ app.include_router(compat.router)
 app.include_router(conexus.router)
 app.include_router(model_providers.router)
 app.include_router(search_providers.router)
+app.include_router(settings_transfer.router)
 
 
 @app.get("/", response_model=None)

@@ -42,7 +42,6 @@ def _clean_profile(profile: dict) -> dict:
 
 
 def _validate_bundle(bundle: dict) -> None:
-    """Raise ValueError for anything that is not a safe export. Changes nothing."""
     if not isinstance(bundle, dict) or bundle.get("version") != EXPORT_VERSION:
         raise ValueError("Unsupported settings export version.")
     model_part, search_part = bundle.get("models"), bundle.get("search")
@@ -66,6 +65,8 @@ def _validate_bundle(bundle: dict) -> None:
         ids.add(clean["id"])
         # Reuse the existing URL/model rules; the placeholder only satisfies the key check.
         models.validate_profile({**clean, "api_key": "placeholder"})
+    if len(model_part["profiles"]) > 20:
+        raise ValueError("At most 20 provider profiles are supported.")
     if len(ids) > 20:
         raise ValueError("At most 20 provider profiles are supported.")
     active = model_part.get("active_id")
@@ -76,7 +77,6 @@ def _validate_bundle(bundle: dict) -> None:
 
 
 def _build_plan(bundle: dict) -> tuple[dict, dict]:
-    """Return (report, new model settings). Reads current settings; writes nothing."""
     _validate_bundle(bundle)
     current = models.read_settings()
     existing = {row["id"]: row for row in current["profiles"]}
@@ -110,7 +110,6 @@ def _build_plan(bundle: dict) -> tuple[dict, dict]:
 
 
 def preview_import(bundle: dict) -> dict:
-    """Show what an import would change. Writes nothing."""
     return _build_plan(bundle)[0]
 
 
@@ -126,7 +125,6 @@ def _write_private(path, value: dict) -> None:
 
 
 def apply_import(bundle: dict) -> dict:
-    """Import settings. On any failure both settings files are restored."""
     report, new_models = _build_plan(bundle)  # validates first; raises before any write
     paths = [models.settings_path(), search.settings_path()]
     snapshot = {p: (p.read_bytes() if p.exists() else None) for p in paths}

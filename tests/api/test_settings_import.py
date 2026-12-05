@@ -13,26 +13,15 @@ BRAVE_KEY = "brave-test-KEY-67890"
 def _install(monkeypatch, folder):
     """Act as a separate installation using this folder."""
     monkeypatch.setenv("ALPHALAB_RUNTIME_DIR", str(folder))
-    for name in (
-        "CONEXUS_MODEL_BASE_URL",
-        "CONEXUS_MODEL_ID",
-        "CONEXUS_MODEL_API_KEY",
-        "BRAVE_SEARCH_API_KEY",
-    ):
+    for name in ("CONEXUS_MODEL_BASE_URL", "CONEXUS_MODEL_ID",
+                 "CONEXUS_MODEL_API_KEY", "BRAVE_SEARCH_API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
 
 def _save_sample():
     models.save_profile(
-        {
-            "id": "p1",
-            "name": "My model",
-            "base_url": "https://openrouter.ai/api/v1",
-            "model": "some/model",
-            "api_key": MODEL_KEY,
-        },
-        activate=True,
-    )
+        {"id": "p1", "name": "My model", "base_url": "https://openrouter.ai/api/v1",
+         "model": "some/model", "api_key": MODEL_KEY}, activate=True)
     search.save_settings({"provider": "brave", "brave_api_key": BRAVE_KEY})
 
 
@@ -91,16 +80,13 @@ def test_preview_writes_nothing(monkeypatch, tmp_path):
     assert not search.settings_path().exists()
 
 
-@pytest.mark.parametrize(
-    "break_it",
-    [
-        lambda b: b.update(version=2),
-        lambda b: b["models"]["profiles"][0].update(base_url="http://remote.example/v1"),
-        lambda b: b["models"]["profiles"][0].update(api_key="sk-leak"),
-        lambda b: b["models"].update(active_id="does-not-exist"),
-        lambda b: b["search"].update(provider="bing"),
-    ],
-)
+@pytest.mark.parametrize("break_it", [
+    lambda b: b.update(version=2),
+    lambda b: b["models"]["profiles"][0].update(base_url="http://remote.example/v1"),
+    lambda b: b["models"]["profiles"][0].update(api_key="sk-leak"),
+    lambda b: b["models"].update(active_id="does-not-exist"),
+    lambda b: b["search"].update(provider="bing"),
+])
 def test_invalid_import_leaves_settings_untouched(monkeypatch, tmp_path, break_it):
     _install(monkeypatch, tmp_path)
     _save_sample()
@@ -123,10 +109,9 @@ def test_failure_midway_rolls_back(monkeypatch, tmp_path):
 
     def boom(_settings):
         raise RuntimeError("disk full")
-
     monkeypatch.setattr(search, "save_settings", boom)
 
     with pytest.raises(RuntimeError):
         export.apply_import(bundle)
 
-    assert models.settings_path().read_bytes() == before
+    assert models.settings_path().read_bytes() == before    
