@@ -11,17 +11,26 @@ BRAVE_KEY = "brave-test-KEY-67890"
 def _isolate(monkeypatch, tmp_path):
     """Point settings at a temp folder and clear env fallbacks."""
     monkeypatch.setenv("ALPHALAB_RUNTIME_DIR", str(tmp_path))
-    for name in ("CONEXUS_MODEL_BASE_URL", "CONEXUS_MODEL_ID",
-                 "CONEXUS_MODEL_API_KEY", "BRAVE_SEARCH_API_KEY"):
+    for name in (
+        "CONEXUS_MODEL_BASE_URL",
+        "CONEXUS_MODEL_ID",
+        "CONEXUS_MODEL_API_KEY",
+        "BRAVE_SEARCH_API_KEY",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
 def _save_sample_settings():
     models.save_profile(
-        {"id": "p1", "name": "My model", "base_url": "https://openrouter.ai/api/v1",
-         "model": "some/model", "api_key": MODEL_KEY},
+        {
+            "id": "p1",
+            "name": "My model",
+            "base_url": "https://openrouter.ai/api/v1",
+            "model": "some/model",
+            "api_key": MODEL_KEY,
+        },
         activate=True,
-    ) 
+    )
     search.save_settings({"provider": "brave", "brave_api_key": BRAVE_KEY})
 
 
@@ -33,7 +42,7 @@ def test_export_contains_no_api_keys(monkeypatch, tmp_path):
 
     assert MODEL_KEY not in text
     assert BRAVE_KEY not in text
-    assert "api_key\":" not in text.replace("has_api_key", "").replace("has_brave_api_key", "")
+    assert 'api_key":' not in text.replace("has_api_key", "").replace("has_brave_api_key", "")
 
 
 def test_export_records_which_keys_existed(monkeypatch, tmp_path):
