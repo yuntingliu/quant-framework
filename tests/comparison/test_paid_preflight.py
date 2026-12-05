@@ -23,17 +23,6 @@ def _plan(tmp_path, **overrides):
     return path
 
 
-def _suite(tmp_path, task_ids):
-    manifest = {
-        "schema_version": 1,
-        "tasks": [{"task_id": task_id, "split": "dev"} for task_id in task_ids],
-    }
-    path = tmp_path / "benchmark" / "manifest.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest), encoding="utf-8")
-    return str(tmp_path)
-
-
 def test_preflight_is_disabled_by_default_and_does_not_read_the_plan(tmp_path, capsys):
     missing = tmp_path / "absent.json"
     assert main(["preflight-paid", "--plan", str(missing)]) == 0
@@ -72,9 +61,8 @@ def test_preflight_approves_a_fully_covered_plan(tmp_path, capsys):
         "strategy-backtest-pinned-metrics",
     ]
     plan = _plan(tmp_path, task_ids=task_ids, repetitions=2)
-    suite = _suite(tmp_path, task_ids)
     assert main([
-        "--suite-root", suite, "preflight-paid", "--enable", "--plan", str(plan),
+        *_SUITE_ARGS, "preflight-paid", "--enable", "--plan", str(plan),
         "--total-budget-usd", "100", "--runner-supports-paid",
     ]) == 0
     assert "approved: 18 trials" in capsys.readouterr().out
@@ -129,11 +117,11 @@ def test_preflight_requires_plan_and_budget_when_enabled(tmp_path, capsys):
     assert "--total-budget-usd" in capsys.readouterr().err
 
 
-def test_preflight_covers_the_checked_in_paid_plan(tmp_path, capsys):
-    task_ids = json.loads(_PAID_PLAN.read_text(encoding="utf-8"))["task_ids"]
-    suite = _suite(tmp_path, task_ids)
+def test_preflight_covers_the_checked_in_paid_plan(capsys):
     assert main([
-        "--suite-root", suite, "preflight-paid", "--enable", "--plan", str(_PAID_PLAN),
+        *_SUITE_ARGS, "preflight-paid", "--enable", "--plan", str(_PAID_PLAN),
         "--total-budget-usd", "100", "--runner-supports-paid",
     ]) == 0
-    assert "approved: 18 trials" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "approved: 18 trials" in output
+    assert "22.50 USD" in output

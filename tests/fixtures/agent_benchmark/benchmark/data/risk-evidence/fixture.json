@@ -1,0 +1,9 @@
+{
+  "files": {
+    "evidence.json": {
+      "bytes": 313,
+      "sha256": "34f6f8209b4dfe7b8c876890de204698e69d4f04c85b2aa948dda2570637d7c8"
+    }
+  },
+  "fixture": "risk-evidence"
+}

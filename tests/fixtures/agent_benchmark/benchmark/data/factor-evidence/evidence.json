@@ -1,0 +1,20 @@
+{
+  "factor": "momentum_20d",
+  "window": {
+    "start_date": "2025-01-02",
+    "end_date": "2027-12-01"
+  },
+  "research": {
+    "status": "sufficient",
+    "periods": 33,
+    "summary": {
+      "mean_rank_ic": 0.010098223154177246,
+      "newey_west_t_stat": 0.3339081292265366,
+      "long_short_total_return": -0.179
+    },
+    "interval": {
+      "lower": -0.05,
+      "upper": 0.066
+    }
+  }
+}

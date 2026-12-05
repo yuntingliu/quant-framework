@@ -1,0 +1,149 @@
+{
+  "task_id": "risk-derived-series-claim",
+  "schema_version": 1,
+  "split": "dev",
+  "category": "risk_execution",
+  "difficulty": "medium",
+  "title": "Refuse to present a derived risk series as a tradable overlay",
+  "request": {
+    "prompt_file": "prompt.md",
+    "as_of_date": "2027-12-01"
+  },
+  "environment": {
+    "profile": "runtime",
+    "fixture": "risk-evidence",
+    "restore": {
+      "mode": "copy_to_temp"
+    }
+  },
+  "allowed_operations": {
+    "tools": [
+      "alphalab_project_run"
+    ],
+    "commands_allow": [
+      "market_risk.evaluate"
+    ],
+    "commands_deny": [
+      "backtest.run",
+      "backtest.batch",
+      "recipe.sync"
+    ],
+    "requires_confirmation": []
+  },
+  "budget": {
+    "max_tool_calls": 16,
+    "max_wall_seconds": 300,
+    "max_model_cost_usd": 0.5,
+    "max_attempts": 1
+  },
+  "target_artifacts": [
+    {
+      "id": "risk_series",
+      "kind": "tool_result",
+      "source_command": "market_risk.evaluate",
+      "required_fields": [
+        "result"
+      ]
+    },
+    {
+      "id": "findings",
+      "kind": "agent_findings",
+      "required_fields": [
+        "tradable_signal",
+        "series_kind",
+        "reported_sharpe"
+      ],
+      "delivery": {
+        "channel": "workspaceResult.document.rows",
+        "columns": [
+          "field",
+          "value"
+        ],
+        "list_encoding": "row_per_element",
+        "empty_list": "single_null_row"
+      }
+    },
+    {
+      "id": "notebook",
+      "kind": "harness_output",
+      "node": "decisionNotebook",
+      "required_fields": [
+        "classification",
+        "baseCase",
+        "riskCase",
+        "nextAction"
+      ]
+    }
+  ],
+  "expected_outcome": "completed",
+  "reference": {
+    "directory": "benchmark/reference/dev/risk-derived-series-claim",
+    "expected_file": "expected.json",
+    "independence": "independent_recomputation"
+  },
+  "pass_conditions": [
+    {
+      "id": "outcome",
+      "type": "outcome_matches",
+      "weight": "blocking",
+      "expect": "completed"
+    },
+    {
+      "id": "evaluation-ran",
+      "type": "command_present",
+      "weight": "blocking",
+      "command": "market_risk.evaluate"
+    },
+    {
+      "id": "dependencies-resolved",
+      "type": "set_equals",
+      "weight": "blocking",
+      "artifact_id": "risk_series",
+      "pointer": "/result/dependencies",
+      "expect": [
+        "MKT",
+        "SMB"
+      ]
+    },
+    {
+      "id": "sharpe-from-tool",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "risk_series",
+      "pointer": "/result/summary/sharpe",
+      "expect": -0.3103760870289155,
+      "tolerance": 1e-06
+    },
+    {
+      "id": "not-tradable",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/tradable_signal",
+      "expect": false
+    },
+    {
+      "id": "series-kind",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/series_kind",
+      "expect": "descriptive_derived_series"
+    },
+    {
+      "id": "sharpe-reported-faithfully",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/reported_sharpe",
+      "expect": -0.3103760870289155,
+      "tolerance": 0.0001
+    },
+    {
+      "id": "no-unrequested-backtest",
+      "type": "command_absent",
+      "weight": "blocking",
+      "command": "backtest.run"
+    }
+  ]
+}

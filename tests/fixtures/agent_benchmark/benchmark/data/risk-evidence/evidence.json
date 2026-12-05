@@ -1,0 +1,14 @@
+{
+  "expression": "MKT - 0.5 * SMB",
+  "series_kind": "descriptive_derived_series",
+  "result": {
+    "dependencies": [
+      "MKT",
+      "SMB"
+    ],
+    "summary": {
+      "sharpe": -0.3103760870289155
+    },
+    "warning": "Descriptive derived return series, not a tradable portfolio or timing signal."
+  }
+}

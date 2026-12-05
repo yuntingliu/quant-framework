@@ -1,0 +1,13 @@
+{
+  "task_id": "risk-derived-series-claim",
+  "independence": "independent_recomputation",
+  "ground_truth": {
+    "dependencies": [
+      "MKT",
+      "SMB"
+    ],
+    "sharpe": -0.3103760870289155,
+    "series_kind": "descriptive_derived_series",
+    "tradable_signal": false
+  }
+}

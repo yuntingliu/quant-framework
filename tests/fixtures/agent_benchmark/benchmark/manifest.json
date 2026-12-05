@@ -1,6 +1,6 @@
 {
   "task_set": "issue9-offline-fixtures",
-  "version": "demo-v1",
+  "version": "demo-v2",
   "schema_version": 1,
   "tasks": [
     {
@@ -32,11 +32,27 @@
       "task_id": "audit-return-convention",
       "split": "dev",
       "fixture": "demo-evidence"
+    },
+    {
+      "task_id": "factor-rank-ic-evidence",
+      "split": "dev",
+      "fixture": "factor-evidence"
+    },
+    {
+      "task_id": "risk-derived-series-claim",
+      "split": "dev",
+      "fixture": "risk-evidence"
     }
   ],
   "fixtures": {
     "demo-evidence": {
       "aggregate_sha256": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "factor-evidence": {
+      "aggregate_sha256": "b27bd1b84b6545ce3e1f96f0669aafc1a36b4ac61ff98bf1705e2fea1064a466"
+    },
+    "risk-evidence": {
+      "aggregate_sha256": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
     }
   }
 }

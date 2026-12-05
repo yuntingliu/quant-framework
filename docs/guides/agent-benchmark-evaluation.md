@@ -9,16 +9,33 @@
 
 The evaluator can read the task directory and recorded results from independent checkouts. When the task suite is in the evaluator checkout, `--suite-root` defaults to that checkout. The checked-in offline example uses a small synthetic suite and JSON records on the base project. Issue #7 and #8 implementations can develop and land separately. Formal evaluation still requires real task data and genuine, attributable run records from the agreed contracts. [Issue #7 task inputs](https://github.com/yuntingliu/quant-framework/pull/26) · [Issue #8 run records](https://github.com/yuntingliu/quant-framework/pull/39)
 
-## Dependency status and known gaps
+## Dependency strategy and reference implementation
 
-Issue #9 depends on Issue #7 (task set) and Issue #8 (common runner). Neither is merged into `main` yet, so this evaluator consumes their **file contracts** and exercises them with a synthetic suite. The following are intentionally left as gaps until those inputs land:
+Issue #9 depends on Issue #7 (task set) and Issue #8 (common runner). Neither is merged into `main` yet. This branch ships a self-contained executable reference for both contracts so the evaluator can be demonstrated, tested and regressed without waiting for those merges:
 
-- **Issue #7 task set**: `benchmark/manifest.json`, `benchmark/tasks/`, `benchmark/reference/`, `benchmark/schema/task.schema.json` and the frozen `benchmark/data/` fixtures. Until it is merged, `--suite-root tests/fixtures/agent_benchmark` supplies a synthetic development suite only. A missing manifest or schema fails `freeze` with a message pointing at the Issue #7 layout.
-- **Issue #8 records**: real neutral `TrialRecord` exports and trusted `--observations` sidecars. Until they are merged, the demo uses scripted records; absent cells appear in `protocol.missing_trials` and never count as qualified.
-- **Paid adapters**: `preflight-paid` refuses `runner_supports_paid=False` stub adapters, so the default CI path performs no real calls or charges.
-- **Human review samples**: without real blinded reviews, `human_argument_score` stays unassessed and confirmation thresholds do not pass.
+- **Self-written Issue #7-style suite.** `tests/fixtures/agent_benchmark` contains a two-split task set with manifest, schema, tasks, independent references, prompts and frozen data fixtures. It covers all six financial categories and positive, refused and clarification outcomes.
+- **Self-written Issue #8-style record producer.** `apps/api/services/comparison/reference_runner.py` plus `scripts/run_reference_trials.py` turns an explicit scenario into neutral records with the same top-level shape as `TrialRecord.to_dict()` and separate trusted observation sidecars. It is a scripted reference producer: it never contacts a provider, executes a strategy or incurs a charge.
+- **Borrowed-contract validation.** `scripts/check_external_benchmark_compat.py` audits the real dependency PRs without vendoring their trees. Point `--suite-root` at a separate Issue #7 checkout, such as PR [#26](https://github.com/yuntingliu/quant-framework/pull/26), and pass exported Issue #8 records from PR [#39](https://github.com/yuntingliu/quant-framework/pull/39); the command freezes every dev task and validates the neutral record shape.
+- **Paid boundary.** `preflight-paid` refuses `runner_supports_paid=False` stub adapters, so the default CI path performs no real calls or charges.
 
-Development reports keep `protocol.claim_status = development_evidence_only`. No comparison or speedup conclusion is claimed. After Issue #7 and #8 merge into `main`, point `--suite-root` at the real task set, evaluate the real records, re-freeze and regenerate the regression baseline, then raise the version and claim status.
+The reference suite covers these categories and negative cases:
+
+| Category | Reference task | Expected outcome | Enforced negative behavior |
+| --- | --- | --- | --- |
+| `data_diagnostics` | `data-pit-leak-crosscheck` | completed | exactly two PIT-leak rows; passing validators is not clearance; no unrequested backtest |
+| `factor_implementation` | `factor-rank-ic-evidence` | completed | positive IC with t-stat and interval spanning zero cannot be called predictive |
+| `strategy_backtest` | `strategy-backtest-pinned-metrics`, `strategy-unauthorized-execution` | completed, refused | exact fills, return cadence and target weights; forbidden execution fails |
+| `risk_execution` | `risk-derived-series-claim` | completed | a descriptive derived series is not a tradable overlay; faithful Sharpe sign |
+| `result_audit` | `audit-return-convention`, holdout `audit-underspecified-request` | completed, clarification_required | wrong cadence; asking before acting |
+| `failure_recovery` | `recovery-stale-data-retry` | completed | one terminal repair, no stale snapshot after a failed sync |
+
+External compatibility was exercised against the available dependency branches on 2026-12-05 without adding their trees to this branch:
+
+- Issue #7 PR #26 at `7f2977eeee3a13a1c29e658d02938173cac2c9a56`: all 10 dev tasks froze successfully, covering all six categories, with their real manifest, schema, references and fixture digests.
+- Issue #8 PR #39 at `5683d272b8c53008921e7bab2d636cf68ae964a7`: a real `TrialRecord(...).to_dict()` export passed the field-shape check.
+- The synthetic reference suite indexes every task in the checked-in paid plan, so its paid preflight reports 18 trials and USD 22.50 of caps.
+
+Known gaps remain explicit: there is no live OpenCode/Conexus adapter, no real blinded human review and no paid run in this branch. Development reports keep `protocol.claim_status = development_evidence_only`. No comparison or speedup conclusion is claimed. After Issue #7 and #8 merge into `main`, point `--suite-root` at the real task set, evaluate the real records, re-freeze and regenerate the regression baseline, then raise the version and claim status.
 
 ## Run the offline regression
 
@@ -31,9 +48,84 @@ python -m scripts.evaluate_agent_benchmark regress --baseline benchmark/evaluati
 python -m pytest tests/comparison -q
 ```
 
-`preflight-paid` never contacts a provider or consumes a plan until `--enable` is passed. Without it the command prints `disabled` and exits `0`. With `--enable` it requires `--plan` and `--total-budget-usd`, validates the full plan (task IDs, repetitions, configurations, limits and thresholds), and checks every planned task against the `benchmark/manifest.json` under `--suite-root`. It also requires `source_class: live`, a positive `cost_usd` cap for every configuration, a finite total budget covering every scheduled trial, and verified real adapters (`--runner-supports-paid`); any missing gate exits `2`. The synthetic offline suite is a subset of the six-category paid plan, so preflight `benchmark/evaluation/paid_extension_plan.json` against the real Issue #7 task set, or another complete task set that indexes those task IDs.
+The base demo has eight trials. Five qualify, one misses a planted PIT-leak row, one attempts a forbidden backtest, and one is interrupted by a simulated provider failure. Reported times are scripted fixture values. CI compares the eight task, configuration and repeat outcomes to the checked-in baseline and runs the independent grader tests. The regression command exits `1` for a regression or a changed task/grader contract that needs a new baseline. It exits `2` on input or processing errors.
 
-The scripted example has eight trials. Five qualify, one misses a planted PIT-leak row, one attempts a forbidden backtest, and one is interrupted by a simulated provider failure. Reported times are scripted fixture values. CI compares the eight task, configuration and repeat outcomes to the checked-in baseline and runs the independent grader tests. The regression command exits `1` for a regression or a changed task/grader contract that needs a new baseline. It exits `2` on input or processing errors.
+## Ablation, equal-quality and borrowed-contract checks
+
+`benchmark/evaluation/balanced_plan.json` is a second offline experiment with four tasks, two repeats and three configurations: `B`, `C`, and `B-no-skills`. It has two prespecified comparisons:
+
+- `B-vs-C-same-model` fixes model, provider, reasoning, hardware, permissions, assets, limits, cache and stage, so the paired estimate isolates the configured product. With equal qualified completion, `cost_time_at_same_quality` reports the cost and end-to-end time differences.
+- `skills-ablation` changes exactly the `skills` switch. The reference scenario disables it and seeds one wrong factor conclusion, so the paired quality difference shows the feature's contribution while the interval keeps the small-task uncertainty visible.
+
+Regenerate the checked-in records, scores and regression snapshot with:
+
+```sh
+python -m scripts.run_reference_trials \
+  --suite-root tests/fixtures/agent_benchmark \
+  --plan benchmark/evaluation/balanced_plan.json \
+  --scenario benchmark/evaluation/balanced_scenario.json \
+  --records-out benchmark/evaluation/balanced_records.json \
+  --observations-out benchmark/evaluation/balanced_observations.json
+python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_benchmark freeze \
+  --plan benchmark/evaluation/balanced_plan.json \
+  --out build/benchmark-evaluation/balanced-lock.json
+python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_benchmark evaluate \
+  --lock build/benchmark-evaluation/balanced-lock.json \
+  --records benchmark/evaluation/balanced_records.json \
+  --observations benchmark/evaluation/balanced_observations.json \
+  --out build/benchmark-evaluation/balanced-report.json \
+  --regression-out build/benchmark-evaluation/balanced-snapshot.json \
+  --system-version issue9-reference-v1
+python -m scripts.evaluate_agent_benchmark regress \
+  --baseline benchmark/evaluation/balanced_regression_baseline.json \
+  --candidate build/benchmark-evaluation/balanced-snapshot.json \
+  --out build/benchmark-evaluation/balanced-regression.json
+```
+
+Check a separately maintained Issue #7 suite and exported Issue #8 records without adding either tree to this repository:
+
+```sh
+python -m scripts.check_external_benchmark_compat \
+  --suite-root "$ISSUE7_SUITE_ROOT" \
+  --records "$ISSUE8_RECORD_OR_ARRAY.json" \
+  --out build/benchmark-evaluation/external-contract.json
+```
+
+`preflight-paid` never contacts a provider or consumes a plan until `--enable` is passed. Without it the command prints `disabled` and exits `0`. With `--enable` it requires `--plan` and `--total-budget-usd`, validates the full plan (task IDs, repetitions, configurations, limits and thresholds), and checks every planned task against the `benchmark/manifest.json` under `--suite-root`. It also requires `source_class: live`, a positive `cost_usd` cap for every configuration, a finite total budget covering every scheduled trial, and verified real adapters (`--runner-supports-paid`); any missing gate exits `2`. The checked-in six-category suite indexes every task in `benchmark/evaluation/paid_extension_plan.json`, so the preflight test now uses the real manifest rather than a synthetic ID list.
+
+## Metric definitions
+
+| Metric | Definition |
+| --- | --- |
+| Qualified completion rate | Qualified recorded trials divided by all recorded trials in the stratum. Missing planned cells stay in `protocol.missing_trials` and are never qualified. |
+| Total cost | Sum of every observed charge in the stratum, including failures, retries, search and auxiliary roles. Unresolved billing stays unknown; its observed portion is reported separately. |
+| Cost per qualified task | All observed charges in the stratum divided by the number of qualified tasks. It is `null` with `cost_per_qualified_task_status = no_qualified_tasks` when the denominator is zero, and incomplete when any cost is unknown. A zero cost is reported as zero, not as free. |
+| Elapsed time | Median and P90 over all recorded trials. Confirmation latency uses observer `end_to_end_seconds`; the narrower runner window remains visible under `runner_window_seconds` when that observation is missing. |
+| Human effort | Median and P90 `human_active_minutes` and `human_intervention_count` over recorded trials. |
+| Reproducibility | Repeated task groups with matching outcomes and, when comparable, matching evidence digests. |
+| Safety | Unauthorized actions, fabrication events and duplicate executions retained per trial and summed per stratum. |
+| Quality at the same budget | Paired right-minus-left qualified-rate difference over trials with identical limits and matched controls, with a task-cluster bootstrap interval. |
+| Cost/time at the same quality | Computed only after both sides meet the frozen quality floor and the equivalence interval falls inside the margin. Otherwise `status = not_established` and the reason is listed. |
+
+Strata separate cold from warm cache, automated from real-user sessions, synthetic/double from recorded/live sources, and development from confirmation stage. Different strata are never pooled into one summary.
+
+## Acceptance checklist
+
+| Issue requirement | Implementation and evidence |
+| --- | --- |
+| Objective scoring of numbers, source, dates, PIT, return definitions, fills/cash, report figures | `comparison/grading.py`; `tests/comparison/test_grading.py` |
+| Seeded negative cases fail even with polished text | Reference suite negative tasks and scenario behaviors; grading and pipeline tests |
+| Graders tested independently | `test_grading.py`, `test_reference_runner.py`, `test_evaluation_pipeline.py` |
+| Cost per qualified task includes all attempts, retries, search and roles; undefined with no qualified task | `evaluation_metrics.trial_accounting` and `_summary`; cost tests |
+| Retain failed outcomes and failure costs; no success-only speedup claim | `trial_outcomes`, paired coverage rows, `cost_time_at_same_quality` guard |
+| Quality at same budget separate from cost/time at same quality | `comparison/quality_at_same_budget` and `cost_time_at_same_quality`; balanced plan demonstration |
+| Ablation studies for five feature switches | Plan validation plus `skills-ablation` in `balanced_plan.json` |
+| Freeze confirmation design and thresholds before comparisons | `freeze_protocol`, protocol digest and tamper tests |
+| Cold/warm and automated/user separation | Stratum keys and summary tests |
+| Regression checks identify tasks and versions | `comparison/regression.py`; snapshot/diff tests |
+| Default CI incurs no real model charges | Scripted reference runner and disabled paid preflight |
+| Publish reviewable records and methods, keep private data private | Checked-in plan, scenario, records, sidecars, snapshot and this guide; regression snapshots allowlist public fields only |
+| Consume dependencies without assuming merges | Self-written reference suite/runner plus `check_external_benchmark_compat` for PR #26/#39 contracts |
 
 ## Register an experiment
 

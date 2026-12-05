@@ -57,6 +57,30 @@ jobs:
             --baseline benchmark/evaluation/demo_regression_baseline.json \
             --candidate build/benchmark-evaluation/snapshot.json \
             --out build/benchmark-evaluation/regression.json
+          python -m scripts.run_reference_trials \
+            --suite-root tests/fixtures/agent_benchmark \
+            --plan benchmark/evaluation/balanced_plan.json \
+            --scenario benchmark/evaluation/balanced_scenario.json \
+            --records-out build/benchmark-evaluation/balanced-records.json \
+            --observations-out build/benchmark-evaluation/balanced-observations.json
+          python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_benchmark freeze \
+            --plan benchmark/evaluation/balanced_plan.json \
+            --out build/benchmark-evaluation/balanced-lock.json
+          python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_benchmark evaluate \
+            --lock build/benchmark-evaluation/balanced-lock.json \
+            --records benchmark/evaluation/balanced_records.json \
+            --observations benchmark/evaluation/balanced_observations.json \
+            --out build/benchmark-evaluation/balanced-report.json \
+            --regression-out build/benchmark-evaluation/balanced-snapshot.json \
+            --system-version issue9-reference-v1
+          python -m scripts.evaluate_agent_benchmark regress \
+            --baseline benchmark/evaluation/balanced_regression_baseline.json \
+            --candidate build/benchmark-evaluation/balanced-snapshot.json \
+            --out build/benchmark-evaluation/balanced-regression.json
+          python -m scripts.check_external_benchmark_compat \
+            --suite-root tests/fixtures/agent_benchmark \
+            --records benchmark/evaluation/balanced_records.json \
+            --out build/benchmark-evaluation/external-contract.json
 
   frontend:
     runs-on: ubuntu-latest
