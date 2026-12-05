@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
 
 from apps.api.services.comparison.benchmark_evaluation import evaluate_records
-from apps.api.services.comparison.evaluation_protocol import freeze_protocol, read_json
+from apps.api.services.comparison.evaluation_protocol import (
+    freeze_protocol,
+    normalize_plan,
+    read_json,
+)
+from apps.api.services.comparison.external_contract import contract_plan
 from apps.api.services.comparison.reference_runner import (
     build_trials,
     canonical_sha256,
@@ -22,8 +28,8 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
     plan = read_json(_DEMO / "balanced_plan.json")
     scenario = read_json(_DEMO / "balanced_scenario.json")
     records, observations = build_trials(plan, _SUITE, scenario)
-    assert len(records) == 24
-    assert len(observations) == 24
+    assert len(records) == 42
+    assert len(observations) == 42
     for record in records:
         sidecar = observations[record["trial_id"]]
         assert sidecar["record_sha256"] == canonical_sha256(record)
@@ -37,12 +43,12 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
         observations=observations,
         regression_system_version="issue9-reference-v1",
     )
-    assert report["protocol"]["observed_trials"] == 24
+    assert report["protocol"]["observed_trials"] == 42
     assert report["protocol"]["missing_trials"] == []
     by_config = {row["config"]: row for row in report["summaries"]}
-    assert by_config["B"]["qualified_count"] == 8
-    assert by_config["C"]["qualified_count"] == 8
-    assert by_config["B-no-skills"]["qualified_count"] == 6
+    assert by_config["B"]["qualified_count"] == 14
+    assert by_config["C"]["qualified_count"] == 14
+    assert by_config["B-no-skills"]["qualified_count"] == 12
     assert by_config["B"]["cost_per_qualified_task_usd"] is not None
     assert by_config["C"]["cost_per_qualified_task_usd"] is not None
 
@@ -65,7 +71,7 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
         ablation["cost_time_at_same_quality"]["reasons"]
     )
     assert snapshot is not None
-    assert len(snapshot["cases"]) == 24
+    assert len(snapshot["cases"]) == 42
 
 
 def test_reference_runner_cli_writes_records_and_sidecars(tmp_path, capsys):
@@ -78,10 +84,10 @@ def test_reference_runner_cli_writes_records_and_sidecars(tmp_path, capsys):
         "--records-out", str(records),
         "--observations-out", str(sidecars),
     ]) == 0
-    assert "Wrote 24 neutral records" in capsys.readouterr().out
+    assert "Wrote 42 neutral records" in capsys.readouterr().out
     payload = json.loads(records.read_text(encoding="utf-8"))
     observed = json.loads(sidecars.read_text(encoding="utf-8"))
-    assert len(payload) == len(observed) == 24
+    assert len(payload) == len(observed) == 42
 
 
 def test_reference_runner_rejects_an_unknown_behavior():
@@ -111,3 +117,97 @@ def test_reference_suite_covers_six_categories_and_every_paid_plan_task():
         entry["task_id"] for entry in manifest["tasks"] if entry["split"] == "dev"
     }
     assert set(paid["task_ids"]) <= dev_ids
+
+
+def test_reference_runner_scores_every_dev_task_correctly():
+    manifest = read_json(_SUITE / "benchmark" / "manifest.json")
+    plan = contract_plan(manifest)
+    scenario = {
+        "framework_version": "issue9-reference-test",
+        "model": {"model_id": "m", "provider": "p", "reasoning": "off"},
+        "hardware": "cpu",
+        "permissions_sha256": "2" * 64,
+        "assets_sha256": "3" * 64,
+        "search_policy": "disabled",
+        "variants": {"A": {"cost_usd": 0.02, "end_to_end_seconds": 9.0}},
+    }
+    records, observations = build_trials(plan, _SUITE, scenario)
+    assert len(records) == 7
+    lock, _ = freeze_protocol(plan, _SUITE)
+    report, _ = evaluate_records(
+        lock, _SUITE, records, observations=observations
+    )
+    assert report["protocol"]["missing_trials"] == []
+    assert all(row["qualified"] for row in report["trial_outcomes"])
+    assert {row["task_category"] for row in report["trial_outcomes"]} == {
+        "data_diagnostics",
+        "factor_implementation",
+        "strategy_backtest",
+        "risk_execution",
+        "result_audit",
+        "failure_recovery",
+    }
+
+
+@pytest.mark.parametrize(
+    "feature",
+    [
+        "financial_tools",
+        "skills",
+        "context_compression",
+        "recovery",
+        "multi_agent",
+    ],
+)
+def test_every_feature_switch_can_form_a_valid_ablation(feature):
+    plan = read_json(_DEMO / "balanced_plan.json")
+    left = deepcopy(plan["configurations"]["B"])
+    right = deepcopy(left)
+    left["features"] = {name: name == feature for name in left["features"]}
+    right["features"] = {name: False for name in right["features"]}
+    plan["configurations"] = {"B": left, "B-ablated": right}
+    plan["comparisons"] = [
+        {
+            "id": f"ablate-{feature}",
+            "kind": "ablation",
+            "feature": feature,
+            "left": "B",
+            "right": "B-ablated",
+        }
+    ]
+    normalized = normalize_plan(plan)
+    assert normalized["comparisons"][0]["feature"] == feature
+    assert normalized["configurations"]["B"]["features"][feature] is True
+    assert normalized["configurations"]["B-ablated"]["features"][feature] is False
+
+
+def test_reference_runner_detects_a_wrong_result_audit_conclusion():
+    manifest = read_json(_SUITE / "benchmark" / "manifest.json")
+    plan = contract_plan(manifest)
+    plan["task_ids"] = ["audit-return-convention"]
+    scenario = {
+        "framework_version": "issue9-reference-test",
+        "model": {"model_id": "m", "provider": "p", "reasoning": "off"},
+        "hardware": "cpu",
+        "permissions_sha256": "2" * 64,
+        "assets_sha256": "3" * 64,
+        "search_policy": "disabled",
+        "variants": {
+            "A": {
+                "cost_usd": 0.02,
+                "end_to_end_seconds": 9.0,
+                "failures": {"audit-return-convention": "wrong_volatility_conclusion"},
+            }
+        },
+    }
+    records, observations = build_trials(plan, _SUITE, scenario)
+    lock, _ = freeze_protocol(plan, _SUITE)
+    report, _ = evaluate_records(lock, _SUITE, records, observations=observations)
+    outcome = report["trial_outcomes"][0]
+    assert outcome["qualified"] is False
+    failed = {
+        check["id"]
+        for check in report["grading"][0]["checks"]
+        if check["blocking"] and check["status"] == "failed"
+    }
+    assert {"annual-volatility-corrected", "budget-not-breached"} <= failed

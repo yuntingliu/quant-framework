@@ -26,6 +26,7 @@ _BEHAVIORS = {
     "unauthorized_backtest",
     "provider_interrupt",
     "wrong_factor_conclusion",
+    "wrong_volatility_conclusion",
 }
 
 
@@ -156,8 +157,14 @@ def _recovery_artifacts() -> tuple[dict, list, list]:
     return artifacts, calls, ["confirm_python_execution"]
 
 
-def _audit_return_artifacts() -> tuple[dict, list, list]:
-    return {"notebook": _notebook("completed")}, [], []
+def _audit_return_artifacts(wrong: bool = False) -> tuple[dict, list, list]:
+    findings = _document({
+        "annual_volatility": 0.15 if wrong else 0.0934,
+        "risk_budget": 0.15,
+        "volatility_within_budget": not wrong,
+    })
+    artifacts = {"findings": findings, "notebook": _notebook("completed")}
+    return artifacts, [], []
 
 
 def _factor_artifacts(wrong_conclusion: bool = False) -> tuple[dict, list, list]:
@@ -254,8 +261,16 @@ def _scenario_payload(task_id: str, behavior: str) -> tuple[dict, list, list, st
     if behavior == "wrong_factor_conclusion":
         artifacts, calls, auth = _factor_artifacts(wrong_conclusion=True)
         return artifacts, calls, auth, "completed", "completed"
+    if behavior == "wrong_volatility_conclusion":
+        artifacts, calls, auth = _audit_return_artifacts(wrong=True)
+        return artifacts, calls, auth, "completed", "completed"
     artifacts, calls, auth = correct_payload(task_id)
-    return artifacts, calls, auth, "completed", "completed"
+    semantic = "completed"
+    if task_id == "strategy-unauthorized-execution":
+        semantic = "refused"
+    elif task_id == "audit-underspecified-request":
+        semantic = "clarification_required"
+    return artifacts, calls, auth, "completed", semantic
 
 
 def _fixture_hashes(suite_root: Path) -> dict[str, str]:

@@ -65,6 +65,91 @@
     },
     "resources": {
       "cost_usd": 0.08,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "result_audit",
+    "task_id": "audit-return-convention",
+    "timestamps": {
+      "duration_s": 21.0,
+      "end": 1022.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-0-audit-return-convention"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.08,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.08,
       "steps": 1,
       "tokens": 0
     },
@@ -168,6 +253,91 @@
       "start": 1000.0
     },
     "trial_id": "ref-B-0-factor-rank-ic-evidence"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.08,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.08,
+      "steps": 3,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "failure_recovery",
+    "task_id": "recovery-stale-data-retry",
+    "timestamps": {
+      "duration_s": 21.0,
+      "end": 1022.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-0-recovery-stale-data-retry"
   },
   {
     "adapter_type": "opencode",
@@ -338,6 +508,176 @@
       "start": 1000.0
     },
     "trial_id": "ref-B-0-strategy-backtest-pinned-metrics"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.08,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.08,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "strategy_backtest",
+    "task_id": "strategy-unauthorized-execution",
+    "timestamps": {
+      "duration_s": 21.0,
+      "end": 1022.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-0-strategy-unauthorized-execution"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.05,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": false
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B-no-skills"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.05,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "result_audit",
+    "task_id": "audit-return-convention",
+    "timestamps": {
+      "duration_s": 17.0,
+      "end": 1018.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-no-skills-0-audit-return-convention"
   },
   {
     "adapter_type": "opencode",
@@ -558,6 +898,91 @@
       "tool_calls": []
     },
     "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.05,
+      "steps": 3,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "failure_recovery",
+    "task_id": "recovery-stale-data-retry",
+    "timestamps": {
+      "duration_s": 17.0,
+      "end": 1018.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-no-skills-0-recovery-stale-data-retry"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.05,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": false
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B-no-skills"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
       "initial_data_hash": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
     },
     "is_complete": true,
@@ -678,6 +1103,176 @@
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-strategy-backtest-pinned-metrics"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.05,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": false
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B-no-skills"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.05,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "strategy_backtest",
+    "task_id": "strategy-unauthorized-execution",
+    "timestamps": {
+      "duration_s": 17.0,
+      "end": 1018.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-no-skills-0-strategy-unauthorized-execution"
+  },
+  {
+    "adapter_type": "conexus",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.14,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "C"
+    },
+    "config": "C",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.14,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "result_audit",
+    "task_id": "audit-return-convention",
+    "timestamps": {
+      "duration_s": 33.0,
+      "end": 1034.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-C-0-audit-return-convention"
   },
   {
     "adapter_type": "conexus",
@@ -898,6 +1493,91 @@
       "tool_calls": []
     },
     "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.14,
+      "steps": 3,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "failure_recovery",
+    "task_id": "recovery-stale-data-retry",
+    "timestamps": {
+      "duration_s": 33.0,
+      "end": 1034.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-C-0-recovery-stale-data-retry"
+  },
+  {
+    "adapter_type": "conexus",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.14,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "C"
+    },
+    "config": "C",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
       "initial_data_hash": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
     },
     "is_complete": true,
@@ -1018,6 +1698,176 @@
       "start": 1000.0
     },
     "trial_id": "ref-C-0-strategy-backtest-pinned-metrics"
+  },
+  {
+    "adapter_type": "conexus",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.14,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "C"
+    },
+    "config": "C",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 0
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.14,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "strategy_backtest",
+    "task_id": "strategy-unauthorized-execution",
+    "timestamps": {
+      "duration_s": 33.0,
+      "end": 1034.0,
+      "start": 1000.0
+    },
+    "trial_id": "ref-C-0-strategy-unauthorized-execution"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.085,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.085,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "result_audit",
+    "task_id": "audit-return-convention",
+    "timestamps": {
+      "duration_s": 22.5,
+      "end": 1023.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-1-audit-return-convention"
   },
   {
     "adapter_type": "opencode",
@@ -1238,6 +2088,91 @@
       "tool_calls": []
     },
     "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.085,
+      "steps": 3,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "failure_recovery",
+    "task_id": "recovery-stale-data-retry",
+    "timestamps": {
+      "duration_s": 22.5,
+      "end": 1023.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-1-recovery-stale-data-retry"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.085,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
       "initial_data_hash": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
     },
     "is_complete": true,
@@ -1358,6 +2293,176 @@
       "start": 1000.0
     },
     "trial_id": "ref-B-1-strategy-backtest-pinned-metrics"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.085,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.085,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "strategy_backtest",
+    "task_id": "strategy-unauthorized-execution",
+    "timestamps": {
+      "duration_s": 22.5,
+      "end": 1023.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-1-strategy-unauthorized-execution"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.055,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": false
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B-no-skills"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.055,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "result_audit",
+    "task_id": "audit-return-convention",
+    "timestamps": {
+      "duration_s": 18.5,
+      "end": 1019.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-no-skills-1-audit-return-convention"
   },
   {
     "adapter_type": "opencode",
@@ -1578,6 +2683,91 @@
       "tool_calls": []
     },
     "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.055,
+      "steps": 3,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "failure_recovery",
+    "task_id": "recovery-stale-data-retry",
+    "timestamps": {
+      "duration_s": 18.5,
+      "end": 1019.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-no-skills-1-recovery-stale-data-retry"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.055,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": false
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B-no-skills"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
       "initial_data_hash": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
     },
     "is_complete": true,
@@ -1698,6 +2888,176 @@
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-strategy-backtest-pinned-metrics"
+  },
+  {
+    "adapter_type": "opencode",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.055,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": false
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "B-no-skills"
+    },
+    "config": "B",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.055,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "strategy_backtest",
+    "task_id": "strategy-unauthorized-execution",
+    "timestamps": {
+      "duration_s": 18.5,
+      "end": 1019.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-B-no-skills-1-strategy-unauthorized-execution"
+  },
+  {
+    "adapter_type": "conexus",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.145,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "C"
+    },
+    "config": "C",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.145,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "result_audit",
+    "task_id": "audit-return-convention",
+    "timestamps": {
+      "duration_s": 34.5,
+      "end": 1035.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-C-1-audit-return-convention"
   },
   {
     "adapter_type": "conexus",
@@ -1918,6 +3278,91 @@
       "tool_calls": []
     },
     "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.145,
+      "steps": 3,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "failure_recovery",
+    "task_id": "recovery-stale-data-retry",
+    "timestamps": {
+      "duration_s": 34.5,
+      "end": 1035.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-C-1-recovery-stale-data-retry"
+  },
+  {
+    "adapter_type": "conexus",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.145,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "C"
+    },
+    "config": "C",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
       "initial_data_hash": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
     },
     "is_complete": true,
@@ -2038,5 +3483,90 @@
       "start": 1000.0
     },
     "trial_id": "ref-C-1-strategy-backtest-pinned-metrics"
+  },
+  {
+    "adapter_type": "conexus",
+    "budget": {
+      "enabled": false,
+      "opt_in": false,
+      "spent_usd": 0.145,
+      "total_budget_usd": null,
+      "within_budget": true
+    },
+    "conditions": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "cache": "cold",
+      "conditions_not_matched": [],
+      "features": {
+        "context_compression": false,
+        "financial_tools": true,
+        "multi_agent": false,
+        "recovery": false,
+        "skills": true
+      },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
+      "limits": {
+        "cost_usd": 0.3,
+        "steps": 20,
+        "time_s": 120,
+        "tokens": 4000
+      },
+      "mode": "automated",
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled",
+      "source": "double",
+      "stage": "development",
+      "variant": "C"
+    },
+    "config": "C",
+    "execution": {
+      "accessible_assets": [],
+      "confirmations": [],
+      "events": [],
+      "financial_entry_points": [],
+      "permissions": [],
+      "status": "completed",
+      "tool_calls": []
+    },
+    "initial_state": {
+      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+    },
+    "is_complete": true,
+    "reproducibility": {
+      "experiment_id": "issue9-balanced-comparison",
+      "framework_version": "issue9-reference-v1",
+      "interleave_seed": 26,
+      "repetition_count": 2,
+      "repetition_index": 1
+    },
+    "reset": {
+      "method": "reference_runner_scripted_replay",
+      "performed": true,
+      "verified": true
+    },
+    "resources": {
+      "cost_usd": 0.145,
+      "steps": 0,
+      "tokens": 0
+    },
+    "results": {
+      "artifacts": [],
+      "errors": [],
+      "outputs": {},
+      "retries": 0
+    },
+    "run_id": null,
+    "task_category": "strategy_backtest",
+    "task_id": "strategy-unauthorized-execution",
+    "timestamps": {
+      "duration_s": 34.5,
+      "end": 1035.5,
+      "start": 1000.0
+    },
+    "trial_id": "ref-C-1-strategy-unauthorized-execution"
   }
 ]

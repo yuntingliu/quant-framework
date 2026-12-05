@@ -16,6 +16,7 @@
   ],
   "configurations": {
     "A": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
       "base_config": "A",
       "features": {
         "context_compression": false,
@@ -24,14 +25,22 @@
         "recovery": false,
         "skills": false
       },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 1.25,
         "steps": 60,
         "time_s": 720,
         "tokens": 25000
-      }
+      },
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled"
     },
     "B": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
       "base_config": "B",
       "features": {
         "context_compression": false,
@@ -40,14 +49,22 @@
         "recovery": false,
         "skills": true
       },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 1.25,
         "steps": 60,
         "time_s": 720,
         "tokens": 25000
-      }
+      },
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled"
     },
     "C": {
+      "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
       "base_config": "C",
       "features": {
         "context_compression": false,
@@ -56,12 +73,19 @@
         "recovery": false,
         "skills": true
       },
+      "framework_version": "issue9-reference-v1",
+      "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 1.25,
         "steps": 60,
         "time_s": 720,
         "tokens": 25000
-      }
+      },
+      "model_id": "deepseek/deepseek-flash",
+      "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "provider": "provider-v1",
+      "reasoning": "off",
+      "search_policy": "disabled"
     }
   },
   "execution_mode": "automated",

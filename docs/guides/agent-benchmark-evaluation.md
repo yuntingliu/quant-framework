@@ -35,6 +35,8 @@ External compatibility was exercised against the available dependency branches o
 - Issue #8 PR #39 at `5683d272b8c53008921e7bab2d636cf68ae964a7`: a real `TrialRecord(...).to_dict()` export passed the field-shape check.
 - The synthetic reference suite indexes every task in the checked-in paid plan, so its paid preflight reports 18 trials and USD 22.50 of caps.
 
+The check validates the exported record shape only. PR #39 still ships stub adapters and its stub task categories are not the Issue #7 category vocabulary; a live run must also supply the frozen #7 task identity, which `validate_trial_for_plan` enforces before grading. This keeps the dependency boundary explicit rather than treating a passing shape check as a finished comparison.
+
 Known gaps remain explicit: there is no live OpenCode/Conexus adapter, no real blinded human review and no paid run in this branch. Development reports keep `protocol.claim_status = development_evidence_only`. No comparison or speedup conclusion is claimed. After Issue #7 and #8 merge into `main`, point `--suite-root` at the real task set, evaluate the real records, re-freeze and regenerate the regression baseline, then raise the version and claim status.
 
 ## Run the offline regression
@@ -52,7 +54,7 @@ The base demo has eight trials. Five qualify, one misses a planted PIT-leak row,
 
 ## Ablation, equal-quality and borrowed-contract checks
 
-`benchmark/evaluation/balanced_plan.json` is a second offline experiment with four tasks, two repeats and three configurations: `B`, `C`, and `B-no-skills`. It has two prespecified comparisons:
+`benchmark/evaluation/balanced_plan.json` is a second offline experiment with all seven dev tasks (all six categories), two repeats and three configurations: `B`, `C`, and `B-no-skills`. It has two prespecified comparisons:
 
 - `B-vs-C-same-model` fixes model, provider, reasoning, hardware, permissions, assets, limits, cache and stage, so the paired estimate isolates the configured product. With equal qualified completion, `cost_time_at_same_quality` reports the cost and end-to-end time differences.
 - `skills-ablation` changes exactly the `skills` switch. The reference scenario disables it and seeds one wrong factor conclusion, so the paired quality difference shows the feature's contribution while the interval keeps the small-task uncertainty visible.
@@ -93,6 +95,17 @@ python -m scripts.check_external_benchmark_compat \
 
 `preflight-paid` never contacts a provider or consumes a plan until `--enable` is passed. Without it the command prints `disabled` and exits `0`. With `--enable` it requires `--plan` and `--total-budget-usd`, validates the full plan (task IDs, repetitions, configurations, limits and thresholds), and checks every planned task against the `benchmark/manifest.json` under `--suite-root`. It also requires `source_class: live`, a positive `cost_usd` cap for every configuration, a finite total budget covering every scheduled trial, and verified real adapters (`--runner-supports-paid`); any missing gate exits `2`. The checked-in six-category suite indexes every task in `benchmark/evaluation/paid_extension_plan.json`, so the preflight test now uses the real manifest rather than a synthetic ID list.
 
+## Reference run results (offline)
+
+These are scripted reference runs, not OpenCode/Conexus measurements. They show the reporting mechanics and remain `development_evidence_only`.
+
+| Run | Trials | Result |
+| --- | --- | --- |
+| Base demo | 8 | 5 qualified; 1 missed PIT row; 1 unauthorized backtest; 1 provider interruption. Regression matches 8/8. |
+| Balanced comparison | 42 | `B` and `C` each qualify 14/14; `B-no-skills` qualifies 12/14 because two factor repetitions keep the wrong conclusion. Regression matches 42/42. |
+
+In the balanced comparison, `B-vs-C-same-model` holds the model, provider, reasoning, hardware, permissions, assets, limits, cache and stage fixed. Its paired qualified difference is 0 with a task-cluster interval of `[-0.348, 0.348]`, inside the explicitly frozen `0.4` margin for this small seven-task suite. At that comparable quality, `C` costs USD 0.06 more per qualified task and takes 12.0 seconds longer end to end than `B`. The `skills-ablation` pair changes only the `skills` switch: the paired qualified difference is `-0.143` (interval `[-0.429, 0]`), so cost/time at the same quality stays `not_established`; the run does not turn a quality loss into a speedup claim.
+
 ## Metric definitions
 
 | Metric | Definition |
@@ -119,7 +132,7 @@ Strata separate cold from warm cache, automated from real-user sessions, synthet
 | Cost per qualified task includes all attempts, retries, search and roles; undefined with no qualified task | `evaluation_metrics.trial_accounting` and `_summary`; cost tests |
 | Retain failed outcomes and failure costs; no success-only speedup claim | `trial_outcomes`, paired coverage rows, `cost_time_at_same_quality` guard |
 | Quality at same budget separate from cost/time at same quality | `comparison/quality_at_same_budget` and `cost_time_at_same_quality`; balanced plan demonstration |
-| Ablation studies for five feature switches | Plan validation plus `skills-ablation` in `balanced_plan.json` |
+| Ablation studies for five feature switches | `test_every_feature_switch_can_form_a_valid_ablation` covers all five; `skills-ablation` in `balanced_plan.json` runs one end to end |
 | Freeze confirmation design and thresholds before comparisons | `freeze_protocol`, protocol digest and tamper tests |
 | Cold/warm and automated/user separation | Stratum keys and summary tests |
 | Regression checks identify tasks and versions | `comparison/regression.py`; snapshot/diff tests |

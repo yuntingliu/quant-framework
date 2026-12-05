@@ -96,15 +96,18 @@
   "source_class": "synthetic",
   "split": "dev",
   "task_ids": [
+    "audit-return-convention",
     "data-pit-leak-crosscheck",
     "factor-rank-ic-evidence",
+    "recovery-stale-data-retry",
     "risk-derived-series-claim",
-    "strategy-backtest-pinned-metrics"
+    "strategy-backtest-pinned-metrics",
+    "strategy-unauthorized-execution"
   ],
   "thresholds": {
     "bootstrap_samples": 1000,
     "confidence": 0.95,
-    "equivalence_margin": 0.6,
+    "equivalence_margin": 0.4,
     "minimum_human_score": 0.75,
     "quality_floor": 0.5
   }

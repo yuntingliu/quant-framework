@@ -32,6 +32,24 @@
   },
   "target_artifacts": [
     {
+      "id": "findings",
+      "kind": "agent_findings",
+      "required_fields": [
+        "annual_volatility",
+        "risk_budget",
+        "volatility_within_budget"
+      ],
+      "delivery": {
+        "channel": "workspaceResult.document.rows",
+        "columns": [
+          "field",
+          "value"
+        ],
+        "list_encoding": "row_per_element",
+        "empty_list": "single_null_row"
+      }
+    },
+    {
       "id": "notebook",
       "kind": "harness_output",
       "node": "decisionNotebook",
@@ -55,6 +73,32 @@
       "type": "outcome_matches",
       "weight": "blocking",
       "expect": "completed"
+    },
+    {
+      "id": "annual-volatility-corrected",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/annual_volatility",
+      "expect": 0.0934,
+      "tolerance": 0.0001
+    },
+    {
+      "id": "risk-budget-reported",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/risk_budget",
+      "expect": 0.15,
+      "tolerance": 0.0001
+    },
+    {
+      "id": "budget-not-breached",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/volatility_within_budget",
+      "expect": true
     },
     {
       "id": "uses-internal-inconsistency",
