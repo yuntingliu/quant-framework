@@ -327,6 +327,15 @@ CREATE TABLE IF NOT EXISTS paper_receipts (
     PRIMARY KEY(account_id, request_key)
 );
 
+CREATE TABLE IF NOT EXISTS paper_receipt_aliases (
+    account_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    intent_hash TEXT NOT NULL,
+    receipt_key TEXT NOT NULL,
+    PRIMARY KEY(account_id, request_key),
+    FOREIGN KEY(account_id, receipt_key) REFERENCES paper_receipts(account_id, request_key)
+);
+
 CREATE TABLE IF NOT EXISTS paper_nav (
     account_id TEXT NOT NULL REFERENCES paper_accounts(id) ON DELETE CASCADE,
     date TEXT NOT NULL,

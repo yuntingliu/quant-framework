@@ -1369,7 +1369,7 @@ def _execute_target(
         quotes = market_quotes(trade_rows, field)
         marks = {s: q["price"] for s, q in quotes.items() if q["price"]}
         holdings = {s: w * capital / marks[s] for s, w in current.items() if s in marks}
-        locked_value = sum(w * capital for s, w in current.items() if s not in marks)
+        unpriced_holdings = {s: w * capital for s, w in current.items() if s not in marks}
         versioned_targets = dict(requested_target)
         for route in fallback_routes:
             weight = route["weight"]
@@ -1381,7 +1381,7 @@ def _execute_target(
             (1 - sum(current.values())) * capital,
             holdings,
             marks,
-            unpriced_value=locked_value,
+            unpriced_holdings=unpriced_holdings,
         )
         executed = dict(current)
         for order in plan["orders"]:
@@ -1401,6 +1401,7 @@ def _execute_target(
             "rules": dict(RULES),
             "capital": capital,
             "orders": plan["orders"],
+            "unfilled_notional_by_reason": plan["unfilled_notional_by_reason"],
             "capacity_rejection_symbols": [
                 o["symbol"] for o in plan["orders"] if o["reason"] == "capacity"
             ],

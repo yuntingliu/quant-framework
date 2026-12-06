@@ -55,12 +55,18 @@ def max_weight(conn, project_id):
     return float(json.loads(row[0]).get("max_weight", 1.0)) if row else 0.10
 
 
-def _receipt(conn, account, key, intent):
+def load_receipt(conn, account, key, intent=None):
     row = conn.execute(
-        "SELECT * FROM paper_receipts WHERE account_id=? AND request_key=?", (account, key)
+        """SELECT intent_hash, report_json FROM paper_receipts
+           WHERE account_id=:account AND request_key=:key
+           UNION ALL
+           SELECT a.intent_hash, r.report_json FROM paper_receipt_aliases a
+           JOIN paper_receipts r ON r.account_id=a.account_id AND r.request_key=a.receipt_key
+           WHERE a.account_id=:account AND a.request_key=:key""",
+        {"account": account, "key": key},
     ).fetchone()
     if row:
-        if row["intent_hash"] != intent:
+        if intent is not None and row["intent_hash"] != intent:
             raise PermissionError("idempotency key already belongs to a different request")
         return json.loads(row["report_json"])
 
@@ -143,9 +149,7 @@ def run_paper(
     if execute and not confirm:
         raise PermissionError("Paper execution requires confirmation")
     if execute and not (manual or signal_id or preview_id or idempotency_key):
-        raise ValueError(
-            "pin a signal, preview or idempotency key when executing the latest signal"
-        )
+        raise PermissionError("preview_id is required to confirm a new rebalance")
     project = project_id or strategy_id
     selected = strategy_key or (strategy_id if project_id else None)
     intent = fingerprint([project, selected, signal_id, profile, manual])
@@ -162,7 +166,7 @@ def run_paper(
     with closing(ResultStore()) as store:
         store.ensure_paper_account(account_id)
         with store.paper_transaction() as conn:
-            if execute and key and (saved := _receipt(conn, account_id, key, intent)):
+            if execute and key and (saved := load_receipt(conn, account_id, key, intent)):
                 return saved
             if manual and not signal_id:
                 signal, source = (
@@ -178,18 +182,23 @@ def run_paper(
                 signal, source = _signal(store, conn, signal_id, project, selected, profile)
             if key is None:
                 key = namespace + signal["id"]
-                if execute and (saved := _receipt(conn, account_id, key, intent)):
-                    return saved
             if execute and signal and not manual:
                 # A signal is a single rebalance instruction even when a caller changes retry keys.
                 prior = conn.execute(
-                    """SELECT report_json FROM paper_receipts WHERE account_id=?
+                    """SELECT request_key, report_json FROM paper_receipts WHERE account_id=?
                        AND request_key LIKE 'rebalance:%'
                        AND json_extract(report_json, '$.signal_id')=? LIMIT 1""",
                     (account_id, signal["id"]),
                 ).fetchone()
                 if prior:
-                    return json.loads(prior[0])
+                    if key != prior["request_key"]:
+                        conn.execute(
+                            "INSERT INTO paper_receipt_aliases VALUES (?,?,?,?)",
+                            (account_id, key, intent, prior["request_key"]),
+                        )
+                    return json.loads(prior["report_json"])
+                if not preview_id:
+                    raise PermissionError("preview_id is required to confirm a new rebalance")
             targets = signal["targets"] if signal else {}
             sleeve = sleeve_id(source["project_id"], source["strategy_key"]) if signal else RESERVE
             weight_limit = max_weight(conn, source["project_id"]) if signal else 1.0
@@ -329,11 +338,6 @@ def run_paper(
             }
             if not execute:
                 return report
-            if sleeve not in books and book["capital"] > 0:
-                conn.execute(
-                    "INSERT INTO paper_allocations VALUES (?,?,?)",
-                    (account_id, sleeve, book["capital"]),
-                )
             store.mark_paper_positions(
                 {s: q["price"] for s, q in quotes.items() if q["price"]},
                 date,
@@ -346,6 +350,11 @@ def run_paper(
                 nav_date=date,
                 sleeve=sleeve,
             )
+            if booked["fill_ids"] and sleeve not in books:
+                conn.execute(
+                    "INSERT INTO paper_allocations VALUES (?,?,?)",
+                    (account_id, sleeve, book["capital"]),
+                )
             fills = iter(booked["fill_ids"])
             for order, order_id in zip(orders, booked["order_ids"]):
                 order["order_id"] = order_id

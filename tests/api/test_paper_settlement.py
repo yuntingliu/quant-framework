@@ -80,6 +80,11 @@ def post(client, endpoint, **body):
     return response.json()
 
 
+def settle(client, **body):
+    preview = post(client, "rebalance/preview", **body)
+    return post(client, "rebalance/execute", **body, confirm=True, preview_id=preview["preview_id"])
+
+
 def test_strategy_ledgers_retry_and_capital_comparison(desk):
     client, connect, market, signals = desk
     post(
@@ -122,7 +127,7 @@ def test_strategy_ledgers_retry_and_capital_comparison(desk):
     assert first["executed_weights"][SYMBOL] == pytest.approx(7000 / (8000 - order["total_cost"]))
     assert first["executed_weights"][SYMBOL] < first["target_weights"][SYMBOL]
     assert first["account"]["cash"] == pytest.approx(20000 - 7000 - order["total_cost"])
-    second = post(client, "rebalance/execute", signal_id=signals["b"], confirm=True)
+    second = settle(client, signal_id=signals["b"])
     assert second["orders"][0]["fill_quantity"] == 300
     assert second["orders"][0]["reason"] == "capacity"
     assert second["source_sha256"] == "b" * 64
@@ -139,6 +144,131 @@ def test_strategy_ledgers_retry_and_capital_comparison(desk):
         assert conn.execute("SELECT count(*) FROM paper_fills").fetchone()[0] == 2
         conn.execute("UPDATE paper_accounts SET cash=cash+1")
         assert not allocation_state(conn, "paper")["balanced"]
+
+
+def test_retry_alias_stays_with_original_signal(desk):
+    client, connect, _, signals = desk
+    latest = dict(project_id="example", strategy_key="a")
+    first = settle(client, **latest, idempotency_key="original")
+    retry = {**latest, "confirm": True, "idempotency_key": "reconnected"}
+    assert post(client, "rebalance/execute", **retry) == first
+    with closing(connect()) as store:
+        new_id = store.save_signal(
+            "example",
+            "2025-01-02",
+            {SYMBOL: 0.5},
+            profile="runtime",
+            strategy_key="a",
+            source_sha256="a" * 64,
+            revision=1,
+        )
+    assert new_id != signals["a"]
+    assert post(client, "rebalance/preview", **latest)["signal_id"] == new_id
+    assert post(client, "rebalance/execute", **retry) == first
+    assert client.get("/api/paper/reports/rebalance:reconnected").json() == first
+    changed = client.post("/api/paper/rebalance/execute", json={**retry, "signal_id": new_id})
+    assert changed.status_code == 409
+    assert len(client.get("/api/paper/orders").json()) == 1
+    assert len(client.get("/api/paper/fills").json()) == 1
+
+
+def test_new_rebalance_requires_current_preview(desk):
+    client, _, market, signals = desk
+    payload = dict(signal_id=signals["a"], idempotency_key="pending")
+    old = post(client, "rebalance/preview", **payload)
+    market.row.update(raw_close=10.5, close=10.5)
+    for token in ({}, {"preview_id": old["preview_id"]}):
+        refused = client.post(
+            "/api/paper/rebalance/execute", json={**payload, **token, "confirm": True}
+        )
+        assert refused.status_code == 409
+    assert client.get("/api/paper/orders").json() == []
+    assert settle(client, **payload)["orders"][0]["price"] == 10.5
+
+
+@pytest.mark.parametrize("block", ["risk", "suspension"])
+def test_first_unfilled_strategy_leaves_reserve_available(desk, monkeypatch, block):
+    client, _, market, signals = desk
+    post(client, "accounts", account_id="sized", initial_cash=10000)
+    if block == "risk":
+        monkeypatch.setattr(paper_service, "max_weight", lambda conn, project: 0.5)
+    else:
+        market.suspended = True
+    first = settle(client, account_id="sized", signal_id=signals["a"])
+    assert first["orders"][0]["fill_quantity"] == 0
+    assert first["orders"][0]["reason"] == ("max_weight" if block == "risk" else "suspension")
+    books = first["reconciliation"]["sleeves"]
+    assert set(books) == {"reserve"} and books["reserve"]["cash"] == 10000
+    monkeypatch.setattr(paper_service, "max_weight", lambda conn, project: 1.0)
+    market.suspended = False
+    second = settle(client, account_id="sized", signal_id=signals["b"])
+    assert second["orders"][0]["fill_quantity"] == 900
+    assert second["reconciliation"]["balanced"]
+    assert second["reconciliation"]["sleeves"][sleeve_id("example", "b")]["capital"] == 10000
+
+
+@pytest.mark.parametrize(
+    "column,value", [("symbol", "600001.SH"), ("action", "sell"), ("account_id", "other")]
+)
+def test_reconciliation_detects_order_identity_mismatches(desk, column, value):
+    client, connect, _, signals = desk
+    receipt = settle(client, signal_id=signals["a"])
+    order_id = receipt["order_ids"][0]
+    with closing(connect()) as store, store.paper_transaction() as conn:
+        store.ensure_paper_account("other")
+        conn.execute(f"UPDATE orders SET {column}=? WHERE id=?", (value, order_id))
+        for account in ("paper", "other") if column == "account_id" else ("paper",):
+            state = allocation_state(conn, account)
+            assert not state["balanced"] and state["order_mismatches"] == [order_id]
+
+
+def test_reconciliation_reports_fill_in_wrong_account(desk):
+    client, connect, _, signals = desk
+    receipt = settle(client, signal_id=signals["a"])
+    with closing(connect()) as store, store.paper_transaction() as conn:
+        store.ensure_paper_account("other")
+        conn.execute(
+            "UPDATE paper_fills SET account_id='other' WHERE id=?", (receipt["fill_ids"][0],)
+        )
+        for account in ("paper", "other"):
+            state = allocation_state(conn, account)
+            assert not state["balanced"] and state["order_mismatches"] == receipt["order_ids"]
+
+
+@pytest.mark.parametrize(
+    "weight,side,gap",
+    [(0, "sell", 5000), (0.25, "sell", 2500), (0.75, "buy", 2500), (0.5, None, 0)],
+)
+def test_unpriced_holding_keeps_value_and_order_identity(desk, weight, side, gap):
+    _, _, market, _ = desk
+    rows = market.get_bars().assign(is_suspended=False, raw_close=None)
+    values, cash, _, audit = _execute_target(
+        {
+            "decision": {"target_weights": {SYMBOL: weight} if weight else {}},
+            "policy": {"rules_version": RULES["version"]},
+        },
+        {SYMBOL: 0.5},
+        0.5,
+        {SYMBOL: 10},
+        rows,
+        1.0,
+        field="close",
+        project={"settings": {"portfolio_value": 10000}},
+        strict_execution_data=True,
+        session=None,
+        as_of=pd.Timestamp(SESSION),
+        event="session_close",
+        execution_data_fill=False,
+    )
+    assert values == {SYMBOL: 0.5} and cash == 0.5
+    assert audit["successful_trade_count"] == 0 and audit["total_cost"] == 0
+    assert audit["attempted_trade_count"] == len(audit["orders"]) == int(side is not None)
+    if side:
+        order = audit["orders"][0]
+        assert (order["symbol"], order["action"], order["status"]) == (SYMBOL, side, "rejected")
+        assert order["price"] is None and order["quantity"] is None and order["fill_quantity"] == 0
+        assert order["reason"] in {"market_state", "missing_price"}
+        assert audit["unfilled_notional_by_reason"] == {order["reason"]: gap}
 
 
 @pytest.mark.parametrize("change", ["market", "rules", "account", "risk"])
@@ -196,9 +326,7 @@ def test_event_backtest_matches_paper_fill(desk, capital, price, reason):
     client, _, market, signals = desk
     market.row.update(raw_close=price, close=price)
     post(client, "accounts", account_id="sized", initial_cash=capital)
-    report = post(
-        client, "rebalance/execute", account_id="sized", signal_id=signals["a"], confirm=True
-    )
+    report = settle(client, account_id="sized", signal_id=signals["a"])
     rows = market.get_bars().assign(is_suspended=False)
     _, cash, _, audit = _execute_target(
         {
@@ -237,7 +365,8 @@ def test_suspension_missing_data_and_invalid_market(desk):
 
 def test_atomic_rollback_and_immutable_report(desk):
     client, connect, _, signals = desk
-    request = dict(signal_id=signals["a"], confirm=True)
+    preview = post(client, "rebalance/preview", signal_id=signals["a"])
+    request = dict(signal_id=signals["a"], confirm=True, preview_id=preview["preview_id"])
     with closing(connect()) as store, store.paper_transaction() as conn:
         store.ensure_paper_account()
         conn.execute("""CREATE TRIGGER fail_receipt BEFORE INSERT ON paper_receipts

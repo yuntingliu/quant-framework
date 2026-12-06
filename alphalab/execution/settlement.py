@@ -125,16 +125,24 @@ def target_plan(
     used=None,
     bought_today=None,
     blocked=None,
-    unpriced_value=0.0,
+    unpriced_holdings=None,
 ):
     if any(not math.isfinite(w) or w < 0 for w in targets.values()):
         raise ValueError("target weights must be finite and non-negative")
     quantities = holdings.copy()
-    equity = cash + unpriced_value + sum(q * marks[s] for s, q in holdings.items())
+    # The SDK carries market value across a missing raw quote. Share quantity is unknown.
+    carried = unpriced_holdings or {}
+    opening_values = {**carried, **{s: q * marks[s] for s, q in holdings.items()}}
+    equity = cash + sum(opening_values.values())
     orders = []
-    for symbol in sorted(set(targets) | set(holdings)):
+    for symbol in sorted(set(targets) | set(opening_values)):
         price = quotes.get(symbol, {}).get("price") or marks.get(symbol)
         target = targets.get(symbol, 0)
+        if symbol in carried:
+            gap = equity * target - carried[symbol]
+            if abs(gap) > 1e-7:
+                orders.append((symbol, "buy" if gap > 0 else "sell", None))
+            continue
         held = quantities.get(symbol, 0)
         desired = equity * target / price if price else 0
         delta = desired - held
@@ -147,7 +155,7 @@ def target_plan(
         item = quote_order(
             symbol,
             side,
-            requested,
+            requested or 0.0,
             quotes.get(symbol, {}),
             cash,
             max(0, quantities.get(symbol, 0) - (bought_today or {}).get(symbol, 0)),
@@ -160,17 +168,18 @@ def target_plan(
         results.append(
             {
                 **item,
+                "quantity": requested,
                 "target_weight": targets.get(symbol, 0),
                 "target_value": equity * targets.get(symbol, 0),
             }
         )
-    values = {s: q * marks[s] for s, q in quantities.items() if q}
-    closing = cash + unpriced_value + sum(values.values())
+    values = {**carried, **{s: q * marks[s] for s, q in quantities.items() if q}}
+    closing = cash + sum(values.values())
     weights = {s: value / closing for s, value in values.items()} if closing else {}
     shortfall = {}
     for order in results:
         if not order["price"]:
-            held_value = holdings.get(order["symbol"], 0) * marks.get(order["symbol"], 0)
+            held_value = opening_values.get(order["symbol"], 0)
             reason = order["reason"] or "missing_price"
             shortfall[reason] = shortfall.get(reason, 0) + abs(order["target_value"] - held_value)
         for reason, qty in order["unfilled_quantity_by_reason"].items():
@@ -184,7 +193,8 @@ def target_plan(
         "target_weights": targets,
         "projected_weights": weights,
         "weight_difference": {
-            s: weights.get(s, 0) - targets.get(s, 0) for s in sorted(set(quantities) | set(targets))
+            s: weights.get(s, 0) - targets.get(s, 0)
+            for s in sorted(set(opening_values) | set(targets))
         },
         "orders": results,
         "total_cost": sum(o["total_cost"] for o in results),

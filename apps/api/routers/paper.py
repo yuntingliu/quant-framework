@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from contextlib import closing
 from typing import Literal
 
@@ -13,6 +12,7 @@ from alphalab.dataio import MissingDataError
 from alphalab.execution.ledger import allocation_state, configure_account, sleeve_id
 from apps.api.models import PaperOrderRequest, PaperRebalanceRequest
 from apps.api.models.api import PaperAccountRequest, PaperSignalRequest
+from apps.api.services.paper_service import load_receipt
 from apps.api.services.result_service import (
     create_paper_order,
     execute_paper_rebalance,
@@ -48,13 +48,10 @@ def open_account(request: PaperAccountRequest) -> dict:
 @router.get("/reports/{request_key}")
 def execution_report(request_key: str, account_id: str = "paper") -> dict:
     with closing(ResultStore()) as store, store.paper_transaction() as conn:
-        row = conn.execute(
-            "SELECT report_json FROM paper_receipts WHERE account_id=? AND request_key=?",
-            (account_id, request_key),
-        ).fetchone()
-    if row is None:
+        receipt = load_receipt(conn, account_id, request_key)
+    if receipt is None:
         raise HTTPException(status_code=404, detail="execution report not found")
-    return json.loads(row[0])
+    return receipt
 
 
 @router.get("/reconciliation")

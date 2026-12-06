@@ -31,8 +31,12 @@ def allocation_state(conn, account_id):
         (account_id,),
     )
     total_qty = {}
+    mismatches = set()
     for fill in rows:
-        book = sleeves[fill["sleeve"] or RESERVE]
+        book = sleeves.get(fill["sleeve"] or RESERVE)
+        if book is None:
+            mismatches.add(fill["order_id"])
+            continue
         direction = 1 if fill["action"] == "buy" else -1
         delta = direction * fill["quantity"]
         book["cash"] -= delta * fill["price"] + fill["commission"]
@@ -51,7 +55,7 @@ def allocation_state(conn, account_id):
         if abs(total_qty.get(s, 0) - positions.get(s, 0)) > 1e-7
     }
     cash_error = sum(b["cash"] for b in sleeves.values()) - account["cash"]
-    mismatches = [
+    mismatches.update(
         r[0]
         for r in conn.execute(
             """SELECT o.id FROM orders o LEFT JOIN paper_fills f ON f.order_id=o.id
@@ -61,10 +65,15 @@ def allocation_state(conn, account_id):
                   o.fill_quantity*o.price*0.0003,0)) > 0.000001
            OR abs(coalesce(sum(f.quantity*f.price),0)-
                   coalesce(o.fill_quantity*coalesce(o.fill_price,o.price),0)) > 0.000001
-           OR (o.status IN ('unfilled','rejected') AND count(f.id)>0)""",
-            (account_id,),
+           OR (o.status IN ('unfilled','rejected') AND count(f.id)>0)
+           OR max(f.symbol IS NOT o.symbol OR f.action IS NOT o.action
+                  OR f.account_id IS NOT o.account_id) FILTER (WHERE f.id IS NOT NULL)
+           UNION
+           SELECT f.order_id FROM paper_fills f LEFT JOIN orders o ON o.id=f.order_id
+           WHERE f.account_id=? AND o.account_id IS NOT f.account_id""",
+            (account_id, account_id),
         )
-    ]
+    )
     marks = dict(
         conn.execute(
             "SELECT symbol, market_price FROM paper_positions WHERE account_id=?", (account_id,)
@@ -79,7 +88,7 @@ def allocation_state(conn, account_id):
         "balanced": abs(cash_error) < 1e-6 and not errors and not mismatches,
         "cash_difference": cash_error,
         "holding_differences": errors,
-        "order_mismatches": mismatches,
+        "order_mismatches": sorted(mismatches),
         "sleeves": sleeves,
     }
 

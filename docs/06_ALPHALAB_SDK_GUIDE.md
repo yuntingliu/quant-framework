@@ -453,7 +453,8 @@ checks as paper execution inside the daily event engine.
 1. `POST /api/paper/accounts` with `account_id`, `initial_cash` and an optional list of
    `allocations` containing `project_id`, `strategy_key` and `capital`. Configure allocations
    before trading. Unallocated cash and pre-versioned holdings appear in the reserve.
-   On an unconfigured account the first strategy can claim remaining unallocated cash.
+   An unconfigured strategy claims the remaining available cash on its first fill. A rejected
+   or unfilled submission leaves the cash available to other strategies.
 2. `POST /api/paper/signals` with `project_id`, `strategy_key`, `as_of_date` and
    `confirm_python_execution: true` to run the selected SDK portfolio and pin its source hash
    and revision. Historical signals without a source bundle retain a null source identity.
@@ -462,8 +463,10 @@ checks as paper execution inside the daily event engine.
    uses the same quotes and rules. Inspect target and projected weights, idle cash, fees,
    capacity loss and the reason for each unfilled quantity.
 4. `POST /api/paper/rebalance/execute` with the same fields, the returned `preview_id` and
-   `confirm: true`. Changed inputs return HTTP 409 and require a fresh preview. Use the same
-   signal and request key for retries. Manual `POST /api/paper/orders` accepts an
+   `confirm: true`. A new rebalance with a missing or stale preview ID returns HTTP 409.
+   Retry a settled request with the same key to retrieve its receipt, even if the market or
+   latest signal has changed. An additional key used to recover that receipt also stays bound
+   to it. Manual `POST /api/paper/orders` accepts an
    `idempotency_key` and optional limit price. Reuse the key after a lost acknowledgement.
    Give intentionally distinct identical manual orders different keys. A key is scoped to the
    account and operation. Reusing it for different instructions returns HTTP 409.
@@ -471,7 +474,12 @@ checks as paper execution inside the daily event engine.
    It stores the quote snapshot, its hash, capital, source identity, risk checks, rule parameters
    and order/fill IDs. `GET /api/paper/orders` includes rejected and unfilled orders.
    `GET /api/paper/fills` returns booked fills. Filter both endpoints by `account_id`.
-   `GET /api/paper/reconciliation` checks order quantities, notionals and costs against fills
+   `GET /api/paper/reconciliation` checks each order's account, symbol, side, quantity,
+   notional and costs against its fills
    and replays cash and positions by strategy. Each buy debits notional plus total costs. Each
    sell credits notional less total costs. The legacy SQLite `commission` column stores the
    total cash charge. The versioned order breakdown identifies brokerage, tax, transfer and impact.
+
+In SDK backtests, a held symbol with no raw execution price retains its carried value.
+A target change produces a rejected order with its side and unfilled notional. The requested
+share quantity is null when the engine only knows the position's value.
