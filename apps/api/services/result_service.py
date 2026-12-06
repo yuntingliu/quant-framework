@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import math
 import re
 
-import pandas as pd
-
-from alphalab import ResultStore, StrategyRepository
-from alphalab.dataio import MissingDataError
-from apps.api.services.data_service import _engine
+from alphalab import ResultStore
+from apps.api.services.paper_service import run_paper, session_quotes
 
 _EXECUTION_COUNTER_FIELDS = (
     "attempted_trade_count",
@@ -400,10 +395,10 @@ def list_backtests(limit: int = 20) -> list[dict]:
     return records
 
 
-def list_paper_orders(limit: int = 100) -> list[dict]:
+def list_paper_orders(limit: int = 100, account_id: str | None = None) -> list[dict]:
     store = ResultStore()
     try:
-        frame = store.list_orders(limit=limit)
+        frame = store.list_orders(limit=limit, account_id=account_id)
     finally:
         store.close()
     return frame.fillna("").to_dict("records") if not frame.empty else []
@@ -414,7 +409,8 @@ def paper_account_summary(account_id: str = "paper", profile: str = "demo") -> d
     try:
         positions = store.list_paper_positions(account_id)
         symbols = positions["symbol"].astype(str).tolist() if not positions.empty else []
-        latest_date, prices = _latest_prices(profile, symbols)
+        latest_date, quotes = session_quotes(profile, symbols)
+        prices = {s: q["price"] for s, q in quotes.items() if q["price"]}
         account = store.mark_paper_positions(prices, latest_date, account_id=account_id)
         positions = store.list_paper_positions(account_id)
         nav = store.paper_nav(account_id)
@@ -438,235 +434,44 @@ def list_paper_fills(account_id: str = "paper", limit: int = 100) -> list[dict]:
     return frame.fillna("").to_dict("records") if not frame.empty else []
 
 
-def _project_max_weight(project_id: str) -> float:
-    repository = StrategyRepository()
-    try:
-        project = repository.get_project(project_id, include_source=False)
-    finally:
-        repository.close()
-    if project is None:
-        return 0.10
-    return float(project.get("settings", {}).get("max_weight", 1.0))
+def preview_paper_rebalance(**request) -> dict:
+    return run_paper(**request)
 
 
-def preview_paper_rebalance(
-    *,
-    strategy_id: str | None = None,
-    signal_id: str | None = None,
-    profile: str = "demo",
-    account_id: str = "paper",
-) -> dict:
-    if profile not in {"demo", "runtime"}:
-        raise ValueError("profile must be demo or runtime")
-    store = ResultStore()
-    try:
-        signal = store.get_signal(signal_id) if signal_id else None
-        if signal is None and strategy_id:
-            signal = store.get_latest_signal(strategy_id, profile)
-        if signal is None:
-            raise KeyError("signal")
-        if signal.get("profile", "demo") != profile:
-            raise ValueError("Signal profile does not match the requested paper profile")
-        targets = {
-            str(symbol).upper(): float(weight)
-            for symbol, weight in signal.get("targets", {}).items()
-            if float(weight) > 0
-        }
-        maximum_weight_limit = _project_max_weight(str(signal["strategy_id"]))
-        positions = store.list_paper_positions(account_id)
-        position_symbols = positions["symbol"].astype(str).tolist() if not positions.empty else []
-        symbols = sorted(set(position_symbols) | set(targets))
-        price_date, prices = _latest_prices(profile, symbols)
-        account = store.mark_paper_positions(prices, price_date, account_id=account_id)
-        positions = store.list_paper_positions(account_id)
-    finally:
-        store.close()
-
-    current = {str(row["symbol"]): float(row["quantity"]) for row in positions.to_dict("records")}
-    equity = float(account["equity"])
-    orders = []
-    for symbol in symbols:
-        price = prices.get(symbol)
-        if price is None or price <= 0:
-            continue
-        target_value = equity * targets.get(symbol, 0.0)
-        target_quantity = math.floor(target_value / price / 100.0) * 100.0
-        delta = target_quantity - current.get(symbol, 0.0)
-        if abs(delta) < 1e-9:
-            continue
-        quantity = abs(delta)
-        orders.append(
-            {
-                "symbol": symbol,
-                "action": "buy" if delta > 0 else "sell",
-                "quantity": quantity,
-                "price": float(price),
-                "notional": quantity * float(price),
-                "commission": quantity * float(price) * 0.0003,
-                "target_weight": targets.get(symbol, 0.0),
-            }
-        )
-    sell_proceeds = sum(
-        item["notional"] - item["commission"] for item in orders if item["action"] == "sell"
-    )
-    buy_cost = sum(
-        item["notional"] + item["commission"] for item in orders if item["action"] == "buy"
-    )
-    projected_cash = float(account["cash"]) + sell_proceeds - buy_cost
-    missing_prices = sorted(set(symbols) - set(prices))
-    gross_target = float(sum(targets.values()))
-    maximum_target = max(targets.values(), default=0.0)
-    checks = [
-        _risk_check("signal_targets", bool(targets), f"{len(targets)} targets"),
-        _risk_check(
-            "price_coverage",
-            not missing_prices,
-            "complete" if not missing_prices else f"missing {', '.join(missing_prices)}",
-        ),
-        _risk_check("gross_target", gross_target <= 1.000001, f"{gross_target:.2%}"),
-        _risk_check(
-            "max_weight",
-            maximum_target <= maximum_weight_limit + 1e-6,
-            f"{maximum_target:.2%} / limit {maximum_weight_limit:.2%}",
-        ),
-        _risk_check("cash", projected_cash >= -1e-6, f"projected {projected_cash:,.2f}"),
-        _risk_check(
-            "board_lot", all(item["quantity"] % 100 == 0 for item in orders), "100-share lots"
-        ),
-    ]
-    allowed = all(item["passed"] for item in checks)
-    turnover = sum(item["notional"] for item in orders) / equity if equity > 0 else 0.0
-    preview_payload = {
-        "account_id": account_id,
-        "signal_id": signal["id"],
-        "strategy_id": signal["strategy_id"],
-        "profile": profile,
-        "price_date": price_date,
-        "orders": orders,
-    }
-    preview_id = hashlib.sha256(
-        json.dumps(preview_payload, sort_keys=True).encode("utf-8")
-    ).hexdigest()[:16]
-    return {
-        **preview_payload,
-        "preview_id": preview_id,
-        "allowed": allowed,
-        "risk_status": "ready" if allowed else "blocked",
-        "checks": checks,
-        "account": account,
-        "projected_cash": projected_cash,
-        "turnover": turnover,
-        "gross_target": gross_target,
-        "maximum_target": maximum_target,
-        "maximum_weight_limit": maximum_weight_limit,
-        "disclaimer": "Paper simulation only; no broker order is created.",
-    }
-
-
-def execute_paper_rebalance(
-    *,
-    strategy_id: str | None = None,
-    signal_id: str | None = None,
-    profile: str = "demo",
-    account_id: str = "paper",
-    confirm: bool = False,
-) -> dict:
-    if not confirm:
-        raise PermissionError("Paper rebalance requires explicit confirmation")
-    preview = preview_paper_rebalance(
-        strategy_id=strategy_id,
-        signal_id=signal_id,
-        profile=profile,
-        account_id=account_id,
-    )
-    if not preview["allowed"]:
-        raise ValueError("Paper rebalance is blocked by risk checks")
-    store = ResultStore()
-    try:
-        result = store.apply_paper_orders(
-            preview["orders"],
-            account_id=account_id,
-            signal_id=preview["signal_id"],
-            nav_date=preview["price_date"],
-        )
-        positions = store.list_paper_positions(account_id)
-    finally:
-        store.close()
-    return {
-        "preview_id": preview["preview_id"],
-        "status": "filled",
-        "orders_created": len(result["order_ids"]),
-        "order_ids": result["order_ids"],
-        "fill_ids": result["fill_ids"],
-        "account": result["account"],
-        "positions": positions.fillna("").to_dict("records"),
-    }
+def execute_paper_rebalance(**request) -> dict:
+    return run_paper(execute=True, **request)
 
 
 def create_paper_order(
-    symbol: str,
-    action: str,
-    quantity: float,
-    price: float | None = None,
-    signal_id: str | None = None,
-    profile: str = "demo",
-    account_id: str = "paper",
+    symbol,
+    action,
+    quantity,
+    price=None,
+    signal_id=None,
+    profile="demo",
+    account_id="paper",
+    idempotency_key=None,
 ) -> dict:
-    engine = _engine(profile)
-    if symbol not in engine.get_symbols():
-        raise KeyError(symbol)
-    if price is None:
-        latest = engine.get_latest_date()
-        bars = engine.get_bars([symbol], latest, latest, fields=["close"], use_cache=False)
-        if bars.empty:
-            raise MissingDataError(f"No bundled price for {symbol}")
-        price = float(bars.iloc[-1]["close"])
-    store = ResultStore()
-    try:
-        order_id = store.save_paper_order(
-            symbol,
-            action,
-            quantity,
-            price,
-            signal_id=signal_id,
-            account_id=account_id,
-        )
-        row = store.list_orders(limit=100).loc[lambda frame: frame["id"].eq(order_id)].iloc[0]
-    finally:
-        store.close()
-    return row.fillna("").to_dict()
-
-
-def _latest_prices(profile: str, symbols: list[str]) -> tuple[str, dict[str, float]]:
-    engine = _engine(profile)
-    latest = engine.get_latest_date()
-    if latest is None:
-        raise MissingDataError(f"{profile} market data is not ready")
-    if not symbols:
-        return latest, {}
-    start = (pd.Timestamp(latest) - pd.Timedelta(days=14)).strftime("%Y-%m-%d")
-    bars = engine.get_bars(
-        symbols,
-        start,
-        latest,
-        fields=["close"],
-        strict=False,
-        use_cache=False,
+    report = run_paper(
+        manual={"symbol": symbol, "action": action, "quantity": quantity, "price": price},
+        signal_id=signal_id,
+        profile=profile,
+        account_id=account_id,
+        idempotency_key=idempotency_key,
+        confirm=True,
+        execute=True,
     )
-    if bars.empty:
-        return latest, {}
-    frame = bars.copy()
-    frame["date"] = pd.to_datetime(frame["date"])
-    latest_rows = frame.sort_values("date").groupby("symbol", as_index=False).tail(1)
-    return latest, {
-        str(row["symbol"]).upper(): float(row["close"])
-        for row in latest_rows.to_dict("records")
-        if pd.notna(row["close"])
+    order = report["orders"][0]
+    return {
+        **order,
+        "id": report["order_ids"][0],
+        "account_id": account_id,
+        "request_key": report["request_key"],
+        "signal_id": signal_id,
+        "broker": "paper",
+        "fill_ids": report["fill_ids"],
+        "fill_price": order["price"] if order["fill_quantity"] else None,
     }
-
-
-def _risk_check(name: str, passed: bool, detail: str) -> dict:
-    return {"name": name, "passed": bool(passed), "detail": detail}
 
 
 __all__ = [

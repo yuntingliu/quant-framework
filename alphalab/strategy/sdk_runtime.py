@@ -1033,7 +1033,10 @@ def _event_payload(
         "signal": _signal_payload(signal_result),
         "decision": _decision_payload(decision),
         "decision_changed": decision_changed,
-        "execution_policy": asdict(policy) if policy is not None else None,
+        "execution_policy": (
+            {k: v for k, v in asdict(policy).items() if k != "rules_version" or v is not None}
+            if policy is not None else None
+        ),
         "state": state.validated(),
         "state_sha256": _state_hash(state),
         "invoked": invoked,

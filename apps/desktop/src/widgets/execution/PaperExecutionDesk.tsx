@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Eye, RefreshCw, WalletCards, Zap } from "lucide-react"
 
 import {
@@ -27,6 +27,7 @@ export function PaperExecutionDeskWidget() {
   const [symbol, setSymbol] = useState("")
   const [action, setAction] = useState("buy")
   const [quantity, setQuantity] = useState("100")
+  const pendingManual = useRef<{ intent: string; key: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
@@ -36,7 +37,7 @@ export function PaperExecutionDeskWidget() {
     const [templates, symbolPayload, orderRows, accountPayload] = await Promise.all([
       api.get<Array<{ id: string; name: string }>>("/strategy/projects"),
       api.get<{ symbols: string[] }>(`/data/market/symbols?profile=${profile}`),
-      api.get<PaperOrder[]>("/paper/orders"),
+      api.get<PaperOrder[]>("/paper/orders?account_id=paper"),
       api.get<PaperAccountPayload>(`/paper/account?profile=${profile}`),
     ])
     setStrategies(templates)
@@ -63,6 +64,7 @@ export function PaperExecutionDeskWidget() {
     try {
       const value = await api.post<PaperRebalancePreview>("/paper/rebalance/preview", {
         strategy_id: strategyId,
+        capital_levels: [10000, 1000000],
         profile,
         account_id: "paper",
       })
@@ -80,13 +82,15 @@ export function PaperExecutionDeskWidget() {
     setBusy(true)
     setError("")
     try {
-      await api.post("/paper/rebalance/execute", {
+      const result = await api.post<{ status: string }>("/paper/rebalance/execute", {
+        preview_id: preview.preview_id,
+        capital_levels: [10000, 1000000],
         signal_id: preview.signal_id,
         profile,
         account_id: "paper",
         confirm: true,
       })
-      setMessage("Paper rebalance filled")
+      setMessage(`Paper rebalance: ${result.status}`)
       setPreview(null)
       await refresh()
     } catch (executeError) {
@@ -100,14 +104,20 @@ export function PaperExecutionDeskWidget() {
     setBusy(true)
     setError("")
     try {
-      await api.post<PaperOrder>("/paper/orders", {
+      const intent = JSON.stringify([symbol, action, quantity, profile])
+      if (pendingManual.current?.intent !== intent) {
+        pendingManual.current = { intent, key: crypto.randomUUID() }
+      }
+      const order = await api.post<PaperOrder>("/paper/orders", {
+        idempotency_key: pendingManual.current.key,
         symbol,
         action,
         quantity: Number(quantity),
         profile,
         account_id: "paper",
       })
-      setMessage("Manual paper order filled")
+      pendingManual.current = null
+      setMessage(`Manual paper order: ${order.status}`)
       await refresh()
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError))
@@ -165,6 +175,12 @@ export function PaperExecutionDeskWidget() {
               {preview.risk_status}
             </strong>
           </div>
+          {preview.capital_comparison?.map((level) => (
+            <div className="detail-strip" key={level.opening_equity}>
+              <strong>Capital ¥{money(level.opening_equity)}</strong>
+              <span>Projected cash ¥{money(level.projected_cash)} · Costs ¥{level.total_cost.toFixed(2)}</span>
+            </div>
+          ))}
           <div className="risk-list compact-risk-list">
             {preview.checks.map((check) => (
               <div className="risk-row" key={check.name}>
@@ -208,11 +224,11 @@ export function PaperExecutionDeskWidget() {
             <button type="button" onClick={submitManual} disabled={busy}>Submit</button>
           </div>
           <div className="table">
-            <div className="table-row table-head paper-table-row"><span>Symbol</span><span>Side</span><span>Quantity</span><span>Fill</span><span>Status</span></div>
+            <div className="table-row table-head paper-table-row"><span>Symbol</span><span>Side</span><span>Filled / requested</span><span>Fill price</span><span>Status</span></div>
             {orders.slice(0, 12).map((order) => (
               <div className="table-row paper-table-row" key={order.id}>
-                <span>{order.symbol}</span><span>{order.action}</span><span>{order.quantity}</span>
-                <span>{typeof order.fill_price === "number" ? order.fill_price.toFixed(2) : "—"}</span><span>{order.status}</span>
+                <span>{order.symbol}</span><span>{order.action}</span><span>{money(order.fill_quantity)} / {money(order.quantity)}</span>
+                <span>{typeof order.fill_price === "number" ? order.fill_price.toFixed(2) : "—"}</span><span>{order.status}{order.reason ? ` · ${order.reason}` : ""}</span>
               </div>
             ))}
           </div>

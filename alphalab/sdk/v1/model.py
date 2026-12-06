@@ -205,8 +205,13 @@ class ExecutionPolicy:
     max_participation_rate: float = 0.1
     impact_rate: float = 0.0
     fallback_candidates: Sequence[str] = field(default_factory=tuple)
+    rules_version: str | None = None
 
     def __post_init__(self) -> None:
+        if self.rules_version and self.activation != "next_session_close":
+            raise ValueError("cn-mainboard-v1 uses observed close-session capacity")
+        if self.rules_version not in {None, "cn-mainboard-v1"}:
+            raise ValueError("unsupported execution rules version")
         if self.activation not in {"next_session_open", "next_session_close"}:
             raise ValueError("execution activation must be next_session_open or next_session_close")
         for name in (
