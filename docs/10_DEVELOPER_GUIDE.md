@@ -58,25 +58,32 @@ The `dev` extra installs Pyrefly and Ruff for the in-app editor.
 ```bash
 git clone https://github.com/yuntingliu/quant-framework.git
 cd quant-framework
-Step 2: Install, build, and start
-Windows PowerShell
+```
 
-powershell
+### Step 2: Install, build, and start
+
+**Windows PowerShell**
+
+```powershell 
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[app,dev,rq]"
+.\\.venv\\Scripts\\python.exe -m pip install -e ".[app,dev,rq]"
 npm --prefix apps/desktop ci
 npm --prefix apps/desktop run build:web
-.\.venv\Scripts\python.exe scripts/build_conexus_runtime.py
-.\.venv\Scripts\python.exe -m alphalab.cli dev serve
+.\\.venv\\Scripts\\python.exe scripts/build_conexus_runtime.py
+.\\.venv\\Scripts\\python.exe -m alphalab.cli dev serve
+```
+
 macOS / Linux
 
-bash
+```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[app,dev,rq]'
 npm --prefix apps/desktop ci
 npm --prefix apps/desktop run build:web
 .venv/bin/python scripts/build_conexus_runtime.py
 .venv/bin/python -m alphalab.cli dev serve
+```
+
 What each step does:
 
 Command	Purpose
@@ -101,13 +108,14 @@ Run the bundled local Conexus Agent	No (no Conexus cloud account)
 Browse built-in read-only template projects	No
 Sync real market data via RQ	Yes: RQ_USER, RQ_PASSWORD, RQ_HOST, with the required data permissions on your RQ account
 Use the Agent with a language model	Yes: a provider endpoint, model ID, and API key you configure yourself
-Handling credentials safely
 
-Put RQ settings in an untracked .env at the repository root, then restart the backend.
+### Handling credentials safely
 
-Never commit .env, API keys, runtime databases, or generated artifacts.
+Put RQ settings in an untracked `.env` at the repository root, then restart the backend. Never commit `.env`, API keys, runtime databases, or generated artifacts. Because of the no-sandbox warning, only use credentials on a machine and with source code you trust.
 
-Because of the no-sandbox warning, only use credentials on a machine and with source code you trust.
+**Model endpoints:** The model adapter accepts an empty API key for loopback (localhost) endpoints. It requires a key for remote endpoints.
+
+**Data paths:** Market-data cache defaults to `data/cache/` (controlled by `ALPHALAB_CACHE_DIR`). Runtime data (databases, editor mirrors) defaults to `data/runtime/` (controlled by `ALPHALAB_RUNTIME_DIR`). For persistent deployments, configure these directories separately so developers know which to move or preserve.
 
 Your First Research Project
 Create a project in the Project Workbench. Built-in projects are read-only templates that illustrate the source structure.
@@ -137,24 +145,25 @@ Validation	Run backtests; inspect returns, trading constraints, and frozen sourc
 Report	Use the optional Conexus Agent to organize and persist research documents
 A project contains recipe.py, factors/<factor_id>.py, strategies/<strategy_id>.py, and validation.py. Forms and editors update the same canonical source. Saving records a version, and backtests pin the strategy and validation versions.
 
-Core Conexus concepts
-Concept	Role	Analogy
-Agent	The AI worker that reasons about a request, calls a language model, and uses tools	The analyst
-Harness	The control room that receives requests, coordinates the Agent, and tracks state and results	The control room
-Node	The execution environment where tool calls and code actually run	The workbench
-Agent. The Conexus Agent interprets a request, decides the next step, calls a model, and invokes tools. It is optional and runs in one of three modes, selected with the --agent option:
+| Concept | Role | Analogy |
+| :--- | :--- | :--- |
+| Agent | The AI worker that reasons about a request, calls a language model, and uses tools | The analyst |
+| Harness | Defines the publishable graph and its entry point | The blueprint |
+| Node | An entity in the graph, such as an Agent, Tool, or document | The workbench |
+| Host | Serves HTTP, queues top-level Runs, and persists state | The control room |
 
-Bundled local (default for local development): no Conexus cloud account needed.
-
---agent off: manual research with no Agent.
-
---agent remote: connect to an external Agent service.
+**Agent.** The Conexus Agent interprets a request, decides the next step, calls a model, and invokes tools. It is optional and runs in one of three modes, selected with the `--agent` option:
+- Bundled local (default for local development): no Conexus cloud account needed.
+- `--agent off`: manual research with no Agent.
+- `--agent remote`: connect to an external Agent service.
 
 The current model adapter uses OpenAI-compatible Chat Completions. Configure it under Model providers in the sidebar (endpoint, model ID, API key), test the connection, and choose the active profile. See Local Deployment.
 
-Harness. Sits between the UI and the Agent. It accepts requests, hands them to the Agent, tracks progress (including waits on slow operations), and returns output to the interface.
+**Harness.** Defines the publishable graph and its entry point. It does not handle HTTP or track state directly.
 
-Node. Where work is performed. In local development the Node runs directly on your machine with no isolation, which is why the no-sandbox warning applies.
+**Node.** An entity in the graph, such as an Agent, Tool, or document. The bundled AlphaLab research workflow exposes a single Agent, though the core supports delegation between Agent nodes.
+
+**Host.** The local process that serves HTTP, queues top-level Runs, and persists state. Note: Serial execution applies only to top-level Runs on one local Host. A second top-level request waits for the first to finish.
 
 text
         ┌──────────┐      ┌───────────────┐      ┌──────────────┐
@@ -173,21 +182,18 @@ For module boundaries and public interfaces, see Architecture.
 Execution Lifecycle
 This is how a single Agent request (for example, from the Report workbench) moves through the system:
 
-Request. The user submits a request through the AlphaLab UI. The Harness receives it and queues it for the Agent. (Execution is serial, so it waits if another task is running.)
+1. **Request.** The user submits a request through the AlphaLab UI. The Host receives it and queues it for the Agent. (Execution is serial for top-level Runs, so it waits if another task is running.)
+2. **Model call.** The Agent sends context to the configured language model, which decides whether to answer directly or use a tool.
+3. **Tool call.** If a tool is needed, the Agent asks the Node to run it and receives the result.
+4. **Async wait.** For slow operations (like a backtest), the tool returns a job ID. The Agent explicitly checks the status (e.g., `backtest.status` or `backtest.wait`) and then reads the result (e.g., `backtest.summary`). The Agent owns the wait sequence.
+5. **Output.** Once the Agent has a final answer, the Host returns it to the UI, where research documents can be persisted.
 
-Model call. The Agent sends context to the configured language model, which decides whether to answer directly or use a tool.
+See the lifecycle guide for details on cancellation, browser reconnection, and Host restart.
 
-Tool call. If a tool is needed, the Agent asks the Node to run it and receives the result.
+```text
+Request → Model call → Tool call → Async wait → Output
+(repeat as needed)
 
-Async wait. Slow operations (data fetches, long computations) take time. The Harness tracks the pending operation and resumes the Agent when it completes. Steps 2–4 may repeat several times.
-
-Output. Once the Agent has a final answer, the Harness returns it to the UI, where research documents can be persisted.
-
-text
-Request ─▶ Model call ─▶ Tool call ─▶ Async wait ─▶ Output
-              ▲                           │
-              └───────────────────────────┘
-                 (repeat as needed)
 Separate from the Agent: backtests run on a shared daily event engine (daily, weekly, monthly, and custom rebalance schedules). That is a different pipeline from the Agent request lifecycle above.
 
 Future Work: Multi-Agent Support
