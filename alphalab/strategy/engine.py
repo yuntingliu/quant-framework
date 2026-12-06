@@ -10,13 +10,14 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
+import alphalab.execution.settlement as settlement
 from alphalab.analytics.factor_evidence import factor_research_report
 from alphalab.dataio import DataEngine, MissingDataError
-from alphalab.execution.settlement import RULES, market_quotes, target_plan
-from alphalab.execution.settlement import trade_rejection_reason as _trade_rejection_reason
 from alphalab.strategy.config import ExecutionSpec
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkExecutionSession
+
+_trade_rejection_reason = settlement.trade_rejection_reason
 
 _EXECUTION_COUNTER_FIELDS = (
     "attempted_trade_count",
@@ -1362,11 +1363,11 @@ def _execute_target(
         if indexed_rows["date"].notna().any()
         else pd.NaT
     )
-    if policy.get("rules_version") == RULES["version"]:
+    if policy.get("rules_version") == settlement.RULES["version"]:
         if field != "close":
             raise ValueError("cn-mainboard-v1 requires close-session capacity")
         capital = execution_spec.portfolio_value * nav
-        quotes = market_quotes(trade_rows, field)
+        quotes = settlement.market_quotes(trade_rows, field)
         marks = {s: q["price"] for s, q in quotes.items() if q["price"]}
         holdings = {s: w * capital / marks[s] for s, w in current.items() if s in marks}
         unpriced_holdings = {s: w * capital for s, w in current.items() if s not in marks}
@@ -1375,7 +1376,7 @@ def _execute_target(
             weight = route["weight"]
             versioned_targets[route["from"]] -= weight
             versioned_targets[route["to"]] = versioned_targets.get(route["to"], 0) + weight
-        plan = target_plan(
+        plan = settlement.target_plan(
             versioned_targets,
             quotes,
             (1 - sum(current.values())) * capital,
@@ -1398,7 +1399,7 @@ def _execute_target(
             "total_cost": total,
             "impact_cost": impact,
             "fixed_cost": total - impact,
-            "rules": dict(RULES),
+            "rules": dict(settlement.RULES),
             "capital": capital,
             "orders": plan["orders"],
             "unfilled_notional_by_reason": plan["unfilled_notional_by_reason"],
