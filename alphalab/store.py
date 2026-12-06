@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import sqlite3
 import subprocess
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -34,7 +36,14 @@ def _initialize_default_db(path: Path) -> None:
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         shutil.copy2(_SEED_DB, temporary)
-        os.replace(temporary, path)
+        # Publish only if this process won initialization. A retry must never replace a live ledger.
+        try:
+            if os.name == "nt":
+                temporary.rename(path)
+            else:
+                os.link(temporary, path)
+        except FileExistsError:
+            return
         try:
             path.chmod(0o600)
         except OSError:
@@ -70,9 +79,10 @@ class ResultStore:
         self._conn = sqlite3.connect(str(self.path), timeout=30, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout = 30000")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
-        self._migrate()
+        with self.paper_transaction():
+            self._migrate()
 
     def _migrate(self) -> None:
         backtest_columns = {
@@ -125,7 +135,6 @@ class ResultStore:
                 "ALTER TABLE signals ADD COLUMN profile TEXT NOT NULL DEFAULT 'demo'"
             )
         self._migrate_legacy_paper_ledger()
-        self._conn.commit()
 
     def _migrate_legacy_paper_ledger(self) -> None:
         """Materialize the bundled legacy fills into the new paper ledger once."""
@@ -265,14 +274,24 @@ class ResultStore:
     def close(self) -> None:
         self._conn.close()
 
+    @contextmanager
+    def paper_transaction(self):
+        """Serialize account reads, settlement and receipt across SQLite connections."""
+        with self._lock:
+            if self._conn.in_transaction:
+                yield self._conn
+                return
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                yield self._conn
+
     def _write(self, fn) -> None:
         with self._lock:
-            try:
+            if self._conn.in_transaction:
                 fn()
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
+            else:
+                with self._conn:
+                    fn()
 
     def ensure_backtest_subject(
         self,
@@ -607,7 +626,13 @@ class ResultStore:
         current_weights: dict[str, float] | None = None,
         status: str = "pending",
         profile: str = "demo",
+        *,
+        strategy_key: str = "main",
+        source_sha256: str | None = None,
+        revision: int | None = None,
     ) -> str:
+        if source_sha256 is not None and (not strategy_key or revision is None):
+            raise ValueError("a source bundle requires a strategy key and revision")
         signal_id = _uuid()
 
         def work() -> None:
@@ -617,6 +642,11 @@ class ResultStore:
                    VALUES (?, ?, ?, ?, ?)""",
                 (signal_id, strategy_id, profile, signal_date, status),
             )
+            if source_sha256 is not None:
+                self._conn.execute(
+                    "INSERT INTO paper_signal_sources VALUES (?, ?, ?, ?)",
+                    (signal_id, strategy_key, source_sha256, revision),
+                )
             rows = [
                 (signal_id, symbol, float(weight), (current_weights or {}).get(symbol))
                 for symbol, weight in targets.items()
@@ -748,19 +778,17 @@ class ResultStore:
         *,
         account_id: str | None = None,
     ) -> pd.DataFrame:
+        query = """SELECT o.*, d.sleeve, d.session, d.reason,
+                          s.strategy_id AS project_id, src.strategy_key, src.source_sha256
+                   FROM orders o LEFT JOIN paper_order_details d ON o.id=d.order_id
+                   LEFT JOIN signals s ON s.id=o.signal_id
+                   LEFT JOIN paper_signal_sources src ON src.signal_id=s.id"""
+        params = []
         if account_id is not None:
-            return pd.read_sql(
-                """SELECT * FROM orders
-                   WHERE account_id = ?
-                   ORDER BY submitted_at DESC LIMIT ?""",
-                self._conn,
-                params=(account_id, limit),
-            )
-        return pd.read_sql(
-            "SELECT * FROM orders ORDER BY submitted_at DESC LIMIT ?",
-            self._conn,
-            params=(limit,),
-        )
+            query += " WHERE o.account_id=?"
+            params.append(account_id)
+        return pd.read_sql(query + " ORDER BY o.submitted_at DESC, o.rowid DESC LIMIT ?",
+                           self._conn, params=(*params, limit))
 
     def ensure_paper_account(
         self,
@@ -802,9 +830,13 @@ class ResultStore:
     ) -> pd.DataFrame:
         self.ensure_paper_account(account_id)
         return pd.read_sql(
-            """SELECT * FROM paper_fills
-               WHERE account_id = ?
-               ORDER BY filled_at DESC LIMIT ?""",
+            """SELECT f.*, d.sleeve, d.session, o.signal_id, s.strategy_id AS project_id,
+                      src.strategy_key, src.source_sha256, d.breakdown_json
+               FROM paper_fills f JOIN orders o ON o.id=f.order_id
+               LEFT JOIN paper_order_details d ON d.order_id=o.id
+               LEFT JOIN signals s ON s.id=o.signal_id
+               LEFT JOIN paper_signal_sources src ON src.signal_id=s.id
+               WHERE f.account_id=? ORDER BY f.filled_at DESC, f.rowid DESC LIMIT ?""",
             self._conn,
             params=(account_id, limit),
         )
@@ -828,9 +860,10 @@ class ResultStore:
         *,
         account_id: str = "paper",
     ) -> dict:
-        account = self.ensure_paper_account(account_id)
+        self.ensure_paper_account(account_id)
 
         def work() -> None:
+            account = self._conn.execute("SELECT cash FROM paper_accounts WHERE id=?", (account_id,)).fetchone()
             for symbol, price in prices.items():
                 self._conn.execute(
                     """UPDATE paper_positions
@@ -867,8 +900,9 @@ class ResultStore:
                 (account_id, price_date, float(account["cash"]), market_value, equity),
             )
 
-        self._write(work)
-        return self.paper_account(account_id)
+        with self.paper_transaction():
+            work()
+            return self.paper_account(account_id)
 
     def paper_account(self, account_id: str = "paper") -> dict:
         account = self.ensure_paper_account(account_id)
@@ -910,179 +944,219 @@ class ResultStore:
         signal_id: str | None = None,
         commission_rate: float = 0.0003,
         nav_date: str | None = None,
+        sleeve: str | None = None,
     ) -> dict:
         self.ensure_paper_account(account_id)
         order_ids: list[str] = []
         fill_ids: list[str] = []
-        with self._lock:
-            try:
-                self._conn.execute("BEGIN IMMEDIATE")
-                account = self._conn.execute(
-                    "SELECT * FROM paper_accounts WHERE id = ?",
-                    (account_id,),
-                ).fetchone()
-                assert account is not None
-                cash = float(account["cash"])
-                for item in sorted(
-                    orders,
-                    key=lambda value: 0 if value["action"] == "sell" else 1,
+        with self.paper_transaction():
+            account = self._conn.execute(
+                "SELECT * FROM paper_accounts WHERE id = ?",
+                (account_id,),
+            ).fetchone()
+            assert account is not None
+            cash = float(account["cash"])
+            if sleeve is None and self._conn.execute(
+                "SELECT 1 FROM paper_allocations WHERE account_id=? LIMIT 1", (account_id,)
+            ).fetchone():
+                raise ValueError("use paper settlement for an account with allocated strategy funds")
+            for item in sorted(
+                orders,
+                key=lambda value: 0 if value["action"] == "sell" else 1,
+            ):
+                symbol = str(item["symbol"]).upper()
+                action = str(item["action"]).lower()
+                requested = float(item["quantity"])
+                planned = sleeve is not None
+                quantity = float(item["fill_quantity"]) if planned else requested
+                price = float(item.get("price") or 0)
+                status = item["status"] if planned else "filled"
+                if action not in {"buy", "sell"}:
+                    raise ValueError("paper action must be buy or sell")
+                if not all(math.isfinite(value) for value in (requested, quantity, price)):
+                    raise ValueError("paper quantity and price must be finite")
+                if planned and (
+                    quantity < 0
+                    or quantity > requested + 1e-7
+                    or not math.isfinite(item["total_cost"])
+                    or item["total_cost"] < 0
                 ):
-                    symbol = str(item["symbol"]).upper()
-                    action = str(item["action"]).lower()
-                    quantity = float(item["quantity"])
-                    price = float(item["price"])
-                    if action not in {"buy", "sell"}:
-                        raise ValueError("paper action must be buy or sell")
-                    if quantity <= 0 or price <= 0:
-                        raise ValueError("paper quantity and price must be positive")
-                    position = self._conn.execute(
-                        """SELECT * FROM paper_positions
-                           WHERE account_id = ? AND symbol = ?""",
-                        (account_id, symbol),
-                    ).fetchone()
-                    current_quantity = float(position["quantity"]) if position else 0.0
-                    average_cost = float(position["avg_cost"]) if position else 0.0
-                    commission = quantity * price * commission_rate
-                    realized = 0.0
-                    if action == "sell":
-                        if quantity > current_quantity + 1e-9:
-                            raise ValueError(f"Insufficient paper position for {symbol}")
-                        cash += quantity * price - commission
-                        new_quantity = current_quantity - quantity
-                        realized = (price - average_cost) * quantity - commission
-                        if new_quantity <= 1e-9:
-                            self._conn.execute(
-                                """DELETE FROM paper_positions
-                                   WHERE account_id = ? AND symbol = ?""",
-                                (account_id, symbol),
-                            )
-                        else:
-                            self._conn.execute(
-                                """UPDATE paper_positions
-                                   SET quantity = ?, market_price = ?,
-                                       market_value = ? * ?,
-                                       unrealized_pnl = ? * (? - avg_cost),
-                                       updated_at = datetime('now')
-                                   WHERE account_id = ? AND symbol = ?""",
-                                (
-                                    new_quantity,
-                                    price,
-                                    new_quantity,
-                                    price,
-                                    new_quantity,
-                                    price,
-                                    account_id,
-                                    symbol,
-                                ),
-                            )
-                    else:
-                        required_cash = quantity * price + commission
-                        if required_cash > cash + 1e-9:
-                            raise ValueError("Insufficient paper cash")
-                        cash -= required_cash
-                        new_quantity = current_quantity + quantity
-                        new_average = (
-                            current_quantity * average_cost + required_cash
-                        ) / new_quantity
-                        self._conn.execute(
-                            """INSERT INTO paper_positions
-                               (account_id, symbol, quantity, avg_cost, market_price,
-                                market_value, unrealized_pnl, price_date, updated_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-                               ON CONFLICT(account_id, symbol) DO UPDATE SET
-                                 quantity=excluded.quantity,
-                                 avg_cost=excluded.avg_cost,
-                                 market_price=excluded.market_price,
-                                 market_value=excluded.market_value,
-                                 unrealized_pnl=excluded.unrealized_pnl,
-                                 price_date=excluded.price_date,
-                                 updated_at=datetime('now')""",
-                            (
-                                account_id,
-                                symbol,
-                                new_quantity,
-                                new_average,
-                                price,
-                                new_quantity * price,
-                                new_quantity * (price - new_average),
-                                nav_date,
-                            ),
-                        )
+                    raise ValueError("invalid paper fill quantity or costs")
+                if planned and not quantity:
                     order_id = _uuid()
-                    fill_id = _uuid()
                     self._conn.execute(
                         """INSERT INTO orders
-                           (id, account_id, signal_id, symbol, action, quantity,
-                            price, fill_price, fill_quantity, commission, status,
-                            broker, filled_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'filled',
-                                   'paper', datetime('now'))""",
+                           (id,account_id,signal_id,symbol,action,quantity,price,fill_quantity,commission,status)
+                           VALUES (?,?,?,?,?,?,?,0,0,?)""",
                         (
                             order_id,
                             account_id,
                             signal_id,
                             symbol,
                             action,
-                            quantity,
-                            price,
-                            price,
-                            quantity,
-                            commission,
+                            requested,
+                            price or None,
+                            status,
                         ),
                     )
-                    self._conn.execute(
-                        """INSERT INTO paper_fills
-                           (id, account_id, order_id, symbol, action, quantity,
-                            price, commission, realized_pnl)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                        (
-                            fill_id,
-                            account_id,
-                            order_id,
-                            symbol,
-                            action,
-                            quantity,
-                            price,
-                            commission,
-                            realized,
-                        ),
-                    )
+                    self._save_order_detail(order_id, sleeve, nav_date, item)
                     order_ids.append(order_id)
-                    fill_ids.append(fill_id)
-                self._conn.execute(
-                    """UPDATE paper_accounts
-                       SET cash = ?, updated_at = datetime('now')
-                       WHERE id = ?""",
-                    (cash, account_id),
-                )
-                market_value = float(
+                    continue
+                if quantity <= 0 or price <= 0:
+                    raise ValueError("paper quantity and price must be positive")
+                position = self._conn.execute(
+                    """SELECT * FROM paper_positions
+                       WHERE account_id = ? AND symbol = ?""",
+                    (account_id, symbol),
+                ).fetchone()
+                current_quantity = float(position["quantity"]) if position else 0.0
+                average_cost = float(position["avg_cost"]) if position else 0.0
+                commission = item["total_cost"] if planned else quantity * price * commission_rate
+                realized = 0.0
+                if action == "sell":
+                    if quantity > current_quantity + 1e-9:
+                        raise ValueError(f"Insufficient paper position for {symbol}")
+                    cash += quantity * price - commission
+                    new_quantity = current_quantity - quantity
+                    realized = (price - average_cost) * quantity - commission
+                    if new_quantity <= 1e-9:
+                        self._conn.execute(
+                            """DELETE FROM paper_positions
+                               WHERE account_id = ? AND symbol = ?""",
+                            (account_id, symbol),
+                        )
+                    else:
+                        self._conn.execute(
+                            """UPDATE paper_positions
+                               SET quantity = ?, market_price = ?,
+                                   market_value = ? * ?,
+                                   unrealized_pnl = ? * (? - avg_cost),
+                                   updated_at = datetime('now')
+                               WHERE account_id = ? AND symbol = ?""",
+                            (
+                                new_quantity,
+                                price,
+                                new_quantity,
+                                price,
+                                new_quantity,
+                                price,
+                                account_id,
+                                symbol,
+                            ),
+                        )
+                else:
+                    required_cash = quantity * price + commission
+                    if required_cash > cash + 1e-9:
+                        raise ValueError("Insufficient paper cash")
+                    cash -= required_cash
+                    new_quantity = current_quantity + quantity
+                    new_average = (
+                        current_quantity * average_cost + required_cash
+                    ) / new_quantity
                     self._conn.execute(
-                        """SELECT COALESCE(SUM(market_value), 0)
-                           FROM paper_positions WHERE account_id = ?""",
-                        (account_id,),
-                    ).fetchone()[0]
-                )
-                if nav_date:
-                    self._conn.execute(
-                        """INSERT INTO paper_nav
-                           (account_id, date, cash, market_value, equity)
-                           VALUES (?, ?, ?, ?, ?)
-                           ON CONFLICT(account_id, date) DO UPDATE SET
-                             cash=excluded.cash,
+                        """INSERT INTO paper_positions
+                           (account_id, symbol, quantity, avg_cost, market_price,
+                            market_value, unrealized_pnl, price_date, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                           ON CONFLICT(account_id, symbol) DO UPDATE SET
+                             quantity=excluded.quantity,
+                             avg_cost=excluded.avg_cost,
+                             market_price=excluded.market_price,
                              market_value=excluded.market_value,
-                             equity=excluded.equity""",
-                        (account_id, nav_date, cash, market_value, cash + market_value),
+                             unrealized_pnl=excluded.unrealized_pnl,
+                             price_date=excluded.price_date,
+                             updated_at=datetime('now')""",
+                        (
+                            account_id,
+                            symbol,
+                            new_quantity,
+                            new_average,
+                            price,
+                            new_quantity * price,
+                            new_quantity * (price - new_average),
+                            nav_date,
+                        ),
                     )
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
+                order_id = _uuid()
+                fill_id = _uuid()
+                self._conn.execute(
+                    """INSERT INTO orders
+                       (id, account_id, signal_id, symbol, action, quantity,
+                        price, fill_price, fill_quantity, commission, status,
+                        broker, filled_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                               'paper', datetime('now'))""",
+                    (
+                        order_id,
+                        account_id,
+                        signal_id,
+                        symbol,
+                        action,
+                        requested,
+                        price,
+                        price,
+                        quantity,
+                        commission,
+                        status,
+                    ),
+                )
+                self._conn.execute(
+                    """INSERT INTO paper_fills
+                       (id, account_id, order_id, symbol, action, quantity,
+                        price, commission, realized_pnl)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        fill_id,
+                        account_id,
+                        order_id,
+                        symbol,
+                        action,
+                        quantity,
+                        price,
+                        commission,
+                        realized,
+                    ),
+                )
+                if planned:
+                    self._save_order_detail(order_id, sleeve, nav_date, item)
+                order_ids.append(order_id)
+                fill_ids.append(fill_id)
+            self._conn.execute(
+                """UPDATE paper_accounts
+                   SET cash = ?, updated_at = datetime('now')
+                   WHERE id = ?""",
+                (cash, account_id),
+            )
+            market_value = float(
+                self._conn.execute(
+                    """SELECT COALESCE(SUM(market_value), 0)
+                       FROM paper_positions WHERE account_id = ?""",
+                    (account_id,),
+                ).fetchone()[0]
+            )
+            if nav_date:
+                self._conn.execute(
+                    """INSERT INTO paper_nav
+                       (account_id, date, cash, market_value, equity)
+                       VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(account_id, date) DO UPDATE SET
+                         cash=excluded.cash,
+                         market_value=excluded.market_value,
+                         equity=excluded.equity""",
+                    (account_id, nav_date, cash, market_value, cash + market_value),
+                )
         return {
             "account_id": account_id,
             "order_ids": order_ids,
             "fill_ids": fill_ids,
             "account": self.paper_account(account_id),
         }
+
+    def _save_order_detail(self, order_id, sleeve, session, item):
+        self._conn.execute(
+            "INSERT INTO paper_order_details VALUES (?, ?, ?, ?, ?)",
+            (order_id, sleeve, session, item["reason"], json.dumps(item)),
+        )
 
     def create_research_run(self, request: dict) -> str:
         run_id = _uuid()

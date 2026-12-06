@@ -530,6 +530,8 @@ export interface RobustnessPeriodMetrics {
 }
 
 export interface PaperOrder {
+  fill_quantity: number
+  reason?: string
   id: string
   symbol: string
   action: string
@@ -583,6 +585,7 @@ export interface PaperRiskCheck {
 }
 
 export interface PaperRebalancePreview {
+  capital_comparison?: Array<{ opening_equity: number; projected_cash: number; total_cost: number }>
   preview_id: string
   account_id: string
   signal_id: string

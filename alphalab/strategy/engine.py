@@ -10,11 +10,14 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
+import alphalab.execution.settlement as settlement
 from alphalab.analytics.factor_evidence import factor_research_report
 from alphalab.dataio import DataEngine, MissingDataError
 from alphalab.strategy.config import ExecutionSpec
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkExecutionSession
+
+_trade_rejection_reason = settlement.trade_rejection_reason
 
 _EXECUTION_COUNTER_FIELDS = (
     "attempted_trade_count",
@@ -1360,13 +1363,57 @@ def _execute_target(
         if indexed_rows["date"].notna().any()
         else pd.NaT
     )
-    executed, audit = _apply_execution_constraints(
-        target,
-        current,
-        indexed_rows,
-        entry_date,
-        SimpleNamespace(execution=execution_spec),
-    )
+    if policy.get("rules_version") == settlement.RULES["version"]:
+        if field != "close":
+            raise ValueError("cn-mainboard-v1 requires close-session capacity")
+        capital = execution_spec.portfolio_value * nav
+        quotes = settlement.market_quotes(trade_rows, field)
+        marks = {s: q["price"] for s, q in quotes.items() if q["price"]}
+        holdings = {s: w * capital / marks[s] for s, w in current.items() if s in marks}
+        unpriced_holdings = {s: w * capital for s, w in current.items() if s not in marks}
+        versioned_targets = dict(requested_target)
+        for route in fallback_routes:
+            weight = route["weight"]
+            versioned_targets[route["from"]] -= weight
+            versioned_targets[route["to"]] = versioned_targets.get(route["to"], 0) + weight
+        plan = settlement.target_plan(
+            versioned_targets,
+            quotes,
+            (1 - sum(current.values())) * capital,
+            holdings,
+            marks,
+            unpriced_holdings=unpriced_holdings,
+        )
+        executed = dict(current)
+        for order in plan["orders"]:
+            side = 1 if order["action"] == "buy" else -1
+            symbol = order["symbol"]
+            executed[symbol] = executed.get(symbol, 0.0) + side * order["notional"] / capital
+        executed = {s: w for s, w in executed.items() if w > 1e-12}
+        traded = sum(o["notional"] for o in plan["orders"]) / capital
+        impact = sum(o["impact"] for o in plan["orders"]) / capital
+        total = plan["total_cost"] / capital
+        audit = {
+            "turnover": (traded + abs(sum(executed.values()) - sum(current.values()))) / 2,
+            "traded_weight": traded,
+            "total_cost": total,
+            "impact_cost": impact,
+            "fixed_cost": total - impact,
+            "rules": dict(settlement.RULES),
+            "capital": capital,
+            "orders": plan["orders"],
+            "unfilled_notional_by_reason": plan["unfilled_notional_by_reason"],
+            "capacity_rejection_symbols": [
+                o["symbol"] for o in plan["orders"] if o["reason"] == "capacity"
+            ],
+            "cash_rejection_symbols": [
+                o["symbol"] for o in plan["orders"] if o["reason"] == "insufficient_cash"
+            ],
+        }
+    else:
+        executed, audit = _apply_execution_constraints(
+            target, current, indexed_rows, entry_date, SimpleNamespace(execution=execution_spec)
+        )
     state_blocked = set().union(
         rejection_symbols["market_state"],
         rejection_symbols["suspension"],
@@ -1737,66 +1784,6 @@ def _trade_allowed(
         )
         is None
     )
-
-
-def _trade_rejection_reason(
-    rows: pd.DataFrame,
-    symbol: str,
-    field: str,
-    *,
-    side: str,
-    strict_execution_data: bool = False,
-) -> str | None:
-    if symbol not in rows.index:
-        return "market_state" if strict_execution_data else "capacity"
-    row = rows.loc[symbol]
-    if isinstance(row, pd.DataFrame):
-        row = row.iloc[-1]
-    suspended = row.get("is_suspended", pd.NA)
-    if strict_execution_data and pd.isna(suspended):
-        return "market_state"
-    if pd.notna(suspended) and bool(suspended):
-        return "suspension"
-    limit_values = {
-        name: pd.to_numeric(pd.Series([row.get(name)]), errors="coerce").iloc[0]
-        for name in ("limit_up", "limit_down")
-    }
-    no_price_limit = all(
-        pd.notna(value) and math.isfinite(float(value)) and float(value) == 0.0
-        for value in limit_values.values()
-    )
-    single_zero = (
-        any(
-            pd.notna(value) and math.isfinite(float(value)) and float(value) == 0.0
-            for value in limit_values.values()
-        )
-        and not no_price_limit
-    )
-    limit_field = "limit_up" if side == "buy" else "limit_down"
-    limit_value = limit_values[limit_field]
-    if strict_execution_data and not no_price_limit:
-        if single_zero or (
-            pd.isna(limit_value) or not math.isfinite(float(limit_value)) or float(limit_value) <= 0
-        ):
-            return "market_state"
-    if not no_price_limit and pd.notna(limit_value) and float(limit_value) > 0:
-        raw_price_field = f"raw_{field}"
-        raw_price = pd.to_numeric(pd.Series([row.get(raw_price_field)]), errors="coerce").iloc[0]
-        if pd.isna(raw_price) or not math.isfinite(float(raw_price)) or float(raw_price) <= 0:
-            return "market_state" if strict_execution_data else None
-        if side == "buy" and float(raw_price) >= float(limit_value) - 1e-12:
-            return "limit_up"
-        if side == "sell" and float(raw_price) <= float(limit_value) + 1e-12:
-            return "limit_down"
-    price = pd.to_numeric(pd.Series([row.get(field)]), errors="coerce").iloc[0]
-    volume = pd.to_numeric(pd.Series([row.get("volume")]), errors="coerce").iloc[0]
-    amount = pd.to_numeric(pd.Series([row.get("amount")]), errors="coerce").iloc[0]
-    if any(
-        pd.isna(value) or not math.isfinite(float(value)) or float(value) <= 0
-        for value in (price, volume, amount)
-    ):
-        return "capacity"
-    return None
 
 
 def _settle_delisted_positions(
