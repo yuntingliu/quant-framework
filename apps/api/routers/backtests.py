@@ -162,12 +162,14 @@ def backtest_events(
     kind: Literal["executions", "events", "constraints"] = "events",
     offset: int = 0,
     limit: int = 50,
+    order: Literal["asc", "desc"] = "asc",
 ) -> dict:
     item = get_backtest_event_page(
         backtest_id,
         kind=kind,
         offset=max(0, offset),
         limit=max(1, min(limit, 100)),
+        order=order,
     )
     if item is None:
         raise HTTPException(status_code=404, detail="backtest not found")

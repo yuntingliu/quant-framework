@@ -128,3 +128,50 @@ def test_project_backtest_exposes_constraint_evidence_through_the_api(
         rebuilt = kit.rebuilt_constraint_data(evidence["as_of"])
         assert rebuilt.data_version == evidence["data_version"]
     assert all(not row["plan_blocked"] for row in planned)
+
+
+def test_newest_constraint_page_mixes_target_and_planned_checks(monkeypatch) -> None:
+    import pandas as pd
+
+    # 120 decisions, each executed at the next session's open.
+    days = [day.date().isoformat() for day in pd.bdate_range("2024-01-01", periods=121)]
+    events = [
+        {"date": day, "event": "session_close", "portfolio_constraints": {"stage": "target", "as_of": day}}
+        for day in days[:-1]
+    ]
+    executions = [
+        {
+            "decision_date": decision,
+            "entry_date": entry,
+            "activation": "next_session_open",
+            "portfolio_constraints": {"stage": "planned", "as_of": entry},
+        }
+        for decision, entry in zip(days[:-1], days[1:])
+    ]
+    record = {"id": "long_run", "events": events, "executions": executions}
+    monkeypatch.setattr(result_service, "get_backtest", lambda _id: record)
+
+    newest = result_service.get_backtest_event_page(
+        "long_run", kind="constraints", offset=0, limit=100, order="desc"
+    )
+    rows = newest["rows"]
+    assert newest["total"] == 240 and newest["order"] == "desc"
+    assert rows[0]["kind"] == "planned_constraint_check" and rows[0]["date"] == days[-1]
+    assert [row["date"] for row in rows[:12]] == sorted(
+        (row["date"] for row in rows[:12]), reverse=True
+    )
+    stages = [(row.get("kind"), (row.get("portfolio_constraints") or {}).get("stage")) for row in rows[:12]]
+    assert ("planned_constraint_check", "planned") in stages
+    assert (None, "target") in stages
+
+    # In time order the stages interleave: each open execution precedes that
+    # day's close decision.
+    oldest = result_service.get_backtest_event_page(
+        "long_run", kind="constraints", offset=0, limit=100
+    )
+    first_planned = next(
+        index for index, row in enumerate(oldest["rows"]) if row.get("kind") == "planned_constraint_check"
+    )
+    assert first_planned == 1
+    assert [row["date"] for row in oldest["rows"][1:3]] == [days[1], days[1]]
+    assert oldest["rows"][2]["portfolio_constraints"]["stage"] == "target"

@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+from typing import Any, Mapping
 
 import pandas as pd
 
@@ -373,13 +374,37 @@ def get_backtest_summary(backtest_id: str) -> dict | None:
     return build_backtest_summary(record) if record is not None else None
 
 
+def _constraint_row_order(item: Mapping[str, Any]) -> tuple[str, int]:
+    """Sort key for constraint evidence: date, then the moment within the session.
+
+    An open execution's planned check comes first, then handlers reacting to
+    it, then the open decision; the close follows in the same order.  Open
+    evidence ends its risk window before the date (``returns_through``).
+    """
+
+    date = str(item.get("date") or "")
+    if item.get("kind") == "planned_constraint_check":
+        return date, 0 if item.get("activation") == "next_session_open" else 3
+    evidence = item.get("portfolio_constraints") or {}
+    through = str(evidence.get("returns_through") or date)
+    at_open = item.get("event") == "session_open" or through < date
+    if item.get("event") in {"session_open", "session_close"}:
+        return date, 2 if at_open else 5
+    return date, 1 if at_open else 4
+
+
 def get_backtest_event_page(
     backtest_id: str,
     *,
     kind: str,
     offset: int,
     limit: int,
+    order: str = "asc",
 ) -> dict | None:
+    """One page of a stored run's rows; ``order="desc"`` pages newest first."""
+
+    if order not in {"asc", "desc"}:
+        raise ValueError("order must be asc or desc")
     record = get_backtest(backtest_id)
     if record is None:
         return None
@@ -389,25 +414,31 @@ def get_backtest_event_page(
         "executions": executions,
         "events": events,
         # Constraint evidence: target checks on decision events and planned
-        # checks on executions.
-        "constraints": [
-            *(item for item in events if item.get("portfolio_constraints")),
-            *(
-                {
-                    "kind": "planned_constraint_check",
-                    "date": item.get("entry_date"),
-                    "decision_date": item.get("decision_date"),
-                    "plan_blocked": bool(item.get("plan_blocked")),
-                    "portfolio_constraints": item["portfolio_constraints"],
-                }
-                for item in executions
-                if item.get("portfolio_constraints")
-            ),
-        ],
+        # checks on executions, in the order they happened across both stages.
+        "constraints": sorted(
+            [
+                *(item for item in events if item.get("portfolio_constraints")),
+                *(
+                    {
+                        "kind": "planned_constraint_check",
+                        "date": item.get("entry_date"),
+                        "activation": item.get("activation"),
+                        "decision_date": item.get("decision_date"),
+                        "plan_blocked": bool(item.get("plan_blocked")),
+                        "portfolio_constraints": item["portfolio_constraints"],
+                    }
+                    for item in executions
+                    if item.get("portfolio_constraints")
+                ),
+            ],
+            key=_constraint_row_order,
+        ),
     }
     if kind not in collections:
         raise ValueError("kind must be executions, events, or constraints")
     rows = collections[kind]
+    if order == "desc":
+        rows = rows[::-1]
     start = max(0, int(offset))
     size = max(1, min(int(limit), 100))
     page = [_public_event_value(item) for item in rows[start : start + size]]
@@ -417,6 +448,7 @@ def get_backtest_event_page(
         "kind": kind,
         "offset": start,
         "limit": size,
+        "order": order,
         "total": len(rows),
         "next_offset": start + len(page) if start + len(page) < len(rows) else None,
         "rows": page,

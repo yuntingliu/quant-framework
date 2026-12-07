@@ -110,8 +110,10 @@ function Metric({ label, value }: { label: string; value: string }) {
 /** Run-level constraint record for the validation workbench. */
 export function ConstraintRunPanel({ summary, rows }: { summary: PortfolioConstraintRunSummary; rows: ConstraintEventRow[] }) {
   const failedTargets = summary.target.checks.fail ?? 0
-  const decisions = rows.filter((row) => row.portfolio_constraints?.stage === "target")
-  const planned = rows.filter((row) => row.kind === "planned_constraint_check")
+  // Rows arrive newest first across both stages (events?kind=constraints&order=desc).
+  const recent = rows
+    .filter((row) => row.portfolio_constraints?.stage === "target" || row.kind === "planned_constraint_check")
+    .slice(0, 12)
   const binding = Object.entries(summary.binding)
   return <div>
     <div className="analytics-kpi-grid workbench-kpis">
@@ -125,7 +127,7 @@ export function ConstraintRunPanel({ summary, rows }: { summary: PortfolioConstr
     {summary.data_version_mismatches.length ? <div className="workbench-message error">引擎重建的约束资料与策略进程不一致（{summary.data_version_mismatches.length} 个日期），请检查数据。</div> : null}
     {summary.blocked_plans.length ? <div className="workbench-message warning">被拦下的计划：{summary.blocked_plans.map((item) => `${item.date}（${item.failing.join("、") || "违规加重"}）`).join("；")}</div> : null}
     {binding.length ? <p className="text-xs text-muted-foreground">经常卡在边界的规则：{binding.map(([key, count]) => `${key} ×${count}`).join("、")}</p> : null}
-    {[...decisions, ...planned].slice(-12).reverse().map((row, index) => row.portfolio_constraints
+    {recent.map((row, index) => row.portfolio_constraints
       ? <ConstraintEvidencePanel key={`${row.date}-${index}`} evidence={row.portfolio_constraints} />
       : null)}
     <p className="text-xs text-muted-foreground">规则指纹：项目 {summary.project_constraint_set_sha256?.slice(0, 12) ?? "—"}；策略 {summary.strategy_constraint_set_sha256.map((value) => value.slice(0, 12)).join("、") || "—"}</p>

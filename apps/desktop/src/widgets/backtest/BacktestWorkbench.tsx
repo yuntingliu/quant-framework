@@ -218,7 +218,7 @@ export function ValidationWorkbenchWidget() {
       api.get<BacktestRobustness>(`/backtests/${currentRunId}/robustness`),
       api.get<BacktestValidation>(`/backtests/${currentRunId}/validation`),
       api.get<{ portfolio_constraints?: PortfolioConstraintRunSummary | null }>(`/backtests/${currentRunId}/summary`),
-      api.get<{ rows: ConstraintEventRow[] }>(`/backtests/${currentRunId}/events?kind=constraints&limit=100`),
+      api.get<{ rows: ConstraintEventRow[] }>(`/backtests/${currentRunId}/events?kind=constraints&order=desc&limit=100`),
     ]).then(([analysisResult, signalResult, attributionResult, robustnessResult, validationResult, summaryResult, constraintResult]) => {
       if (!current) return
       if (analysisResult.status === "rejected") {
