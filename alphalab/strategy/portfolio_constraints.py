@@ -41,6 +41,9 @@ class PortfolioConstraintViolation(ValueError):
 
     def __init__(self, checks: tuple[ConstraintCheck, ...]) -> None:
         self.checks = checks
+        # The evidence record of the failed check (data version, risk-model
+        # windows), when the caller built one; see planned_constraint_evidence.
+        self.evidence: dict[str, Any] | None = None
         failures = [
             f"{check.layer}/{check.constraint_id}/{check.subject}: {check.status} "
             f"(actual={check.actual}, lower={check.lower}, upper={check.upper})"
@@ -454,15 +457,23 @@ def planned_constraint_evidence(
         | {symbol for symbol, weight in planned_weights.items() if weight != 0.0}
     )
     estimates = inputs.risk_models(layers, held, data.returns_through)
-    checks = verify_planned_portfolio_constraints(
-        decision,
-        planned_weights,
-        current_weights,
-        project_constraints=project_constraints,
-        constraint_data=data,
-        covariance_by_model={spec: estimate.covariance for spec, estimate in estimates.items()},
-        as_of=as_of,
-    )
+    try:
+        checks = verify_planned_portfolio_constraints(
+            decision,
+            planned_weights,
+            current_weights,
+            project_constraints=project_constraints,
+            constraint_data=data,
+            covariance_by_model={spec: estimate.covariance for spec, estimate in estimates.items()},
+            as_of=as_of,
+        )
+    except PortfolioConstraintViolation as violation:
+        # A blocked plan keeps the same evidence as a booked one, so the run
+        # summary can rebuild and verify the inputs behind the block.
+        violation.evidence = _evidence(
+            "planned", as_of, data, layers, violation.checks, estimates, held
+        )
+        raise
     return _evidence("planned", as_of, data, layers, checks, estimates, held)
 
 

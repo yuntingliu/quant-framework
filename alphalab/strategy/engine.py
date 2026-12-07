@@ -1514,6 +1514,7 @@ def _execute_target(
         # check or creates a new violation is not booked.  The book stays at its
         # pre-trade state through the engine's ordinary rejection path.
         constraint_record = {
+            **(violation.evidence or {}),
             **violation.to_dict(),
             "stage": "planned",
             "as_of": pd.Timestamp(as_of).date().isoformat(),

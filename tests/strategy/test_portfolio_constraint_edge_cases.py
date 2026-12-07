@@ -683,3 +683,73 @@ def test_a_book_with_risky_holdings_and_no_variance_still_fails() -> None:
             covariance_by_model={model: zero},
         )
     assert {check.reason_code for check in excinfo.value.checks} == {"RISK_UNDEFINED"}
+
+
+def test_blocked_plan_keeps_its_execution_date_evidence(three_asset_constraint_case) -> None:
+    from alphalab.sdk.v1 import GroupWeightConstraint, PortfolioConstraintSet
+    from alphalab.strategy.engine import _execute_target, _portfolio_constraint_record
+    from alphalab.strategy.portfolio_constraints import ConstraintInputs
+
+    case = three_asset_constraint_case
+    date = pd.Timestamp(case["as_of"])
+    rows = pd.DataFrame(
+        [
+            {"date": date, "symbol": "AAA", "open": 10.0, "close": 10.0, "volume": 0.0, "amount": 0.0},
+            {
+                "date": date,
+                "symbol": "CCC",
+                "open": 10.0,
+                "close": 10.0,
+                "volume": 1_000_000.0,
+                "amount": 10_000_000.0,
+            },
+        ]
+    )
+    cap = PortfolioConstraintSet(
+        constraints=(
+            GroupWeightConstraint(
+                id="technology_cap", classification="test_scheme:1", groups=("TECH",), upper=0.6
+            ),
+        )
+    )
+    project = {"settings": {"portfolio_constraints": cap.to_dict()}}
+    # AAA cannot be sold while CCC can be bought: TECH would move further
+    # above its cap, so the opening plan is blocked.
+    *_, audit = _execute_target(
+        {
+            "decision": {"target_weights": {"AAA": 0.6, "CCC": 0.4}},
+            "policy": {"max_participation_rate": 1.0},
+        },
+        {"AAA": 700_000.0, "CCC": 300_000.0},
+        0.0,
+        {"AAA": 9.0, "CCC": 11.0},
+        rows,
+        1_000_000.0,
+        field="open",
+        project=project,
+        strict_execution_data=False,
+        session=None,
+        as_of=date,
+        event="session_open",
+        execution_data_fill=False,
+        constraint_data=case["data"].to_dict(),
+    )
+
+    record = audit["portfolio_constraints"]
+    assert audit["plan_blocked"] is True and record["plan_blocked"] is True
+    assert record["code"] == "PORTFOLIO_CONSTRAINT_VIOLATION"
+    assert record["data_version"] == case["data"].data_version
+    assert record["returns_through"] == (case["as_of"] - dt.timedelta(days=1)).isoformat()
+    assert record["risk_models"] == []
+    assert record["constraint_set_sha256"]["project"] == cap.constraint_set_sha256
+
+    # The run summary rebuilds and verifies the blocked day's data version.
+    summary, _warnings = _portfolio_constraint_record(
+        [],
+        [{"entry_date": str(date.date()), "plan_blocked": True, "portfolio_constraints": record}],
+        ConstraintInputs.supplied(case["data"]),
+        project,
+    )
+    assert summary["planned"]["blocked"] == 1
+    assert summary["data_versions"] == 1
+    assert summary["data_version_mismatches"] == []
