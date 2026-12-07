@@ -22,6 +22,7 @@ from alphalab.strategy.portfolio_constraints import (
     constraint_requirements,
     planned_constraint_evidence,
     project_constraint_set,
+    returns_known_through,
 )
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkExecutionSession
@@ -508,6 +509,7 @@ def run_strategy_backtest(
                     prepared.sessions,
                     pending_open,
                     pending_close,
+                    at_open=True,
                 )
 
             if _event_needed(run_manifest, "session_open", current_date, prepared.sessions):
@@ -525,6 +527,7 @@ def run_strategy_backtest(
                     last_decision,
                     seed + session_index,
                     include_value=True,
+                    at_open=True,
                 )
                 event_diagnostics.append(
                     _compact_event_diagnostic(current_date, "session_open", event_value)
@@ -605,6 +608,7 @@ def run_strategy_backtest(
                     prepared.sessions,
                     pending_open,
                     pending_close,
+                    at_open=False,
                 )
 
             if _event_needed(run_manifest, "session_close", current_date, prepared.sessions):
@@ -622,6 +626,7 @@ def run_strategy_backtest(
                     last_decision,
                     seed + session_index,
                     include_value=True,
+                    at_open=False,
                 )
                 event_diagnostics.append(
                     _compact_event_diagnostic(current_date, "session_close", event_value)
@@ -1154,10 +1159,15 @@ def _event_request(
     last_decision: Mapping[str, Any] | None,
     force_signal: bool = False,
     seed: int = 0,
+    at_open: bool = False,
 ) -> dict[str, Any]:
     return {
         "event": event,
         "as_of": as_of,
+        # Decisions at the open, and fill/rejection handlers after an open
+        # execution, cannot know today's close: constraint risk windows end on
+        # the previous session for both the strategy's optimizer and the core.
+        "returns_through": returns_known_through(as_of, at_open=at_open),
         "available_symbols": list(available),
         "portfolio": dict(portfolio),
         "state": dict(state),
@@ -1183,6 +1193,7 @@ def _run_event(
     seed: int,
     *,
     include_value: bool = False,
+    at_open: bool = False,
 ):
     nav = cash_value + sum(asset_values.values())
     positions = []
@@ -1221,6 +1232,7 @@ def _run_event(
             state=state,
             last_decision=last_decision,
             seed=seed,
+            at_open=at_open,
         ),
     )
     value = result.value
@@ -1286,6 +1298,8 @@ def _dispatch_execution_events(
     sessions: Sequence[pd.Timestamp],
     pending_open: dict[str, Any] | None,
     pending_close: dict[str, Any] | None,
+    *,
+    at_open: bool,
 ) -> tuple[dict[str, Any], Mapping[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
     next_state = dict(state)
     next_last = last_decision
@@ -1305,6 +1319,7 @@ def _dispatch_execution_events(
             next_state,
             next_last,
             seed,
+            at_open=at_open,
         )
         if followup:
             pending_open, pending_close = _queue_decision(
@@ -1492,9 +1507,7 @@ def _execute_target(
             as_of=as_of,
             # At the open, today's close is unknown: risk windows end on the
             # previous session.  At the close, today's return is known.
-            returns_through=(
-                pd.Timestamp(as_of) - pd.offsets.Day(1) if field == "open" else as_of
-            ),
+            returns_through=returns_known_through(as_of, at_open=field == "open"),
         )
     except PortfolioConstraintViolation as violation:
         # Pre-trade risk control (contract 14.6): a plan that worsens a violated

@@ -768,6 +768,7 @@ def _build_contexts(
         "portfolio": _portfolio_from_payload(payload.get("portfolio") or {}),
         "last_decision": _decision_from_payload(payload.get("last_decision")),
         "seed": int(payload.get("seed", 0)),
+        "returns_through": payload.get("returns_through"),
     }
     universe_context = UniverseContext(**common)
     universe_item = strategy.one("universe")
@@ -990,6 +991,7 @@ def _validate_decision(
             project_constraints=project_constraint_set(limits),
             inputs=inputs if isinstance(inputs, ConstraintInputs) else None,
             as_of=as_of,
+            returns_through=payload.get("returns_through"),
         )
     except (PortfolioConstraintViolation, PortfolioConstraintError) as exc:
         raise SdkRuntimeError(

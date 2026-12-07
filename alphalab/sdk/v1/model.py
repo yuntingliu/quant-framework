@@ -337,6 +337,7 @@ class StrategyContext:
         "_last_decision",
         "_portfolio",
         "_random",
+        "_returns_through",
         "_symbols",
         "calendar",
     )
@@ -357,6 +358,7 @@ class StrategyContext:
         last_decision: PortfolioDecision | None = None,
         seed: int = 0,
         factor_resolver: Callable[..., pd.Series] | None = None,
+        returns_through: Any | None = None,
     ) -> None:
         as_of_value = pd.Timestamp(as_of)
         if as_of_value.tzinfo is not None:
@@ -401,6 +403,9 @@ class StrategyContext:
         self._last_decision = last_decision
         self._random = random.Random(int(seed))
         self._factor_resolver = factor_resolver
+        # The core sets this to the previous session for decisions made at the
+        # open, whose same-day close is not yet known (see constraint_data()).
+        self._returns_through = returns_through
 
     @classmethod
     def _derive(
@@ -417,6 +422,7 @@ class StrategyContext:
         derived._bars = source._bars
         derived._event = source._event
         derived._factor_resolver = factor_resolver
+        derived._returns_through = source._returns_through
         derived._fundamentals = source._fundamentals
         derived._daily_factors = source._daily_factors
         derived._index_components = source._index_components
@@ -668,13 +674,16 @@ class PortfolioContext(StrategyContext):
         and every benchmark declared in ``DATA_REQUIREMENTS["index_components"]``
         whose weights were synced.  The core rebuilds the same data with the same
         function, so passing it to ``optimize_portfolio(...)`` gives the optimizer
-        exactly the inputs the core later checks against.
+        exactly the inputs the core later checks against.  That includes
+        ``returns_through``: for a decision made at the open it is the previous
+        session, and the optimizer ignores any later returns it is given.
         """
 
         return constraint_data_from_frames(
             self._as_of,
             daily_factors=self._daily_factors,
             index_components=self._index_components,
+            returns_through=self._returns_through,
         )
 
 

@@ -269,7 +269,7 @@ class ConstraintInputs:
         self._daily_factors = daily_factors
         self._index_components = index_components
         self._bars = bars
-        self._data: dict[dt.date, PortfolioConstraintData] = {}
+        self._data: dict[tuple[dt.date, dt.date], PortfolioConstraintData] = {}
         self._returns: pd.DataFrame | None = None
         self._supplied_data: PortfolioConstraintData | None = None
         self._supplied_covariances: CovarianceByModel | None = None
@@ -293,17 +293,31 @@ class ConstraintInputs:
         inputs._supplied_covariances = dict(covariance_by_model or {})
         return inputs
 
-    def data(self, as_of: Any) -> PortfolioConstraintData:
-        if self._supplied_data is not None:
-            return self._supplied_data
+    def data(self, as_of: Any, returns_through: Any | None = None) -> PortfolioConstraintData:
+        """Constraint data for ``as_of``; risk windows end on ``returns_through``.
+
+        ``returns_through`` defaults to ``as_of``.  It is not part of the data
+        version, so a decision at the open and one at the close of the same day
+        share the snapshots and the version.
+        """
+
         day = pd.Timestamp(as_of).date()
-        if day not in self._data:
-            self._data[day] = constraint_data_from_frames(
+        through = day if returns_through is None else pd.Timestamp(returns_through).date()
+        if self._supplied_data is not None:
+            # A supplied snapshot for another date is returned unchanged; the
+            # verifier rejects it with a date mismatch.
+            if self._supplied_data.returns_through == through or through > self._supplied_data.as_of:
+                return self._supplied_data
+            return replace(self._supplied_data, returns_through=through)
+        key = (day, through)
+        if key not in self._data:
+            self._data[key] = constraint_data_from_frames(
                 day,
                 daily_factors=self._daily_factors,
                 index_components=self._index_components,
+                returns_through=through,
             )
-        return self._data[day]
+        return self._data[key]
 
     def risk_models(
         self,
@@ -331,15 +345,30 @@ class ConstraintInputs:
         )
 
 
+def returns_known_through(as_of: Any, *, at_open: bool) -> dt.date:
+    """The last date whose returns are known at a decision or execution.
+
+    At the open the same-day close is unknown, so risk windows end on the
+    previous day; at the close they include the day.  Daily returns exist only
+    on sessions, so the previous calendar day selects the previous session.
+    """
+
+    day = pd.Timestamp(as_of).date()
+    return day - dt.timedelta(days=1) if at_open else day
+
+
 def target_constraint_evidence(
     decision: PortfolioDecision,
     *,
     project_constraints: PortfolioConstraintSet | None,
     inputs: ConstraintInputs | None,
     as_of: Any,
+    returns_through: Any | None = None,
 ) -> dict[str, Any] | None:
     """Run the target check with core inputs and return its evidence record.
 
+    ``returns_through`` is the last date whose returns are known when the
+    decision is made (see ``returns_known_through``); it defaults to ``as_of``.
     Returns ``None`` when neither layer declares a constraint.  Raises
     ``PortfolioConstraintViolation`` when a check fails and
     ``PortfolioConstraintError`` when inputs are missing or invalid.
@@ -352,9 +381,9 @@ def target_constraint_evidence(
         raise PortfolioConstraintError(
             "CONSTRAINT_DATA_MISSING", "core constraint data is unavailable for target verification"
         )
-    data = inputs.data(as_of)
+    data = inputs.data(as_of, returns_through)
     held = sorted(symbol for symbol, weight in decision.target_weights.items() if weight != 0.0)
-    estimates = inputs.risk_models(layers, held, as_of)
+    estimates = inputs.risk_models(layers, held, data.returns_through)
     checks = verify_portfolio_constraints(
         decision,
         project_constraints=project_constraints,
@@ -391,14 +420,12 @@ def planned_constraint_evidence(
         raise PortfolioConstraintError(
             "CONSTRAINT_DATA_MISSING", "core constraint data is unavailable for planned verification"
         )
-    data = inputs.data(as_of)
+    data = inputs.data(as_of, returns_through)
     held = sorted(
         {symbol for symbol, weight in current_weights.items() if weight != 0.0}
         | {symbol for symbol, weight in planned_weights.items() if weight != 0.0}
     )
-    estimates = inputs.risk_models(
-        layers, held, as_of if returns_through is None else returns_through
-    )
+    estimates = inputs.risk_models(layers, held, data.returns_through)
     checks = verify_planned_portfolio_constraints(
         decision,
         planned_weights,
@@ -425,6 +452,7 @@ def _evidence(
         "stage": stage,
         "as_of": pd.Timestamp(as_of).date().isoformat(),
         "data_version": data.data_version,
+        "returns_through": data.returns_through.isoformat(),
         "constraint_set_sha256": {
             "project": project.constraint_set_sha256 if project is not None else None,
             "strategy": strategy.constraint_set_sha256 if strategy is not None else None,

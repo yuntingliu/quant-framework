@@ -255,7 +255,7 @@ def optimize_portfolio(
         method != "equal_weight" or requires_constraint_covariance
     ):
         assert data is not None
-        returns = _returns_available_as_of(returns, data.as_of)
+        returns = _returns_available_as_of(returns, data.returns_through)
     # Risk models need the dated returns before any row is dropped, so their
     # windows match the core's (constraints.estimate_risk_model).
     constraint_returns = _constraint_returns(returns) if requires_constraint_covariance else None
@@ -489,7 +489,7 @@ def _build_constraint_problem(
                 returns,
                 asset_names,
                 constraint.risk_model,
-                as_of=data.as_of,
+                as_of=data.returns_through,
                 periods_per_year=periods_per_year,
             ).covariance
     return _ConstraintProblem(
@@ -673,7 +673,7 @@ def _evaluate_optimizer_constraints(
             [problem.constraint_set],
             returns,
             held,
-            as_of=problem.data.as_of,
+            as_of=problem.data.returns_through,
             periods_per_year=periods_per_year,
         )
         if returns is not None and held
@@ -1085,11 +1085,13 @@ def _prepare_returns(
 def _returns_available_as_of(
     returns: pd.DataFrame | None, as_of: dt.date
 ) -> pd.DataFrame | None:
-    """Keep only returns known on the constraint decision date.
+    """Keep only returns known when the decision is made.
 
-    Constraint-aware covariance estimates must be reproducible from the
-    decision-date snapshot, so an undated return matrix is not sufficient.
-    Rows after ``as_of`` are excluded rather than treated as usable history.
+    ``as_of`` is the constraint data's ``returns_through``: the decision date
+    at the close, the previous session at the open.  Constraint-aware
+    covariance estimates must be reproducible from that cutoff, so an undated
+    return matrix is not sufficient.  Rows after it are excluded rather than
+    treated as usable history.
     """
 
     if returns is None:

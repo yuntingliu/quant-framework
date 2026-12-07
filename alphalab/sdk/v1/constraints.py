@@ -626,16 +626,32 @@ class PortfolioConstraintData:
 
     ``data_version`` is computed from the snapshots when omitted.  A supplied
     value, for example from a frozen Run, must match the snapshot contents.
+
+    ``returns_through`` is the last date whose returns are known when the
+    decision is made: ``as_of`` at the close, the previous session at the open.
+    Risk-budget covariances, in the optimizer and in the core, use returns up
+    to this date only.  It describes when the decision is made rather than
+    the snapshots, so it is not part of ``data_version``.
     """
 
     as_of: dt.date
     classifications: Mapping[str, ClassificationSnapshot]
     benchmarks: Mapping[str, BenchmarkSnapshot]
     data_version: str | None = None
+    returns_through: dt.date | None = None
 
     def __post_init__(self) -> None:
         as_of = _date(self.as_of, "as_of")
         object.__setattr__(self, "as_of", as_of)
+        returns_through = (
+            as_of if self.returns_through is None else _date(self.returns_through, "returns_through")
+        )
+        if returns_through > as_of:
+            raise PortfolioConstraintError(
+                "CONSTRAINT_DATA_FUTURE",
+                f"returns_through {returns_through.isoformat()} is after as_of {as_of.isoformat()}",
+            )
+        object.__setattr__(self, "returns_through", returns_through)
         classifications = self._keyed(
             self.classifications, ClassificationSnapshot, "classification", as_of
         )
@@ -688,7 +704,11 @@ class PortfolioConstraintData:
         }
 
     def to_dict(self) -> dict[str, Any]:
-        return {**self._content(), "data_version": self.data_version}
+        return {
+            **self._content(),
+            "data_version": self.data_version,
+            "returns_through": self.returns_through.isoformat(),
+        }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> PortfolioConstraintData:
@@ -696,7 +716,10 @@ class PortfolioConstraintData:
             raise PortfolioConstraintError(
                 "CONSTRAINT_DATA_INVALID", "constraint data must be an object"
             )
-        unknown = sorted(set(payload) - {"as_of", "classifications", "benchmarks", "data_version"})
+        unknown = sorted(
+            set(payload)
+            - {"as_of", "classifications", "benchmarks", "data_version", "returns_through"}
+        )
         if unknown:
             raise PortfolioConstraintError(
                 "CONSTRAINT_DATA_INVALID", f"constraint data has unknown fields: {unknown}"
@@ -713,6 +736,7 @@ class PortfolioConstraintData:
                     for key, value in dict(payload.get("benchmarks") or {}).items()
                 },
                 data_version=payload.get("data_version"),
+                returns_through=payload.get("returns_through"),
             )
         except (KeyError, TypeError) as exc:
             raise PortfolioConstraintError(
@@ -816,6 +840,7 @@ def constraint_data_from_frames(
     *,
     daily_factors: pd.DataFrame | None = None,
     index_components: pd.DataFrame | None = None,
+    returns_through: Any | None = None,
 ) -> PortfolioConstraintData:
     """Build the constraint data visible at ``as_of`` from loaded runtime frames.
 
@@ -875,7 +900,10 @@ def constraint_data_from_frames(
             )
 
     return PortfolioConstraintData(
-        as_of=decision_date, classifications=classifications, benchmarks=benchmarks
+        as_of=decision_date,
+        classifications=classifications,
+        benchmarks=benchmarks,
+        returns_through=returns_through,
     )
 
 
