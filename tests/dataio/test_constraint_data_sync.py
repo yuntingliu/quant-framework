@@ -377,3 +377,82 @@ def test_classifications_cover_benchmark_members_outside_the_synced_universe(
     factors = pd.concat(pd.read_parquet(path) for path in store.catalog.files("rq.daily_factors"))
     classified = factors.loc[factors["field"].eq("citics_2019:1")]
     assert dict(zip(classified["symbol"], classified["value"])) == {"000001.SZ": 40.0, "600519.SH": 36.0}
+
+
+class _ChangingMembershipRQ(_ConstraintSyncRQ):
+    """600519 holds 50% of the index in January and leaves it in February."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.industry_dates: list[tuple[str, list[str]]] = []
+
+    @staticmethod
+    def _members(date) -> dict[str, float]:
+        if pd.Timestamp(date) <= pd.Timestamp("2024-01-31"):
+            return {"000001.XSHE": 0.5, "600519.XSHG": 0.5}
+        return {"000001.XSHE": 0.5, "300059.XSHE": 0.5}
+
+    def index_components(self, index_id, *, date, **_):
+        return list(self._members(date))
+
+    def index_weights(self, index_id, *, date, **_):
+        weights = pd.Series(self._members(date), name="weight")
+        weights.index.name = "order_book_id"
+        return weights
+
+    def get_instrument_industry(self, order_book_ids, *, source, level, date, **_):
+        self.industry_dates.append((pd.Timestamp(date).date().isoformat(), sorted(order_book_ids)))
+        codes = {
+            "000001.XSHE": ("40", "银行"),
+            "600519.XSHG": ("36", "食品饮料"),
+            "300059.XSHE": ("41", "非银行金融"),
+        }
+        return pd.DataFrame(
+            {
+                "first_industry_code": [codes[item][0] for item in order_book_ids],
+                "first_industry_name": [codes[item][1] for item in order_book_ids],
+            },
+            index=pd.Index(order_book_ids, name="order_book_id"),
+        )
+
+
+def test_classification_backfill_uses_the_membership_of_each_date(tmp_path, monkeypatch) -> None:
+    from alphalab.data_sdk.v1.recipe import RQDataAPI
+
+    fake = _ChangingMembershipRQ()
+    monkeypatch.setattr(RQDataAPI, "_module", lambda _self: fake)
+
+    def recipe(classifications: str) -> str:
+        source = render_builtin_recipe(
+            "rq.a_share_research", start="2024-01-02", end="2024-02-29", symbols=["000001.SZ"]
+        )
+        return (
+            source.replace(
+                "CONSTRAINT_CLASSIFICATIONS = ()\n", f"CONSTRAINT_CLASSIFICATIONS = {classifications}\n"
+            )
+            .replace("INDEX_WEIGHTS = False\n", "INDEX_WEIGHTS = True\n")
+            .replace(
+                'INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH")',
+                'INDEX_SYMBOLS = ("000300.SH",)',
+            )
+        )
+
+    # First sync: January and February index weights, no classifications.
+    with pytest.raises(_StopAfterConstraintData):
+        probe_data_recipe(recipe("()"), mode="run", root=tmp_path)
+    assert not fake.industry_dates
+    # Second sync: classifications are enabled and backfilled from January,
+    # while index components resume from their February watermark.
+    with pytest.raises(_StopAfterConstraintData):
+        probe_data_recipe(recipe('("citics_2019:1",)'), mode="run", root=tmp_path)
+
+    requested = dict(fake.industry_dates)
+    assert "600519.XSHG" in requested["2024-01-31"]
+    assert "300059.XSHE" not in requested["2024-01-31"]
+    assert "300059.XSHE" in requested["2024-02-29"]
+    store = RuntimeStore(tmp_path)
+    factors = pd.concat(pd.read_parquet(path) for path in store.catalog.files("rq.daily_factors"))
+    january = factors.loc[
+        factors["field"].eq("citics_2019:1") & factors["date"].eq(pd.Timestamp("2024-01-31"))
+    ]
+    assert dict(zip(january["symbol"], january["value"]))["600519.SH"] == 36.0

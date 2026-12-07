@@ -204,8 +204,8 @@ def _quarter(value):
                 context.publish("rq.daily_factors", daily_factor)
 
     # Industry-level benchmark deviation needs the group of every benchmark
-    # member, not only of the synchronized stocks.
-    index_members = set()
+    # member, not only of the synchronized stocks, as of each snapshot date.
+    members_by_date = {}
     for index_symbol in INDEX_SYMBOLS:
         component_start = start if FORCE else (
             context.watermark(
@@ -230,13 +230,28 @@ def _quarter(value):
                 weights=raw_weights,
             )
             if not components.empty:
-                index_members.update(components["symbol"])
+                members_by_date.setdefault(snapshot_date, set()).update(components["symbol"])
                 context.publish("rq.index_components", components)
 
-    classified_order_book_ids = sorted(
-        set(stock_order_book_ids)
-        | set(rq_order_book_ids(sorted(index_members)) if index_members else ())
-    )
+    def index_members_on(snapshot_date):
+        # A backfill date before this run's component sync asks RQData for
+        # the membership of that date, not today's members.
+        if snapshot_date not in members_by_date:
+            members = set()
+            for index_symbol in INDEX_SYMBOLS:
+                raw_components = rq.index_components(
+                    rq_order_book_ids([index_symbol])[0],
+                    date=snapshot_date,
+                )
+                components = normalize_rq_index_components(
+                    raw_components,
+                    index_symbol=index_symbol,
+                    snapshot_date=snapshot_date,
+                )
+                members.update(components["symbol"])
+            members_by_date[snapshot_date] = members
+        return members_by_date[snapshot_date]
+
     for classification in CONSTRAINT_CLASSIFICATIONS:
         industry_source, _, industry_level = classification.partition(":")
         industry_start = start if FORCE else (
@@ -244,6 +259,11 @@ def _quarter(value):
             or start
         )
         for snapshot_date in _component_dates(industry_start, end):
+            members = index_members_on(snapshot_date)
+            classified_order_book_ids = sorted(
+                set(stock_order_book_ids)
+                | set(rq_order_book_ids(sorted(members)) if members else ())
+            )
             for batch in _batches(classified_order_book_ids, 1000):
                 raw_industry = rq.get_instrument_industry(
                     batch,
