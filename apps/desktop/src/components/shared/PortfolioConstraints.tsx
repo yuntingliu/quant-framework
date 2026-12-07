@@ -86,6 +86,7 @@ export function ConstraintEvidencePanel({ evidence }: { evidence: ConstraintEvid
 export function ConstraintFailurePanel({ failure }: { failure: ConstraintFailure }) {
   const options = new Map<number, NonNullable<ConstraintFailure["suggestions"]>>()
   for (const item of failure.suggestions ?? []) options.set(item.option, [...(options.get(item.option) ?? []), item])
+  const sufficient = (failure.suggestions ?? []).every((item) => item.sufficient !== false)
   return <section className="strategy-preview-constraints constraint-failure">
     <header>
       <strong>{FAILURE_LABELS[failure.code] ?? failure.code}</strong>
@@ -94,7 +95,9 @@ export function ConstraintFailurePanel({ failure }: { failure: ConstraintFailure
     {failure.message ? <p className="text-xs text-muted-foreground">{failure.message}</p> : null}
     {failure.conflicting_constraints?.length ? <p>冲突的规则：{failure.conflicting_constraints.map((id) => <code key={id}>{id} </code>)}</p> : null}
     {options.size ? <div>
-      <strong>可选调整（任选其一即可，系统不会自动修改规则）</strong>
+      <strong>{sufficient
+        ? "可选调整（任选其一即可，系统不会自动修改规则）"
+        : "可选调整（风险预算没有一起检查，调整后仍可能不可行；系统不会自动修改规则）"}</strong>
       <ol>{[...options.entries()].map(([option, items]) => <li key={option}>{items.map((item) =>
         `${item.constraint_id}${item.subject ? `/${item.subject}` : ""} ${BOUND_LABELS[item.bound] ?? item.bound} ${pct(item.current)} → ${pct(item.suggested)}`).join("；")}</li>)}</ol>
     </div> : null}

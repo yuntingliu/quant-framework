@@ -276,12 +276,27 @@ def optimize_portfolio(
             code="CONSTRAINTS_INFEASIBLE",
             conflicting_constraints=("max_weight", "target_gross"),
             suggestions=(
-                _suggestion("max_weight", "max_weight", max_weight, target_gross / asset_count, +1),
                 _suggestion(
-                    "target_gross", "target_gross", target_gross, asset_count * max_weight, -1
+                    "max_weight",
+                    "max_weight",
+                    max_weight,
+                    target_gross / asset_count,
+                    +1,
+                    sufficient=not requires_constraint_covariance,
+                ),
+                _suggestion(
+                    "target_gross",
+                    "target_gross",
+                    target_gross,
+                    asset_count * max_weight,
+                    -1,
+                    sufficient=not requires_constraint_covariance,
                 ),
             ),
         )
+    capacity_error = _risk_budget_capacity_error(constraint_set, data, asset_names)
+    if capacity_error is not None:
+        raise capacity_error
     current = _aligned_current_weights(current_weights, asset_names)
     bounds = [(0.0, max_weight) for _ in asset_names]
     initial = np.full(asset_count, target_gross / asset_count, dtype=float)
@@ -600,30 +615,92 @@ def _solver_constraint_functions(
 
         if isinstance(constraint, RiskBudgetConstraint):
             covariance = covariances[constraint.risk_model].to_numpy(dtype=float)
-            if constraint.classification is None:
-                subjects = constraint.groups or tuple(asset_names)
-                position_sets = {
-                    subject: np.array([] if subject not in index else [index[subject]], dtype=int)
-                    for subject in subjects
-                }
-            else:
-                group_map = data.group_map(
-                    constraint.classification,
-                    asset_names,
-                    missing_policy=constraint.missing_policy,
-                    constraint_id=constraint.id,
-                )
-                subjects = group_subjects(constraint, data, group_map)
-                position_sets = {
-                    subject: np.array(
-                        [index[symbol] for symbol, group in group_map.items() if group == subject],
-                        dtype=int,
-                    )
-                    for subject in subjects
-                }
-            for positions in position_sets.values():
+            for positions in _risk_budget_positions(constraint, data, asset_names).values():
                 functions.append(_risk_budget_function(positions, covariance, constraint.upper))
     return functions
+
+
+def _risk_budget_positions(
+    constraint: RiskBudgetConstraint,
+    data: PortfolioConstraintData,
+    asset_names: Sequence[str],
+) -> dict[str, np.ndarray]:
+    """Candidate positions in each subject of a risk budget."""
+
+    index = {symbol: position for position, symbol in enumerate(asset_names)}
+    if constraint.classification is None:
+        subjects = constraint.groups or tuple(asset_names)
+        return {
+            subject: np.array([] if subject not in index else [index[subject]], dtype=int)
+            for subject in subjects
+        }
+    group_map = data.group_map(
+        constraint.classification,
+        asset_names,
+        missing_policy=constraint.missing_policy,
+        constraint_id=constraint.id,
+    )
+    return {
+        subject: np.array(
+            [index[symbol] for symbol, group in group_map.items() if group == subject],
+            dtype=int,
+        )
+        for subject in group_subjects(constraint, data, group_map)
+    }
+
+
+def _risk_budget_capacity_error(
+    constraint_set: PortfolioConstraintSet | None,
+    data: PortfolioConstraintData | None,
+    asset_names: Sequence[str],
+) -> PortfolioOptimizationError | None:
+    """Report a risk budget that cannot hold whatever the weights are.
+
+    Risk contributions sum to 1.  When a budget's subjects cover every
+    candidate, at most ``n`` of them (those with a candidate) share that total,
+    so an upper limit below ``1 / n`` cannot hold.  Raising it to ``1 / n`` is
+    necessary, not sufficient: the other rules may still conflict.
+    """
+
+    if constraint_set is None or data is None:
+        return None
+    conflicting: list[str] = []
+    suggestions: list[dict[str, Any]] = []
+    details: list[str] = []
+    for constraint in constraint_set.constraints:
+        if not isinstance(constraint, RiskBudgetConstraint):
+            continue
+        position_sets = [
+            positions
+            for positions in _risk_budget_positions(constraint, data, asset_names).values()
+            if positions.size
+        ]
+        covered = set().union(*(positions.tolist() for positions in position_sets))
+        count = len(position_sets)
+        if len(covered) < len(asset_names) or count * constraint.upper >= 1.0 - 1e-12:
+            continue
+        conflicting.append(constraint.id)
+        details.append(
+            f"{constraint.id}: {count} subjects x upper {constraint.upper:g} < 1"
+        )
+        suggestions.append(
+            {
+                "option": len(suggestions) + 1,
+                **_suggestion(
+                    constraint.id, "upper", constraint.upper, 1.0 / count, +1, sufficient=False
+                ),
+            }
+        )
+    if not conflicting:
+        return None
+    return PortfolioOptimizationError(
+        "risk budgets cannot hold for any weights, because risk contributions sum to 1 ("
+        + "; ".join(details)
+        + "); raising each upper to at least 1/n is necessary (not applied)",
+        code="CONSTRAINTS_INFEASIBLE",
+        conflicting_constraints=conflicting,
+        suggestions=suggestions,
+    )
 
 
 def _bounded_weight_functions(
@@ -707,8 +784,14 @@ def _suggestion(
     direction: int,
     *,
     subject: str | None = None,
+    sufficient: bool = True,
 ) -> dict[str, Any]:
-    """One adjustment that the user may choose to make; never applied automatically."""
+    """One adjustment that the user may choose to make; never applied automatically.
+
+    ``sufficient`` says whether the adjustment, with the other limits of its
+    option, makes every rule feasible.  It is False when risk budgets were not
+    part of the check.
+    """
 
     # Round outward to 0.01 percentage point so the suggested limit is sufficient.
     scaled = required * 10_000.0
@@ -721,11 +804,12 @@ def _suggestion(
         "current": current,
         "suggested": suggested,
         "change": round(suggested - current, 10),
+        "sufficient": sufficient,
     }
 
 
 def _describe_suggestions(suggestions: Sequence[Mapping[str, Any]]) -> str:
-    """Render suggestions as "option 1: ... | option 2: ..." (each option suffices alone)."""
+    """Render suggestions as "option 1: ... | option 2: ..."."""
 
     options: dict[int, list[str]] = {}
     for item in suggestions:
@@ -734,6 +818,18 @@ def _describe_suggestions(suggestions: Sequence[Mapping[str, Any]]) -> str:
             f"{name} {item['bound']} {item['current']:g} -> {item['suggested']:g}"
         )
     return " | ".join(f"option {key}: " + "; ".join(parts) for key, parts in sorted(options.items()))
+
+
+def _options_note(problem: _ConstraintProblem) -> str:
+    """How far the linear adjustment options go, for the error message."""
+
+    risk_budgets = _risk_budget_ids(problem)
+    if not risk_budgets:
+        return "not applied, each sufficient on its own"
+    return (
+        "not applied; each resolves the conflict among the linear limits only, "
+        f"risk budgets {', '.join(risk_budgets)} were not checked and may still conflict"
+    )
 
 
 def _solver_failure_error(
@@ -757,8 +853,8 @@ def _solver_failure_error(
     if diagnosis is not None:
         conflicting, suggestions = diagnosis
         return PortfolioOptimizationError(
-            "portfolio constraints are infeasible together; adjustment options (not applied, "
-            f"each sufficient on its own): {_describe_suggestions(suggestions)}",
+            "portfolio constraints are infeasible together; adjustment options "
+            f"({_options_note(problem)}): {_describe_suggestions(suggestions)}",
             code="CONSTRAINTS_INFEASIBLE",
             conflicting_constraints=conflicting,
             solver=failure.solver,
@@ -802,7 +898,7 @@ def _failed_check_error(
         conflicting, suggestions = diagnosis
         return PortfolioOptimizationError(
             f"portfolio constraints are infeasible together ({subjects}); adjustment options "
-            f"(not applied, each sufficient on its own): {_describe_suggestions(suggestions)}",
+            f"({_options_note(problem)}): {_describe_suggestions(suggestions)}",
             code="CONSTRAINTS_INFEASIBLE",
             conflicting_constraints=conflicting,
             checks=failures,
@@ -1022,6 +1118,9 @@ def _diagnose_linear_infeasibility(
 
     suggestions: list[dict[str, Any]] = []
     conflicting: list[str] = []
+    # Risk budgets are nonlinear and outside this program: with any active,
+    # an option only resolves the conflict among the linear limits.
+    risk_budgets = _risk_budget_ids(problem)
     for option, relaxed in enumerate(options, start=1):
         relaxed.sort(
             key=lambda item: (item[0], item[1]["constraint_id"], str(item[1].get("subject")))
@@ -1037,6 +1136,7 @@ def _diagnose_linear_infeasibility(
                         meta["current"] + meta["direction"] * amount,
                         meta["direction"],
                         subject=meta.get("subject"),
+                        sufficient=not risk_budgets,
                     ),
                 }
             )

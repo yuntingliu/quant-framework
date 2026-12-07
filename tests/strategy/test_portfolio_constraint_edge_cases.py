@@ -813,3 +813,86 @@ def test_targets_returned_by_fill_handlers_keep_their_target_checks(
         event for event in events if event["event"] != "fill" and event.get("portfolio_constraints")
     ]
     assert summary["target"]["decisions"] == len(session_decisions) + 1
+
+
+def _linear_conflict_rules(*risk_budgets):
+    from alphalab.sdk.v1 import GroupWeightConstraint, PortfolioConstraintSet
+
+    # TECH (AAA) and FIN (BBB) each capped at 40%: a fully invested book
+    # needs 100%, so the linear limits conflict by 20 percentage points.
+    return PortfolioConstraintSet(
+        constraints=(
+            GroupWeightConstraint(
+                id="sector_cap", classification="test_scheme:1", groups=None, upper=0.40
+            ),
+            *risk_budgets,
+        )
+    )
+
+
+def _optimizer_error(rules):
+    from alphalab.sdk.v1 import optimize_portfolio
+    from alphalab.sdk.v1.research import PortfolioOptimizationError
+
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(
+            _two_asset_returns(),
+            method="minimum_variance",
+            minimum_observations=40,
+            constraints=rules,
+            constraint_data=_classified_data({"AAA": "TECH", "BBB": "FIN"}),
+        )
+    return excinfo.value
+
+
+def test_a_risk_budget_below_one_over_n_is_reported_before_linear_options() -> None:
+    from alphalab.sdk.v1 import RiskBudgetConstraint, RiskModelSpec
+
+    error = _optimizer_error(
+        _linear_conflict_rules(
+            RiskBudgetConstraint(
+                id="risk_cap",
+                classification=None,
+                upper=0.45,
+                risk_model=RiskModelSpec(lookback=60, minimum_observations=40),
+            )
+        )
+    )
+
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert list(error.conflicting_constraints) == ["risk_cap"]
+    [suggestion] = error.suggestions
+    assert suggestion["constraint_id"] == "risk_cap" and suggestion["bound"] == "upper"
+    assert suggestion["suggested"] == pytest.approx(0.5)
+    assert suggestion["sufficient"] is False
+    assert "2 subjects x upper 0.45 < 1" in str(error)
+
+
+def test_linear_options_are_qualified_when_risk_budgets_are_active() -> None:
+    from alphalab.sdk.v1 import RiskBudgetConstraint, RiskModelSpec
+
+    error = _optimizer_error(
+        _linear_conflict_rules(
+            RiskBudgetConstraint(
+                id="risk_cap",
+                classification=None,
+                upper=0.80,
+                risk_model=RiskModelSpec(lookback=60, minimum_observations=40),
+            )
+        )
+    )
+
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert error.suggestions
+    assert all(item["sufficient"] is False for item in error.suggestions)
+    assert "linear limits only" in str(error) and "risk_cap" in str(error)
+    assert "each sufficient on its own" not in str(error)
+
+
+def test_linear_options_are_sufficient_without_risk_budgets() -> None:
+    error = _optimizer_error(_linear_conflict_rules())
+
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert error.suggestions
+    assert all(item["sufficient"] is True for item in error.suggestions)
+    assert "each sufficient on its own" in str(error)

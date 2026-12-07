@@ -121,6 +121,8 @@ export interface ConstraintSuggestion {
   current: number
   suggested: number
   change: number
+  /** False when risk budgets were not part of the check: the option may not be enough. */
+  sufficient?: boolean
 }
 
 /** Structured failure from a constraint check, constraint data, or the optimizer. */
