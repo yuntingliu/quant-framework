@@ -63,23 +63,25 @@ jobs:
             --scenario benchmark/evaluation/balanced_scenario.json \
             --records-out build/benchmark-evaluation/balanced-records.json \
             --observations-out build/benchmark-evaluation/balanced-observations.json
+          cmp build/benchmark-evaluation/balanced-records.json benchmark/evaluation/balanced_records.json
+          cmp build/benchmark-evaluation/balanced-observations.json benchmark/evaluation/balanced_observations.json
           python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_benchmark freeze \
             --plan benchmark/evaluation/balanced_plan.json \
             --out build/benchmark-evaluation/balanced-lock.json
           python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_benchmark evaluate \
             --lock build/benchmark-evaluation/balanced-lock.json \
-            --records benchmark/evaluation/balanced_records.json \
-            --observations benchmark/evaluation/balanced_observations.json \
+            --records build/benchmark-evaluation/balanced-records.json \
+            --observations build/benchmark-evaluation/balanced-observations.json \
             --out build/benchmark-evaluation/balanced-report.json \
             --regression-out build/benchmark-evaluation/balanced-snapshot.json \
-            --system-version issue9-reference-v1
+            --system-version issue9-reference-v2
           python -m scripts.evaluate_agent_benchmark regress \
             --baseline benchmark/evaluation/balanced_regression_baseline.json \
             --candidate build/benchmark-evaluation/balanced-snapshot.json \
             --out build/benchmark-evaluation/balanced-regression.json
           python -m scripts.check_external_benchmark_compat \
             --suite-root tests/fixtures/agent_benchmark \
-            --records benchmark/evaluation/balanced_records.json \
+            --records build/benchmark-evaluation/balanced-records.json \
             --out build/benchmark-evaluation/external-contract.json
 
   frontend:

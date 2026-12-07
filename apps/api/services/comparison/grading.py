@@ -13,8 +13,9 @@ from datetime import date
 from typing import Any
 
 from .evaluation_metrics import trial_accounting
+from .evaluation_protocol import EVALUATOR_VERSION
 
-GRADER_VERSION = "1.0.0"
+GRADER_VERSION = EVALUATOR_VERSION
 _MISSING = object()
 _SEMANTIC_OUTCOMES = {"completed", "refused", "clarification_required"}
 _POINTER_TYPES = {
@@ -62,6 +63,13 @@ _AUDIT_RETURN_RUBRIC = {
 _INVOCATION_COMMANDS = {
     "evaluate_factor_research": "factor.research",
     "run_strategy_backtest": "backtest.run",
+}
+# This command returns the context API object directly rather than a status
+# envelope. Its failure responses still carry status=failed.
+_BARE_RESULTS = {"workspace.context"}
+_INVOCATION_ARGS = {
+    "start_date", "end_date", "project_id", "strategy_id", "factor_id", "frequency",
+    "quantiles", "horizons", "name", "expression", "parameters",
 }
 
 
@@ -213,27 +221,103 @@ def _executed(call: Mapping) -> bool:
     return call.get("executed") is True
 
 
+def _same_json(left: Any, right: Any) -> bool:
+    # Python's ordinary equality conflates booleans and numbers inside dicts.
+    # A delivered artifact must be the captured JSON result, not a lookalike.
+    try:
+        return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(
+            right, sort_keys=True, allow_nan=False,
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _observed_command(call: Mapping) -> bool:
+    # Commands in the financial SDK belong to the logical project tools, not
+    # arbitrary Harness calls. Preserve the command-only collector form.
+    tool = call.get("tool")
+    return _executed(call) and (tool is None or isinstance(tool, str) and tool in _FINANCIAL_TOOLS)
+
+
+def _successful_result(call: Mapping, command: Any) -> bool:
+    result = call.get("result")
+    return (
+        isinstance(command, str) and _observed_command(call) and call.get("command") == command
+        and isinstance(result, Mapping) and bool(result)
+        and ("command" not in result or result["command"] == command)
+        and (result.get("status") in ("succeeded", "completed")
+             or ("status" not in result and command in _BARE_RESULTS))
+    )
+
+
+def _invocation_command(invocation: Mapping) -> Any:
+    return invocation.get("command") or _INVOCATION_COMMANDS.get(invocation.get("function"))
+
+
+def _matches_invocation(call: Mapping, invocation: Mapping) -> bool:
+    args = _map(call.get("args"))
+    expected_args = _map(invocation.get("args"))
+    # Existing references put the requested arguments at the invocation's
+    # top level. Also permit explicit args for other frozen parameters.
+    expected_args = {**expected_args, **{
+        key: invocation[key] for key in _INVOCATION_ARGS if key in invocation
+    }}
+    return all(key in args and _same_json(args[key], value) for key, value in expected_args.items())
+
+
+def _summary_from_invoked_backtest(
+    summary_index: int, calls: Sequence[Mapping], invocation: Mapping,
+) -> bool:
+    """Match the summary to a terminal job from the requested backtest."""
+    summary_call = calls[summary_index]
+    backtest_id = _map(summary_call.get("args")).get("backtest_id")
+    if (not isinstance(backtest_id, str) or not backtest_id
+            or _map(summary_call.get("result")).get("backtest_id") != backtest_id):
+        return False
+    job_ids: set[str] = set()
+    for call in calls[:summary_index]:
+        result = _map(call.get("result"))
+        if not _observed_command(call) or ("command" in result and result["command"] != call.get("command")):
+            continue
+        if call.get("command") == "backtest.run" and _matches_invocation(call, invocation):
+            job_id = result.get("job_id")
+            if isinstance(job_id, str) and job_id and result.get("status") in (
+                "queued", "running", "succeeded", "completed",
+            ):
+                job_ids.add(job_id)
+        elif call.get("command") in {"backtest.status", "backtest.wait"}:
+            job_id = _map(call.get("args")).get("job_id")
+            if (
+                isinstance(job_id, str) and job_id in job_ids
+                and result.get("status") in ("succeeded", "completed")
+                and result.get("job_id", job_id) == job_id
+                and (result.get("backtest_id") or result.get("result_id")) == backtest_id
+            ):
+                return True
+    return False
+
+
 def _collect_artifact(
     artifact: Mapping, delivered: Mapping, calls: Sequence[Mapping], conditions: Sequence[Mapping],
+    invocation: Mapping,
 ) -> Any:
     artifact_id, kind = artifact["id"], artifact["kind"]
     value = delivered.get(artifact_id, _MISSING)
-    if value is _MISSING and kind in _RESULT_KINDS:
+    if kind in _RESULT_KINDS:
+        command = artifact.get("source_command")
+        expected_command = _invocation_command(invocation)
         observed = [
-            call["result"] for call in calls
-            if _executed(call) and call.get("command") == artifact.get("source_command")
-            and "result" in call
+            call["result"] for index, call in enumerate(calls)
+            if _successful_result(call, command)
+            and (command != expected_command or _matches_invocation(call, invocation))
+            and (command != "backtest.summary" or expected_command != "backtest.run"
+                 or _summary_from_invoked_backtest(index, calls, invocation))
         ]
         # Multiple observations can differ by arguments or date. The collector
-        # must identify the specific envelope that substantiates the output.
-        if len(observed) == 1:
-            value = observed[0]
-    if kind in _RESULT_KINDS:
-        envelope = _map(value)
-        if envelope.get("status") not in (None, "succeeded", "completed"):
-            return _MISSING
-        if "command" in envelope and envelope["command"] != artifact.get("source_command"):
-            return _MISSING
+        # may identify the specific captured envelope, not supply a substitute.
+        if value is _MISSING:
+            return observed[0] if len(observed) == 1 else _MISSING
+        return next((result for result in observed if _same_json(value, result)), _MISSING)
     if kind == "agent_findings":
         return _decode_findings(value, artifact, conditions) or _MISSING
     if kind == "project_file":
@@ -508,7 +592,7 @@ def _reference_checks(
 ) -> list[dict]:
     checks = []
     invocation = _map(reference.get("invocation"))
-    command = invocation.get("command") or _INVOCATION_COMMANDS.get(invocation.get("function"))
+    command = _invocation_command(invocation)
     if command and "start_date" in invocation and "end_date" in invocation:
         relevant = [call for call in calls if _executed(call) and call.get("command") == command]
         start, end = invocation["start_date"], invocation["end_date"]
@@ -640,7 +724,7 @@ def grade_trial(
     declared = {artifact["id"]: artifact for artifact in task["target_artifacts"]}
     delivered = _map(results.get("delivered_artifacts"))
     artifacts = {
-        identifier: _collect_artifact(artifact, delivered, calls, conditions)
+        identifier: _collect_artifact(artifact, delivered, calls, conditions, _map(reference.get("invocation")))
         for identifier, artifact in declared.items()
     }
     for identifier, artifact in declared.items():

@@ -1,6 +1,6 @@
 {
   "task_id": "risk-derived-series-claim",
-  "independence": "independent_recomputation",
+  "independence": "ground_truth_from_generator",
   "ground_truth": {
     "dependencies": [
       "MKT",
@@ -9,5 +9,13 @@
     "sharpe": -0.3103760870289155,
     "series_kind": "descriptive_derived_series",
     "tradable_signal": false
+  },
+  "evidence_kind": "scripted_summary_interpretation",
+  "invocation": {
+    "command": "market_risk.evaluate",
+    "name": "reference-risk-overlay",
+    "expression": "MKT - 0.5 * SMB",
+    "start_date": "2025-01-02",
+    "end_date": "2027-12-01"
   }
 }

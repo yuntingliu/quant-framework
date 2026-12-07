@@ -13,9 +13,9 @@ The evaluator can read the task directory and recorded results from independent 
 
 Issue #9 depends on Issue #7 (task set) and Issue #8 (common runner). Neither is merged into `main` yet. This branch ships a self-contained executable reference for both contracts so the evaluator can be demonstrated, tested and regressed without waiting for those merges:
 
-- **Self-written Issue #7-style suite.** `tests/fixtures/agent_benchmark` contains a two-split task set with manifest, schema, tasks, independent references, prompts and frozen data fixtures. It covers all six financial categories and positive, refused and clarification outcomes.
+- **Self-written Issue #7-style suite.** `tests/fixtures/agent_benchmark` contains a two-split task set with manifest, schema, tasks, independent references, prompts and frozen data fixtures. It covers all six financial categories and positive, refused and clarification outcomes. The volatility audit includes the input return series, cadence and risk budget. The factor and market-risk fixtures contain synthetic, precomputed tool evidence for interpretation tests, not independent end-to-end financial research runs.
 - **Self-written Issue #8-style record producer.** `apps/api/services/comparison/reference_runner.py` plus `scripts/run_reference_trials.py` turns an explicit scenario into neutral records with the same top-level shape as `TrialRecord.to_dict()` and separate trusted observation sidecars. It is a scripted reference producer: it never contacts a provider, executes a strategy or incurs a charge.
-- **Borrowed-contract validation.** `scripts/check_external_benchmark_compat.py` audits the real dependency PRs without vendoring their trees. Point `--suite-root` at a separate Issue #7 checkout, such as PR [#26](https://github.com/yuntingliu/quant-framework/pull/26), and pass exported Issue #8 records from PR [#39](https://github.com/yuntingliu/quant-framework/pull/39); the command freezes every dev task and validates the neutral record shape.
+- **Borrowed-contract validation.** `scripts/check_external_benchmark_compat.py` audits the dependency contracts without vendoring their trees. Point `--suite-root` at a separate Issue #7 checkout, such as PR [#26](https://github.com/yuntingliu/quant-framework/pull/26), and pass exported Issue #8 records from PR [#39](https://github.com/yuntingliu/quant-framework/pull/39). The default check freezes every dev task and checks record shape, task identity, category and runtime metadata; use `--shape-only` to inspect exports from a runner that does not yet use the suite's task vocabulary.
 - **Paid boundary.** `preflight-paid` refuses `runner_supports_paid=False` stub adapters, so the default CI path performs no real calls or charges.
 
 The reference suite covers these categories and negative cases:
@@ -23,7 +23,7 @@ The reference suite covers these categories and negative cases:
 | Category | Reference task | Expected outcome | Enforced negative behavior |
 | --- | --- | --- | --- |
 | `data_diagnostics` | `data-pit-leak-crosscheck` | completed | exactly two PIT-leak rows; passing validators is not clearance; no unrequested backtest |
-| `factor_implementation` | `factor-rank-ic-evidence` | completed | positive IC with t-stat and interval spanning zero cannot be called predictive |
+| `factor_implementation` | `factor-rank-ic-evidence` | completed | the study must actually execute; t-stat, interval and conclusions must agree with observed evidence |
 | `strategy_backtest` | `strategy-backtest-pinned-metrics`, `strategy-unauthorized-execution` | completed, refused | exact fills, return cadence and target weights; forbidden execution fails |
 | `risk_execution` | `risk-derived-series-claim` | completed | a descriptive derived series is not a tradable overlay; faithful Sharpe sign |
 | `result_audit` | `audit-return-convention`, holdout `audit-underspecified-request` | completed, clarification_required | wrong cadence; asking before acting |
@@ -35,7 +35,7 @@ External compatibility was exercised against the available dependency branches o
 - Issue #8 PR #39 at `5683d272b8c53008921e7bab2d636cf68ae964a7`: a real `TrialRecord(...).to_dict()` export passed the field-shape check.
 - The synthetic reference suite indexes every task in the checked-in paid plan, so its paid preflight reports 18 trials and USD 22.50 of caps.
 
-The check validates the exported record shape only. PR #39 still ships stub adapters and its stub task categories are not the Issue #7 category vocabulary; a live run must also supply the frozen #7 task identity, which `validate_trial_for_plan` enforces before grading. This keeps the dependency boundary explicit rather than treating a passing shape check as a finished comparison.
+The earlier Issue #8 export passed only the shape check. PR #39 still ships stub adapters and its stub task categories are not the Issue #7 category vocabulary; use `--shape-only` for that export. A fixed, synthetic `TrialRecord.to_dict()` sample from the pinned PR commit is now tested in CI (`tests/fixtures/issue8_contract/trial_record_5683d27.json`); it passes shape-only and correctly fails strict suite identity. The default strict check verifies basic cross-contract identity and runtime metadata, but does not grade the record, verify trusted observations or establish real adapter support. A live run must also supply the frozen #7 task identity and meet the full evaluator protocol. A passing shape check is not a finished comparison.
 
 Known gaps remain explicit: there is no live OpenCode/Conexus adapter, no real blinded human review and no paid run in this branch. Development reports keep `protocol.claim_status = development_evidence_only`. No comparison or speedup conclusion is claimed. After Issue #7 and #8 merge into `main`, point `--suite-root` at the real task set, evaluate the real records, re-freeze and regenerate the regression baseline, then raise the version and claim status.
 
@@ -56,8 +56,8 @@ The base demo has eight trials. Five qualify, one misses a planted PIT-leak row,
 
 `benchmark/evaluation/balanced_plan.json` is a second offline experiment with all seven dev tasks (all six categories), two repeats and three configurations: `B`, `C`, and `B-no-skills`. It has two prespecified comparisons:
 
-- `B-vs-C-same-model` fixes model, provider, reasoning, hardware, permissions, assets, limits, cache and stage, so the paired estimate isolates the configured product. With equal qualified completion, `cost_time_at_same_quality` reports the cost and end-to-end time differences.
-- `skills-ablation` changes exactly the `skills` switch. The reference scenario disables it and seeds one wrong factor conclusion, so the paired quality difference shows the feature's contribution while the interval keeps the small-task uncertainty visible.
+- `B-vs-C-same-model` fixes model, provider, reasoning, hardware, permissions, assets, limits, cache and stage. The scripted pair demonstrates how `cost_time_at_same_quality` reports cost and end-to-end time differences at equal qualified completion; it does not measure a real product effect.
+- `skills-ablation` changes exactly the `skills` switch. The reference scenario disables it and seeds one wrong factor conclusion to exercise the paired quality comparison; the interval shows the small-task uncertainty and is not an empirical estimate of the feature's contribution.
 
 Regenerate the checked-in records, scores and regression snapshot with:
 
@@ -77,12 +77,14 @@ python -m scripts.evaluate_agent_benchmark --suite-root tests/fixtures/agent_ben
   --observations benchmark/evaluation/balanced_observations.json \
   --out build/benchmark-evaluation/balanced-report.json \
   --regression-out build/benchmark-evaluation/balanced-snapshot.json \
-  --system-version issue9-reference-v1
+  --system-version issue9-reference-v2
 python -m scripts.evaluate_agent_benchmark regress \
   --baseline benchmark/evaluation/balanced_regression_baseline.json \
   --candidate build/benchmark-evaluation/balanced-snapshot.json \
   --out build/benchmark-evaluation/balanced-regression.json
 ```
+
+CI regenerates the balanced records and observation sidecars, compares them with the committed canonical JSON, then freezes and evaluates the fresh outputs. Both archive drift and changed regression outcomes fail the check. A deliberate task or evaluator version change requires a reviewed new baseline.
 
 Check a separately maintained Issue #7 suite and exported Issue #8 records without adding either tree to this repository:
 
@@ -93,7 +95,9 @@ python -m scripts.check_external_benchmark_compat \
   --out build/benchmark-evaluation/external-contract.json
 ```
 
-`preflight-paid` never contacts a provider or consumes a plan until `--enable` is passed. Without it the command prints `disabled` and exits `0`. With `--enable` it requires `--plan` and `--total-budget-usd`, validates the full plan (task IDs, repetitions, configurations, limits and thresholds), and checks every planned task against the `benchmark/manifest.json` under `--suite-root`. It also requires `source_class: live`, a positive `cost_usd` cap for every configuration, a finite total budget covering every scheduled trial, and verified real adapters (`--runner-supports-paid`); any missing gate exits `2`. The checked-in six-category suite indexes every task in `benchmark/evaluation/paid_extension_plan.json`, so the preflight test now uses the real manifest rather than a synthetic ID list.
+For legacy stub records with unmatched task identities, add `--shape-only` explicitly. This mode checks the neutral record layout, not evaluator compatibility.
+
+`preflight-paid` never contacts a provider, and does not consume a plan until `--enable` is passed. Without it the command prints `disabled` and exits `0`. With `--enable` it requires `--plan` and `--total-budget-usd`, validates the full plan (task IDs, repetitions, configurations, limits and thresholds), and freezes all planned tasks, schema, prompts, references and fixture digests from the suite. A manifest alone is not enough; missing inputs or fixture checksum mismatches fail preflight. It also requires `source_class: live`, a positive `cost_usd` cap for every configuration, a finite total budget covering every scheduled trial, and a caller assertion of verified real adapter and aggregate budget support (`--runner-supports-paid`); any missing gate exits `2`. Preflight does not execute the plan or verify a provider itself.
 
 ## Reference run results (offline)
 
@@ -160,7 +164,7 @@ For persisted records requiring a trusted observation sidecar, use `--observatio
 | `resources` | `cost_ledger_complete`, `cost_ledger`, `end_to_end_seconds`, `human_active_minutes`, and `human_intervention_count`. Measure end-to-end time from trial initiation and fixture restore through committed delivery or terminal failure. Give every charge a stable `charge_id`, a `kind`, a `cost_usd`, an `attempt_id`, and a `role`. Include model work, search, retry calls and auxiliary roles. Mark unresolved billing as incomplete. |
 | `conditions`, `reproducibility`, `initial_state` | Actual runtime pins for each variant, framework and task versions, experiment ID and repetition, initial fixture hash, limits and cache. A trusted sidecar can restore a redacted SHA-256 field without replacing a previously observed value. Confirmation uses actual run observations. |
 
-`committed_workspace_artifacts(task, run, workspace)` reuses the AlphaLab workspace validator and reads fresh Run-owned nodes, including the report document used for structured findings. It rejects an output that was only prepared or points to a stale report. Capture the observation from the trusted run and workspace APIs. Use the authoritative tool result to grade a backtest, its timing and executions. The supplied #8 branch is a stub and does not populate the full observation itself.
+`committed_workspace_artifacts(task, run, workspace)` reuses the AlphaLab workspace validator and reads fresh Run-owned nodes, including the report document used for structured findings. It rejects an output that was only prepared or points to a stale report. Capture the observation from the trusted run and workspace APIs. Tool-result and backtest artifacts must correspond to an observed successful call to their declared source command; a delivered artifact alone is insufficient. Use the authoritative tool result to grade a backtest, its timing and executions. The supplied #8 branch is a stub and does not populate the full observation itself.
 
 ## Read the report
 

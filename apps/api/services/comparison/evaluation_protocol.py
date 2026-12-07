@@ -12,8 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError, UnknownType
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
-EVALUATOR_VERSION = "1.0.0"
+EVALUATOR_VERSION = "1.1.0"
 PUBLIC_TASK_SET = "alphalab-financial-agent-benchmark"
 SYNTHETIC_TASK_SET = "issue9-offline-fixtures"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
@@ -71,10 +74,54 @@ def _iso_date(value: Any) -> date | None:
 
 
 def _manifest_index(manifest: dict) -> dict:
-    indexed = {entry["task_id"]: entry for entry in manifest["tasks"]}
-    if len(indexed) != len(manifest["tasks"]):
-        raise ValueError("Repeated task IDs in suite manifest")
+    entries = manifest.get("tasks")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("The task set manifest must contain a non-empty tasks array")
+    indexed = {}
+    for entry in entries:
+        entry = _object(entry, "task set manifest entry")
+        task_id = _id(entry.get("task_id"), "manifest task_id")
+        if task_id in indexed:
+            raise ValueError("Repeated task IDs in suite manifest")
+        if entry.get("split") not in ("dev", "holdout"):
+            raise ValueError(f"Invalid split for manifest task {task_id!r}")
+        _id(entry.get("fixture"), "manifest task fixture")
+        indexed[task_id] = entry
     return indexed
+
+
+def _load_manifest(root: Path) -> tuple[dict, dict]:
+    manifest_path = root / "benchmark" / "manifest.json"
+    if not manifest_path.is_file():
+        raise ValueError(
+            f"Missing benchmark/manifest.json under {root}. "
+            "Set --suite-root to a task-set directory or the offline fixture suite."
+        )
+    manifest = _object(read_json(manifest_path), "task set manifest")
+    if type(manifest.get("schema_version")) is not int or manifest["schema_version"] != 1:
+        raise ValueError("Unsupported task set schema")
+    _id(manifest.get("task_set"), "task_set")
+    version = manifest.get("version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("Missing or invalid task set version")
+    fixtures = _object(manifest.get("fixtures"), "task set fixture index")
+    indexed = _manifest_index(manifest)
+    for item in indexed.values():
+        fixture = item["fixture"]
+        entry = _object(fixtures.get(fixture), f"manifest fixture {fixture!r}")
+        digest = entry.get("aggregate_sha256")
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ValueError(f"Invalid aggregate SHA-256 for manifest fixture {fixture!r}")
+    return manifest, indexed
+
+
+def _check_planned_tasks(plan: dict, indexed: dict) -> None:
+    for task_id in plan["task_ids"]:
+        item = indexed.get(task_id)
+        if item is None or item["split"] != plan["split"]:
+            raise ValueError(
+                f"Planned task {task_id!r} is absent from the {plan['split']} split of the task set"
+            )
 
 
 def _range(value: Any, name: str, lo: float, hi: float) -> float:
@@ -196,25 +243,10 @@ def normalize_plan(document: dict) -> dict:
 
 
 def verify_plan_tasks(plan: dict, root: Path) -> dict:
-    """Confirm every planned task exists in the task-set manifest for its split."""
+    """Confirm manifest membership only; use freeze_protocol to verify all inputs."""
     plan = normalize_plan(plan)
-    root = root.resolve()
-    manifest_path = root / "benchmark" / "manifest.json"
-    if not manifest_path.is_file():
-        raise ValueError(
-            f"Missing benchmark/manifest.json under {root}. "
-            "Set --suite-root to the task set used by this plan."
-        )
-    manifest = _object(read_json(manifest_path), "task set manifest")
-    if manifest.get("schema_version") != 1:
-        raise ValueError("Unsupported task set schema")
-    indexed = _manifest_index(manifest)
-    for task_id in plan["task_ids"]:
-        item = indexed.get(task_id)
-        if item is None or item["split"] != plan["split"]:
-            raise ValueError(
-                f"Planned task {task_id!r} is absent from the {plan['split']} split of the task set"
-            )
+    _, indexed = _load_manifest(root.resolve())
+    _check_planned_tasks(plan, indexed)
     return plan
 
 
@@ -260,18 +292,19 @@ def _tree_digest(root: Path) -> str:
 
 def _verify_fixture(root: Path, fixture: str, expected: dict) -> str:
     fixture_dir = _safe_path(root / "benchmark" / "data", fixture)
-    specification = read_json(fixture_dir / "fixture.json")
-    if specification["fixture"] != fixture:
+    specification = _object(read_json(fixture_dir / "fixture.json"), "fixture manifest")
+    if specification.get("fixture") != fixture:
         raise ValueError("Fixture ID mismatch")
-    files = specification["files"]
+    files = _object(specification.get("files"), "fixture manifest files")
     actual = {p.relative_to(fixture_dir).as_posix() for p in fixture_dir.rglob("*") if p.is_file()}
     if actual != {"fixture.json", *files}:
         raise ValueError("Frozen fixture file set differs from its manifest")
     member_hashes = []
     for name, entry in files.items():
+        entry = _object(entry, "fixture manifest file entry")
         path = _safe_path(fixture_dir, name)
         found = _file_sha256(path)
-        if found != entry["sha256"] or path.stat().st_size != entry["bytes"]:
+        if found != entry.get("sha256") or type(entry.get("bytes")) is not int or path.stat().st_size != entry["bytes"]:
             raise ValueError("Frozen fixture differs from its manifest")
         member_hashes.append(found)
     aggregate = hashlib.sha256("".join(sorted(member_hashes)).encode("ascii")).hexdigest()
@@ -285,32 +318,31 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
     plan = normalize_plan(plan)
     root = root.resolve()
     benchmark = root / "benchmark"
-    manifest_path = benchmark / "manifest.json"
-    if not manifest_path.is_file():
-        raise ValueError(
-            f"Missing benchmark/manifest.json under {root}. "
-            "Set --suite-root to a task-set directory or the offline fixture suite."
-        )
-    manifest = _object(read_json(manifest_path), "task set manifest")
-    if manifest.get("schema_version") != 1:
-        raise ValueError("Unsupported task set schema")
-    indexed = _manifest_index(manifest)
-    schema_path = benchmark / "schema" / "task.schema.json"
+    manifest, indexed = _load_manifest(root)
+    _check_planned_tasks(plan, indexed)
+    schema_path = _safe_path(benchmark, "schema/task.schema.json")
     if not schema_path.is_file():
         raise ValueError(
             f"Missing benchmark/schema/task.schema.json under {root}. "
             "Set --suite-root to a complete Issue #7 task set."
         )
-    validator = Draft202012Validator(_object(read_json(schema_path), "task schema"))
+    schema = _object(read_json(schema_path), "task schema")
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise ValueError(f"Invalid benchmark/schema/task.schema.json: {exc.message}") from exc
+    # Empty registry resolves internal $refs but never fetches remote documents.
+    validator = Draft202012Validator(schema, registry=Registry())
     tasks = {}
     verified_fixtures = {}
     for task_id in plan["task_ids"]:
-        item = indexed.get(task_id)
-        if item is None or item["split"] != plan["split"]:
-            raise ValueError("Selected task is absent from the specified split")
+        item = indexed[task_id]
         task_dir = _safe_path(benchmark / "tasks", f"{plan['split']}/{task_id}")
-        task = read_json(task_dir / "task.json")
-        problems = sorted(validator.iter_errors(task), key=lambda error: list(error.path))
+        task = _object(read_json(task_dir / "task.json"), "task")
+        try:
+            problems = sorted(validator.iter_errors(task), key=lambda error: tuple(map(str, error.path)))
+        except (SchemaError, UnknownType, Unresolvable, RecursionError) as exc:
+            raise ValueError("Invalid or unresolved benchmark/schema/task.schema.json") from exc
         if problems:
             first = problems[0]
             location = "/".join(str(part) for part in first.path) or "<root>"
@@ -318,20 +350,29 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
                 f"Task {task_id} violates benchmark/schema/task.schema.json "
                 f"at {location}: {first.message}"
             )
-        if task["task_id"] != task_id or task["split"] != plan["split"] or task["schema_version"] != 1:
+        if (
+            task.get("task_id") != task_id or task.get("split") != plan["split"]
+            or type(task.get("schema_version")) is not int or task["schema_version"] != 1
+        ):
             raise ValueError("Task manifest identity mismatch")
         request = task.get("request")
         if request is not None and not isinstance(request, dict):
             raise ValueError(f"Task {task_id} request must be an object")
+        if isinstance(request, dict) and "prompt_file" in request:
+            prompt_path = _safe_path(task_dir, request["prompt_file"])
+            if not prompt_path.is_file():
+                raise ValueError(f"Task {task_id} is missing its declared prompt file")
         if isinstance(request, dict) and request.get("as_of_date") is not None:
             raw_as_of = request["as_of_date"]
             if _iso_date(raw_as_of) is None:
                 raise ValueError(f"Task {task_id} has an invalid request.as_of_date: {raw_as_of!r}")
         reference_dir = _safe_path(benchmark / "reference", f"{plan['split']}/{task_id}")
-        ref = _object(
-            read_json(_safe_path(reference_dir, task["reference"]["expected_file"])), "reference"
-        )
-        fixture = _id(task["environment"]["fixture"], "fixture")
+        reference = _object(task.get("reference"), "task reference")
+        ref = _object(read_json(_safe_path(reference_dir, reference.get("expected_file"))), "reference")
+        if "task_id" in ref and ref["task_id"] != task_id:
+            raise ValueError("Reference task identity mismatch")
+        environment = _object(task.get("environment"), "task environment")
+        fixture = _id(environment.get("fixture"), "fixture")
         if fixture != item["fixture"]:
             raise ValueError("Task fixture does not match the task set index")
         if fixture not in verified_fixtures:
@@ -341,7 +382,7 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
             "task_tree": _tree_digest(task_dir), "reference_tree": _tree_digest(reference_dir),
             "fixture": fixture_hash,
             "fixture_manifest": _portable_file_sha256(benchmark / "data" / fixture / "fixture.json"),
-            "schema": _portable_file_sha256(_safe_path(benchmark, "schema/task.schema.json")),
+            "schema": _portable_file_sha256(schema_path),
         })
         tasks[task_id] = FrozenTask(task, ref, input_hash, fixture_hash)
     body = {

@@ -91,7 +91,7 @@ def test_freeze_rejects_tampering_wrong_split_and_multivariate_ablation():
     with pytest.raises(ValueError, match="Protocol lock"):
         verify_protocol(tampered, _SUITE)
     plan["split"] = "holdout"
-    with pytest.raises(ValueError, match="specified split"):
+    with pytest.raises(ValueError, match="absent from the holdout split"):
         freeze_protocol(plan, _SUITE)
     plan = _plan()
     plan["comparisons"][0].update(kind="ablation", feature="skills")
@@ -244,4 +244,47 @@ def test_freeze_rejects_an_invalid_task_cutoff_date(tmp_path):
     task["request"]["as_of_date"] = "2024-02-30"
     task_file.write_text(json.dumps(task), encoding="utf-8")
     with pytest.raises(ValueError, match="as_of_date"):
+        freeze_protocol(_plan(), suite)
+
+
+@pytest.mark.parametrize("schema", [
+    {"type": "not-a-json-schema-type"},
+    {"$ref": "https://example.invalid/task.schema.json"},
+])
+def test_freeze_cli_rejects_invalid_or_unresolvable_schema_without_network(
+    tmp_path, capsys, monkeypatch, schema,
+):
+    def prohibit_connection(*args, **kwargs):
+        pytest.fail("Offline schema validation attempted a network connection")
+
+    monkeypatch.setattr("socket.create_connection", prohibit_connection)
+    monkeypatch.setattr("socket.socket.connect", prohibit_connection)
+    suite = tmp_path / "suite"
+    shutil.copytree(_SUITE, suite)
+    schema_path = suite / "benchmark" / "schema" / "task.schema.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    lock = tmp_path / "lock.json"
+    assert main([
+        "--suite-root", str(suite), "freeze", "--plan", str(_DEMO / "demo_plan.json"),
+        "--out", str(lock),
+    ]) == 2
+    assert "benchmark/schema/task.schema.json" in capsys.readouterr().err
+    assert not lock.exists()
+
+
+@pytest.mark.parametrize(("field", "value", "message"), [
+    ("tasks", {}, "non-empty tasks array"),
+    ("tasks", [None], "manifest entry must be an object"),
+    ("tasks", [{"task_id": "test", "split": "wrong", "fixture": "demo-evidence"}], "Invalid split"),
+    ("fixtures", {}, "manifest fixture"),
+    ("schema_version", True, "Unsupported task set schema"),
+])
+def test_freeze_rejects_malformed_manifest_with_clear_error(tmp_path, field, value, message):
+    suite = tmp_path / "suite"
+    shutil.copytree(_SUITE, suite)
+    manifest_path = suite / "benchmark" / "manifest.json"
+    manifest = read_json(manifest_path)
+    manifest[field] = value
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
         freeze_protocol(_plan(), suite)

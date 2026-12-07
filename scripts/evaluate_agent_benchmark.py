@@ -14,7 +14,6 @@ from apps.api.services.comparison.evaluation_protocol import (
     freeze_protocol,
     normalize_plan,
     read_json,
-    verify_plan_tasks,
 )
 
 _REPOSITORY = Path(__file__).resolve().parents[1]
@@ -90,7 +89,10 @@ def _parameters() -> argparse.ArgumentParser:
     )
     preflight.add_argument("--plan", type=Path)
     preflight.add_argument("--total-budget-usd", type=float)
-    preflight.add_argument("--runner-supports-paid", action="store_true")
+    preflight.add_argument(
+        "--runner-supports-paid", action="store_true",
+        help="Attest that real adapters and runner-side aggregate budget enforcement were independently verified.",
+    )
     preflight.add_argument("--enable", action="store_true")
     return cli
 
@@ -121,8 +123,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.total_budget_usd is None:
                 raise ValueError("--total-budget-usd is required with --enable")
             plan = _object_file(args.plan)
-            verify_plan_tasks(plan, args.suite_root)
             caps = _paid_trial_cost_caps(plan)
+            lock, _ = freeze_protocol(plan, args.suite_root)
             try:
                 approved = check_paid_extension(
                     enabled=True, total_budget_usd=args.total_budget_usd,
@@ -136,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"Paid extension preflight approved: {len(caps)} trials, "
                 f"{sum(caps):.2f} USD of caps within {args.total_budget_usd:.2f} USD"
             )
+            print(f"Frozen protocol SHA-256: {lock['protocol_sha256']}")
+            print("Adapter readiness is caller-attested; no provider access was performed.")
             return 0
 
         from apps.api.services.comparison.benchmark_evaluation import (

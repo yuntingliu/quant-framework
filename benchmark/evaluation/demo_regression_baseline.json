@@ -299,8 +299,8 @@
   ],
   "schema_version": 1,
   "versions": {
-    "evaluator_version": "1.0.0",
-    "suite_version": "demo-v2",
+    "evaluator_version": "1.1.0",
+    "suite_version": "demo-v3",
     "system_version": "issue9-demo"
   }
 }

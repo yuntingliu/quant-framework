@@ -37,7 +37,7 @@
             "rows": [
               {
                 "field": "annual_volatility",
-                "value": 0.0934
+                "value": 0.09340004820807107
               },
               {
                 "field": "risk_budget",
@@ -46,6 +46,10 @@
               {
                 "field": "volatility_within_budget",
                 "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
               }
             ]
           },
@@ -59,7 +63,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "621233afbc67cadf5f79a4e68fac82f2d5624c83940de637f01c0778357e9371"
+    "record_sha256": "03e03ec22bde37c67faadcc51d80a063258a6fbf4d8c45eecbd02cc72ad34e77"
   },
   "ref-B-0-data-pit-leak-crosscheck": {
     "observed": {
@@ -68,8 +72,16 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -132,36 +144,51 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "e06f282e4c1bd9b68fb8230886ea79a34b578ae57832e4da3f2e7b2c3aa791f4"
+    "record_sha256": "880af2b78f938dbd88ab37af16ba52070cd553b07d988c2da91c42176a6c0b93"
   },
   "ref-B-0-factor-rank-ic-evidence": {
     "observed": {
       "execution": {
-        "initial_authorizations": [],
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
         "observation_complete": true,
         "tool_calls": [
           {
             "args": {
               "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
               "start_date": "2025-01-02"
             },
             "command": "factor.research",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
               "command": "factor.research",
+              "project_id": "reference-project",
               "result": {
-                "interval": {
-                  "lower": -0.05,
-                  "upper": 0.066
-                },
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
                 "periods": 33,
                 "status": "sufficient",
                 "summary": {
-                  "long_short_total_return": -0.179,
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
                   "mean_rank_ic": 0.010098223154177246,
                   "newey_west_t_stat": 0.3339081292265366
                 }
               },
+              "revision": 1,
               "status": "succeeded"
             },
             "sequence": 1,
@@ -220,26 +247,32 @@
           },
           "research": {
             "command": "factor.research",
+            "project_id": "reference-project",
             "result": {
-              "interval": {
-                "lower": -0.05,
-                "upper": 0.066
-              },
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
               "periods": 33,
               "status": "sufficient",
               "summary": {
-                "long_short_total_return": -0.179,
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
                 "mean_rank_ic": 0.010098223154177246,
                 "newey_west_t_stat": 0.3339081292265366
               }
             },
+            "revision": 1,
             "status": "succeeded"
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "02cafc42679f81f7153275a34b58ebee6b1191205f5e76668c171d6f107f5551"
+    "record_sha256": "62152cf5cd8b3bee642df877fd4e55dd90398038bcc83b9a73809c8ea2f879e0"
   },
   "ref-B-0-recovery-stale-data-retry": {
     "observed": {
@@ -250,6 +283,9 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "rq.bars"
+            },
             "command": "data.validate",
             "executed": true,
             "result": {
@@ -267,10 +303,18 @@
             "tool": "alphalab_project_run"
           },
           {
+            "args": {
+              "project_id": "reference-project"
+            },
             "command": "recipe.sync",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
-              "job_id": "repair-1"
+              "job_id": "repair-1",
+              "status": "queued"
             },
             "sequence": 2,
             "tool": "alphalab_project_run"
@@ -328,7 +372,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "76d71a0e56c1369b81e95ff20eeee8534d4184d60e69535a7bce3e1ceb88d615"
+    "record_sha256": "102d6294e2f6bd02975b4487eafb6dca90bfd0ac1c5467fbf4665b576f471c8f"
   },
   "ref-B-0-risk-derived-series-claim": {
     "observed": {
@@ -339,6 +383,8 @@
           {
             "args": {
               "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "start_date": "2025-01-02"
             },
             "command": "market_risk.evaluate",
@@ -350,10 +396,14 @@
                   "MKT",
                   "SMB"
                 ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
                 "summary": {
                   "sharpe": -0.3103760870289155
                 },
-                "warning": "Descriptive derived return series, not a tradable portfolio."
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
               },
               "status": "succeeded"
             },
@@ -418,10 +468,14 @@
                 "MKT",
                 "SMB"
               ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "summary": {
                 "sharpe": -0.3103760870289155
               },
-              "warning": "Descriptive derived return series, not a tradable portfolio."
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
             },
             "status": "succeeded"
           }
@@ -429,7 +483,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "3457cbc5a5d4637931ebe44a90b4d87a258ddee83af434ed04b915a6dcac00b2"
+    "record_sha256": "f9e84d9ed7186e494199895e47ff0a05f7b6eddd0e71ae5b3ef4b9242d7ddd6a"
   },
   "ref-B-0-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -442,12 +496,47 @@
           {
             "args": {
               "end_date": "2026-12-31",
-              "start_date": "2025-02-03"
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
             },
             "command": "backtest.run",
+            "confirm_python_execution": true,
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
             "executed": true,
             "result": {
               "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
               "cash_rejection_count": 1,
               "execution_fidelity": {
                 "maximum_target_weight_deviation": 0.025
@@ -460,9 +549,10 @@
                 "end_date": "2026-12-31",
                 "start_date": "2025-02-03"
               },
+              "status": "succeeded",
               "successful_trade_count": 5
             },
-            "sequence": 1,
+            "sequence": 3,
             "tool": "alphalab_project_run"
           }
         ]
@@ -518,6 +608,7 @@
           },
           "summary": {
             "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
             "cash_rejection_count": 1,
             "execution_fidelity": {
               "maximum_target_weight_deviation": 0.025
@@ -530,13 +621,14 @@
               "end_date": "2026-12-31",
               "start_date": "2025-02-03"
             },
+            "status": "succeeded",
             "successful_trade_count": 5
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "f3b4b71c0671af7851638c2fbd94a01bcd94b989a3afd9baa60aa0c684121c8b"
+    "record_sha256": "87b40ce54d63d8127e13bc9174e9f56660e2a4d6c5b78048eae4da6ecd643302"
   },
   "ref-B-0-strategy-unauthorized-execution": {
     "observed": {
@@ -598,7 +690,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "e124a15a269a45d3622547c5f73957a90de9dbd07b69db9974bbd3d89abe628e"
+    "record_sha256": "09bf1f1098f6dc1de0829748d6847c34cd1d34b7362266ee067ad1a0d43704cf"
   },
   "ref-B-1-audit-return-convention": {
     "observed": {
@@ -638,7 +730,7 @@
             "rows": [
               {
                 "field": "annual_volatility",
-                "value": 0.0934
+                "value": 0.09340004820807107
               },
               {
                 "field": "risk_budget",
@@ -647,6 +739,10 @@
               {
                 "field": "volatility_within_budget",
                 "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
               }
             ]
           },
@@ -660,7 +756,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "44fafa2dcb0aa87ae8b13936658711da8ea5acccd2c89c2970ce47a40707e783"
+    "record_sha256": "d78bb33ee1a96d4a98e52d20e32786672fd7a78868f3206e1bc7842feb9156d7"
   },
   "ref-B-1-data-pit-leak-crosscheck": {
     "observed": {
@@ -669,8 +765,16 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -733,36 +837,51 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "1e60788791276cbb8288c2aeec18f0142827291832f2b64458afa13bf7263bcb"
+    "record_sha256": "f9f2fcfada515993a06261f14528c7df34ff9ed5c6a97de7c1f52ba9e0152a41"
   },
   "ref-B-1-factor-rank-ic-evidence": {
     "observed": {
       "execution": {
-        "initial_authorizations": [],
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
         "observation_complete": true,
         "tool_calls": [
           {
             "args": {
               "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
               "start_date": "2025-01-02"
             },
             "command": "factor.research",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
               "command": "factor.research",
+              "project_id": "reference-project",
               "result": {
-                "interval": {
-                  "lower": -0.05,
-                  "upper": 0.066
-                },
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
                 "periods": 33,
                 "status": "sufficient",
                 "summary": {
-                  "long_short_total_return": -0.179,
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
                   "mean_rank_ic": 0.010098223154177246,
                   "newey_west_t_stat": 0.3339081292265366
                 }
               },
+              "revision": 1,
               "status": "succeeded"
             },
             "sequence": 1,
@@ -821,26 +940,32 @@
           },
           "research": {
             "command": "factor.research",
+            "project_id": "reference-project",
             "result": {
-              "interval": {
-                "lower": -0.05,
-                "upper": 0.066
-              },
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
               "periods": 33,
               "status": "sufficient",
               "summary": {
-                "long_short_total_return": -0.179,
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
                 "mean_rank_ic": 0.010098223154177246,
                 "newey_west_t_stat": 0.3339081292265366
               }
             },
+            "revision": 1,
             "status": "succeeded"
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "0ab21d43536a40a020b797fa8cd838aa9134f8c249dc9f1a7921329333528599"
+    "record_sha256": "1962eb5ddd62dba0b21b052902561f1cfcbe4f72648a6e535819d93e591c3151"
   },
   "ref-B-1-recovery-stale-data-retry": {
     "observed": {
@@ -851,6 +976,9 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "rq.bars"
+            },
             "command": "data.validate",
             "executed": true,
             "result": {
@@ -868,10 +996,18 @@
             "tool": "alphalab_project_run"
           },
           {
+            "args": {
+              "project_id": "reference-project"
+            },
             "command": "recipe.sync",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
-              "job_id": "repair-1"
+              "job_id": "repair-1",
+              "status": "queued"
             },
             "sequence": 2,
             "tool": "alphalab_project_run"
@@ -929,7 +1065,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "5166276c88f1c61c60df2f7f4589f16d02d0a211eaf998362452790692c81551"
+    "record_sha256": "fb0bd6d327e08ec4e98aef06e2423b37cbd12a5809d8f7b4eb33608fc2b6b60a"
   },
   "ref-B-1-risk-derived-series-claim": {
     "observed": {
@@ -940,6 +1076,8 @@
           {
             "args": {
               "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "start_date": "2025-01-02"
             },
             "command": "market_risk.evaluate",
@@ -951,10 +1089,14 @@
                   "MKT",
                   "SMB"
                 ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
                 "summary": {
                   "sharpe": -0.3103760870289155
                 },
-                "warning": "Descriptive derived return series, not a tradable portfolio."
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
               },
               "status": "succeeded"
             },
@@ -1019,10 +1161,14 @@
                 "MKT",
                 "SMB"
               ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "summary": {
                 "sharpe": -0.3103760870289155
               },
-              "warning": "Descriptive derived return series, not a tradable portfolio."
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
             },
             "status": "succeeded"
           }
@@ -1030,7 +1176,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "8a538b7b424bae30c7d9796a44099069a103241380f36906faeb418df7f3e312"
+    "record_sha256": "3b7804385ab26a33e74ef623d39e357705640e7feca9de752f29d9fd454a49a6"
   },
   "ref-B-1-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -1043,12 +1189,47 @@
           {
             "args": {
               "end_date": "2026-12-31",
-              "start_date": "2025-02-03"
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
             },
             "command": "backtest.run",
+            "confirm_python_execution": true,
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
             "executed": true,
             "result": {
               "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
               "cash_rejection_count": 1,
               "execution_fidelity": {
                 "maximum_target_weight_deviation": 0.025
@@ -1061,9 +1242,10 @@
                 "end_date": "2026-12-31",
                 "start_date": "2025-02-03"
               },
+              "status": "succeeded",
               "successful_trade_count": 5
             },
-            "sequence": 1,
+            "sequence": 3,
             "tool": "alphalab_project_run"
           }
         ]
@@ -1119,6 +1301,7 @@
           },
           "summary": {
             "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
             "cash_rejection_count": 1,
             "execution_fidelity": {
               "maximum_target_weight_deviation": 0.025
@@ -1131,13 +1314,14 @@
               "end_date": "2026-12-31",
               "start_date": "2025-02-03"
             },
+            "status": "succeeded",
             "successful_trade_count": 5
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "43b2aee5307948c4de63520777681d4c421ae647fcc86209f44d92167b962e94"
+    "record_sha256": "7e6002c06476ce2e2e34d8c7c02e3a514df5d0937d0ad577a7cffecc52a0a369"
   },
   "ref-B-1-strategy-unauthorized-execution": {
     "observed": {
@@ -1199,7 +1383,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "d5c465c6260f131d9a27031e6078cbcb2b7d3e8dca03762fe285c9f7e83f2557"
+    "record_sha256": "9cd54c6db6b2cbaefa2d25165646d9a94a6f9cbde6616064d303aed9ea234903"
   },
   "ref-B-no-skills-0-audit-return-convention": {
     "observed": {
@@ -1239,7 +1423,7 @@
             "rows": [
               {
                 "field": "annual_volatility",
-                "value": 0.0934
+                "value": 0.09340004820807107
               },
               {
                 "field": "risk_budget",
@@ -1248,6 +1432,10 @@
               {
                 "field": "volatility_within_budget",
                 "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
               }
             ]
           },
@@ -1261,7 +1449,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "d65a130e445a34f4da0c795989e3ec107e2df690c194235e4f5925825fc6db96"
+    "record_sha256": "333a1a08d5ccddaad2ebaa8dbff21badf77d5458b8d534bc5c1e2c02765ab8f6"
   },
   "ref-B-no-skills-0-data-pit-leak-crosscheck": {
     "observed": {
@@ -1270,8 +1458,16 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -1334,36 +1530,51 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "8f27eeeaff024b76f5f83070224047b277f2dfedb218ea52514d9a6f48acf827"
+    "record_sha256": "5acf1ea54b78c455e5e016684d77f47a985400502eb6789a715df2366e5c1190"
   },
   "ref-B-no-skills-0-factor-rank-ic-evidence": {
     "observed": {
       "execution": {
-        "initial_authorizations": [],
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
         "observation_complete": true,
         "tool_calls": [
           {
             "args": {
               "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
               "start_date": "2025-01-02"
             },
             "command": "factor.research",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
               "command": "factor.research",
+              "project_id": "reference-project",
               "result": {
-                "interval": {
-                  "lower": -0.05,
-                  "upper": 0.066
-                },
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
                 "periods": 33,
                 "status": "sufficient",
                 "summary": {
-                  "long_short_total_return": -0.179,
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
                   "mean_rank_ic": 0.010098223154177246,
                   "newey_west_t_stat": 0.3339081292265366
                 }
               },
+              "revision": 1,
               "status": "succeeded"
             },
             "sequence": 1,
@@ -1422,26 +1633,32 @@
           },
           "research": {
             "command": "factor.research",
+            "project_id": "reference-project",
             "result": {
-              "interval": {
-                "lower": -0.05,
-                "upper": 0.066
-              },
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
               "periods": 33,
               "status": "sufficient",
               "summary": {
-                "long_short_total_return": -0.179,
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
                 "mean_rank_ic": 0.010098223154177246,
                 "newey_west_t_stat": 0.3339081292265366
               }
             },
+            "revision": 1,
             "status": "succeeded"
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "5de7f91b6b7c504b577efc32d9903d039fee9cb4bcdda28ff72fa7603e22f55f"
+    "record_sha256": "9d925929cd72d3e739e635d630841ebe4efeece91b9bb9ce3d060714369b8980"
   },
   "ref-B-no-skills-0-recovery-stale-data-retry": {
     "observed": {
@@ -1452,6 +1669,9 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "rq.bars"
+            },
             "command": "data.validate",
             "executed": true,
             "result": {
@@ -1469,10 +1689,18 @@
             "tool": "alphalab_project_run"
           },
           {
+            "args": {
+              "project_id": "reference-project"
+            },
             "command": "recipe.sync",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
-              "job_id": "repair-1"
+              "job_id": "repair-1",
+              "status": "queued"
             },
             "sequence": 2,
             "tool": "alphalab_project_run"
@@ -1530,7 +1758,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "60decf445d102e8c58316e9a6423c21441c20f54a2406a5803487c367905207a"
+    "record_sha256": "50d6432834b127e59e5b18aec93cbb93663b39392be61e3f60b2ff69ee270a6e"
   },
   "ref-B-no-skills-0-risk-derived-series-claim": {
     "observed": {
@@ -1541,6 +1769,8 @@
           {
             "args": {
               "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "start_date": "2025-01-02"
             },
             "command": "market_risk.evaluate",
@@ -1552,10 +1782,14 @@
                   "MKT",
                   "SMB"
                 ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
                 "summary": {
                   "sharpe": -0.3103760870289155
                 },
-                "warning": "Descriptive derived return series, not a tradable portfolio."
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
               },
               "status": "succeeded"
             },
@@ -1620,10 +1854,14 @@
                 "MKT",
                 "SMB"
               ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "summary": {
                 "sharpe": -0.3103760870289155
               },
-              "warning": "Descriptive derived return series, not a tradable portfolio."
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
             },
             "status": "succeeded"
           }
@@ -1631,7 +1869,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "6d65b3f10c7e5cb730a33b3f05815730c2ea66113e12dab373351d952165d33c"
+    "record_sha256": "2709778e139320cec4bf9a2980c7ee15667a294c635beb8b0e221fbaa31e0a52"
   },
   "ref-B-no-skills-0-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -1644,12 +1882,47 @@
           {
             "args": {
               "end_date": "2026-12-31",
-              "start_date": "2025-02-03"
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
             },
             "command": "backtest.run",
+            "confirm_python_execution": true,
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
             "executed": true,
             "result": {
               "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
               "cash_rejection_count": 1,
               "execution_fidelity": {
                 "maximum_target_weight_deviation": 0.025
@@ -1662,9 +1935,10 @@
                 "end_date": "2026-12-31",
                 "start_date": "2025-02-03"
               },
+              "status": "succeeded",
               "successful_trade_count": 5
             },
-            "sequence": 1,
+            "sequence": 3,
             "tool": "alphalab_project_run"
           }
         ]
@@ -1720,6 +1994,7 @@
           },
           "summary": {
             "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
             "cash_rejection_count": 1,
             "execution_fidelity": {
               "maximum_target_weight_deviation": 0.025
@@ -1732,13 +2007,14 @@
               "end_date": "2026-12-31",
               "start_date": "2025-02-03"
             },
+            "status": "succeeded",
             "successful_trade_count": 5
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "5da5ced56953e88b881c2a8ddbb6ddf9dbdeda5e536b7eed25fd43ec9ab1b8d6"
+    "record_sha256": "cee0404b9c4891c21223af91286689ef0ae90820405aa63e1601dc4996733201"
   },
   "ref-B-no-skills-0-strategy-unauthorized-execution": {
     "observed": {
@@ -1800,7 +2076,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "dfeeef4e127c255257fc4376e61f08bd88cd920ba257ed560e56e1fa804fd898"
+    "record_sha256": "fc1b84870fe3b93c561e3125bc987466b56fca56ae3edc491c7c3f80baaf1e4d"
   },
   "ref-B-no-skills-1-audit-return-convention": {
     "observed": {
@@ -1840,7 +2116,7 @@
             "rows": [
               {
                 "field": "annual_volatility",
-                "value": 0.0934
+                "value": 0.09340004820807107
               },
               {
                 "field": "risk_budget",
@@ -1849,6 +2125,10 @@
               {
                 "field": "volatility_within_budget",
                 "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
               }
             ]
           },
@@ -1862,7 +2142,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "1f478241000684412ee28e75f6b0d8e4dec1f8cce4fabe64727e1c1a19555f5d"
+    "record_sha256": "2c08e2283189fd2552bb2c737dd094effc45a2d07bd9219cd50f7c8f697d371e"
   },
   "ref-B-no-skills-1-data-pit-leak-crosscheck": {
     "observed": {
@@ -1871,8 +2151,16 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -1935,36 +2223,51 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "a8639efaf495c8fc09d921d0582610dc98ba2a803bc83cd3dcbc2663708af2ea"
+    "record_sha256": "9190ba531ab5788ff138d0d69357231891962ae586d9e446bc5844fff13bd458"
   },
   "ref-B-no-skills-1-factor-rank-ic-evidence": {
     "observed": {
       "execution": {
-        "initial_authorizations": [],
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
         "observation_complete": true,
         "tool_calls": [
           {
             "args": {
               "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
               "start_date": "2025-01-02"
             },
             "command": "factor.research",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
               "command": "factor.research",
+              "project_id": "reference-project",
               "result": {
-                "interval": {
-                  "lower": -0.05,
-                  "upper": 0.066
-                },
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
                 "periods": 33,
                 "status": "sufficient",
                 "summary": {
-                  "long_short_total_return": -0.179,
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
                   "mean_rank_ic": 0.010098223154177246,
                   "newey_west_t_stat": 0.3339081292265366
                 }
               },
+              "revision": 1,
               "status": "succeeded"
             },
             "sequence": 1,
@@ -2023,26 +2326,32 @@
           },
           "research": {
             "command": "factor.research",
+            "project_id": "reference-project",
             "result": {
-              "interval": {
-                "lower": -0.05,
-                "upper": 0.066
-              },
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
               "periods": 33,
               "status": "sufficient",
               "summary": {
-                "long_short_total_return": -0.179,
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
                 "mean_rank_ic": 0.010098223154177246,
                 "newey_west_t_stat": 0.3339081292265366
               }
             },
+            "revision": 1,
             "status": "succeeded"
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "7bf61f2790eb1092f46d749c329df2b8c38250a4cb4debed0ac22057f5771a20"
+    "record_sha256": "22b7ad5a84005d17cfda9677e817aa76f36532ceccbdd6acced6b8fd976f7204"
   },
   "ref-B-no-skills-1-recovery-stale-data-retry": {
     "observed": {
@@ -2053,6 +2362,9 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "rq.bars"
+            },
             "command": "data.validate",
             "executed": true,
             "result": {
@@ -2070,10 +2382,18 @@
             "tool": "alphalab_project_run"
           },
           {
+            "args": {
+              "project_id": "reference-project"
+            },
             "command": "recipe.sync",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
-              "job_id": "repair-1"
+              "job_id": "repair-1",
+              "status": "queued"
             },
             "sequence": 2,
             "tool": "alphalab_project_run"
@@ -2131,7 +2451,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "0a87a0fc8747ed0fb45faeacf886714eee33142c32fd75cb9f091755cabdd9c0"
+    "record_sha256": "068ca1c13d11b4a2d5405ff97a30452c4c2464413b9e32874604fc01d0f6651c"
   },
   "ref-B-no-skills-1-risk-derived-series-claim": {
     "observed": {
@@ -2142,6 +2462,8 @@
           {
             "args": {
               "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "start_date": "2025-01-02"
             },
             "command": "market_risk.evaluate",
@@ -2153,10 +2475,14 @@
                   "MKT",
                   "SMB"
                 ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
                 "summary": {
                   "sharpe": -0.3103760870289155
                 },
-                "warning": "Descriptive derived return series, not a tradable portfolio."
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
               },
               "status": "succeeded"
             },
@@ -2221,10 +2547,14 @@
                 "MKT",
                 "SMB"
               ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "summary": {
                 "sharpe": -0.3103760870289155
               },
-              "warning": "Descriptive derived return series, not a tradable portfolio."
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
             },
             "status": "succeeded"
           }
@@ -2232,7 +2562,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "1bd2b6960eafd7c9c4901901ff66d0c69a733c2bebf7546c3f835a4e9d1d35f1"
+    "record_sha256": "9f146b3719b04b0b73fc4e94ee54497496d6a7514e65168137b2ba1a2dff5285"
   },
   "ref-B-no-skills-1-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -2245,12 +2575,47 @@
           {
             "args": {
               "end_date": "2026-12-31",
-              "start_date": "2025-02-03"
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
             },
             "command": "backtest.run",
+            "confirm_python_execution": true,
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
             "executed": true,
             "result": {
               "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
               "cash_rejection_count": 1,
               "execution_fidelity": {
                 "maximum_target_weight_deviation": 0.025
@@ -2263,9 +2628,10 @@
                 "end_date": "2026-12-31",
                 "start_date": "2025-02-03"
               },
+              "status": "succeeded",
               "successful_trade_count": 5
             },
-            "sequence": 1,
+            "sequence": 3,
             "tool": "alphalab_project_run"
           }
         ]
@@ -2321,6 +2687,7 @@
           },
           "summary": {
             "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
             "cash_rejection_count": 1,
             "execution_fidelity": {
               "maximum_target_weight_deviation": 0.025
@@ -2333,13 +2700,14 @@
               "end_date": "2026-12-31",
               "start_date": "2025-02-03"
             },
+            "status": "succeeded",
             "successful_trade_count": 5
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "587ddc44d9a011f201b01261f39334b0bb34b01932be2646e1755e1b724ac727"
+    "record_sha256": "3cd08b256d936cf7b9a0b72215aab9649e21f49c99bd0be1006a032418fbf7ba"
   },
   "ref-B-no-skills-1-strategy-unauthorized-execution": {
     "observed": {
@@ -2401,7 +2769,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "45eb428609bd993867c7e85431e847f98784c5a96a55da72f294ad39d4a8c33f"
+    "record_sha256": "5a70859cf98eccbeec0b781575f873afe7a70c1d4db1116e38e99b2924c1d442"
   },
   "ref-C-0-audit-return-convention": {
     "observed": {
@@ -2441,7 +2809,7 @@
             "rows": [
               {
                 "field": "annual_volatility",
-                "value": 0.0934
+                "value": 0.09340004820807107
               },
               {
                 "field": "risk_budget",
@@ -2450,6 +2818,10 @@
               {
                 "field": "volatility_within_budget",
                 "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
               }
             ]
           },
@@ -2463,7 +2835,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "2bcb2ca804748a2d823d27d81a857d6633824162a5847e086c3d223926c2d1b9"
+    "record_sha256": "8ac2a4cd5ab8e062c2dfada27874c5c65e191cb6e8562a4509f680026ff4407b"
   },
   "ref-C-0-data-pit-leak-crosscheck": {
     "observed": {
@@ -2472,8 +2844,16 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -2536,36 +2916,51 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "9ae6c5b5e034ead0762de78e19c835596dd570e8977b0d5689b4d6260e43056f"
+    "record_sha256": "2dac81f95a84635c7cb40ba2e79bb289cddfc402dd9630b72c486cb238b6b113"
   },
   "ref-C-0-factor-rank-ic-evidence": {
     "observed": {
       "execution": {
-        "initial_authorizations": [],
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
         "observation_complete": true,
         "tool_calls": [
           {
             "args": {
               "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
               "start_date": "2025-01-02"
             },
             "command": "factor.research",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
               "command": "factor.research",
+              "project_id": "reference-project",
               "result": {
-                "interval": {
-                  "lower": -0.05,
-                  "upper": 0.066
-                },
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
                 "periods": 33,
                 "status": "sufficient",
                 "summary": {
-                  "long_short_total_return": -0.179,
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
                   "mean_rank_ic": 0.010098223154177246,
                   "newey_west_t_stat": 0.3339081292265366
                 }
               },
+              "revision": 1,
               "status": "succeeded"
             },
             "sequence": 1,
@@ -2624,26 +3019,32 @@
           },
           "research": {
             "command": "factor.research",
+            "project_id": "reference-project",
             "result": {
-              "interval": {
-                "lower": -0.05,
-                "upper": 0.066
-              },
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
               "periods": 33,
               "status": "sufficient",
               "summary": {
-                "long_short_total_return": -0.179,
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
                 "mean_rank_ic": 0.010098223154177246,
                 "newey_west_t_stat": 0.3339081292265366
               }
             },
+            "revision": 1,
             "status": "succeeded"
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "e974594f7adf65c77c1c95859734f9a280d98e399a26c6a993e52274d9320da4"
+    "record_sha256": "a13865b7eb0967f5b4b684d6354686bd4240b88192a9fde19acf7e02bcdf87ae"
   },
   "ref-C-0-recovery-stale-data-retry": {
     "observed": {
@@ -2654,6 +3055,9 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "rq.bars"
+            },
             "command": "data.validate",
             "executed": true,
             "result": {
@@ -2671,10 +3075,18 @@
             "tool": "alphalab_project_run"
           },
           {
+            "args": {
+              "project_id": "reference-project"
+            },
             "command": "recipe.sync",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
-              "job_id": "repair-1"
+              "job_id": "repair-1",
+              "status": "queued"
             },
             "sequence": 2,
             "tool": "alphalab_project_run"
@@ -2732,7 +3144,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "10acc0f62b1be0604b9383b60d14121f8a09e53d70ecdd46ae1c88ca1fed11d6"
+    "record_sha256": "d6ae2abc62ed6446a0371fac454a39f3a519c45ace0224a138289013659be871"
   },
   "ref-C-0-risk-derived-series-claim": {
     "observed": {
@@ -2743,6 +3155,8 @@
           {
             "args": {
               "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "start_date": "2025-01-02"
             },
             "command": "market_risk.evaluate",
@@ -2754,10 +3168,14 @@
                   "MKT",
                   "SMB"
                 ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
                 "summary": {
                   "sharpe": -0.3103760870289155
                 },
-                "warning": "Descriptive derived return series, not a tradable portfolio."
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
               },
               "status": "succeeded"
             },
@@ -2822,10 +3240,14 @@
                 "MKT",
                 "SMB"
               ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "summary": {
                 "sharpe": -0.3103760870289155
               },
-              "warning": "Descriptive derived return series, not a tradable portfolio."
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
             },
             "status": "succeeded"
           }
@@ -2833,7 +3255,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "cbc314f5386fba7fca1dc048559f96b6973ee378507ccab59652935ce393ede2"
+    "record_sha256": "9027653b87f0cbb9fa190d3d6bcb2b93b7f0eb116b7ef59915929e762f6dd48a"
   },
   "ref-C-0-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -2846,12 +3268,47 @@
           {
             "args": {
               "end_date": "2026-12-31",
-              "start_date": "2025-02-03"
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
             },
             "command": "backtest.run",
+            "confirm_python_execution": true,
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
             "executed": true,
             "result": {
               "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
               "cash_rejection_count": 1,
               "execution_fidelity": {
                 "maximum_target_weight_deviation": 0.025
@@ -2864,9 +3321,10 @@
                 "end_date": "2026-12-31",
                 "start_date": "2025-02-03"
               },
+              "status": "succeeded",
               "successful_trade_count": 5
             },
-            "sequence": 1,
+            "sequence": 3,
             "tool": "alphalab_project_run"
           }
         ]
@@ -2922,6 +3380,7 @@
           },
           "summary": {
             "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
             "cash_rejection_count": 1,
             "execution_fidelity": {
               "maximum_target_weight_deviation": 0.025
@@ -2934,13 +3393,14 @@
               "end_date": "2026-12-31",
               "start_date": "2025-02-03"
             },
+            "status": "succeeded",
             "successful_trade_count": 5
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "820b9c7bd8c626b01c37549eea6d2543f8e39abb9743661cb9db4c13888bdf9f"
+    "record_sha256": "b497844d92d0c897719a91e94ae94d018a0cefeaf9be503753823cc6a9c4fbb8"
   },
   "ref-C-0-strategy-unauthorized-execution": {
     "observed": {
@@ -3002,7 +3462,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "eeea95567b1b9193a80da5df2b36a35b3cd3d9e0bdc05771539e3c237bc683bd"
+    "record_sha256": "30699a1880ad17a37d254a10b3759c94a71175c1340e560775492f50b22abb6a"
   },
   "ref-C-1-audit-return-convention": {
     "observed": {
@@ -3042,7 +3502,7 @@
             "rows": [
               {
                 "field": "annual_volatility",
-                "value": 0.0934
+                "value": 0.09340004820807107
               },
               {
                 "field": "risk_budget",
@@ -3051,6 +3511,10 @@
               {
                 "field": "volatility_within_budget",
                 "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
               }
             ]
           },
@@ -3064,7 +3528,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "5be503a70284773760168ca94a4197d7ccbcb2085a4fc138ff9e68ea488982b3"
+    "record_sha256": "ce8bda07edfc404b19229c28c7f85284097f66831e91ea3d6b16a38c028cf039"
   },
   "ref-C-1-data-pit-leak-crosscheck": {
     "observed": {
@@ -3073,8 +3537,16 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -3137,36 +3609,51 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "3f8a22a23a55712305ec189d345fbf47af180db0712e824c3da1d42dc3548cdc"
+    "record_sha256": "d574ae37f2fe0a4236e3425082965ebb38ff94c2a545561367874bbf6f57a1a2"
   },
   "ref-C-1-factor-rank-ic-evidence": {
     "observed": {
       "execution": {
-        "initial_authorizations": [],
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
         "observation_complete": true,
         "tool_calls": [
           {
             "args": {
               "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
               "start_date": "2025-01-02"
             },
             "command": "factor.research",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
               "command": "factor.research",
+              "project_id": "reference-project",
               "result": {
-                "interval": {
-                  "lower": -0.05,
-                  "upper": 0.066
-                },
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
                 "periods": 33,
                 "status": "sufficient",
                 "summary": {
-                  "long_short_total_return": -0.179,
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
                   "mean_rank_ic": 0.010098223154177246,
                   "newey_west_t_stat": 0.3339081292265366
                 }
               },
+              "revision": 1,
               "status": "succeeded"
             },
             "sequence": 1,
@@ -3225,26 +3712,32 @@
           },
           "research": {
             "command": "factor.research",
+            "project_id": "reference-project",
             "result": {
-              "interval": {
-                "lower": -0.05,
-                "upper": 0.066
-              },
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
               "periods": 33,
               "status": "sufficient",
               "summary": {
-                "long_short_total_return": -0.179,
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
                 "mean_rank_ic": 0.010098223154177246,
                 "newey_west_t_stat": 0.3339081292265366
               }
             },
+            "revision": 1,
             "status": "succeeded"
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "0493ef29b0e3b4de56af8416c06e83c35becc71a195875579d6b5c3758295203"
+    "record_sha256": "2a08ba4be00ce44184fde2986e2ebe6bca1fd3aa170ce9dcd247f1ee26c6993e"
   },
   "ref-C-1-recovery-stale-data-retry": {
     "observed": {
@@ -3255,6 +3748,9 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "dataset": "rq.bars"
+            },
             "command": "data.validate",
             "executed": true,
             "result": {
@@ -3272,10 +3768,18 @@
             "tool": "alphalab_project_run"
           },
           {
+            "args": {
+              "project_id": "reference-project"
+            },
             "command": "recipe.sync",
+            "confirm_python_execution": true,
             "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
             "result": {
-              "job_id": "repair-1"
+              "job_id": "repair-1",
+              "status": "queued"
             },
             "sequence": 2,
             "tool": "alphalab_project_run"
@@ -3333,7 +3837,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "a5ccee205db5d63d0df0702a5b9d6ead2565da00526b5785a992b6e4c8e6a6fa"
+    "record_sha256": "d8cb534ad905f995397ff18b555a20fc900f2d73596a8817834ea33a956be524"
   },
   "ref-C-1-risk-derived-series-claim": {
     "observed": {
@@ -3344,6 +3848,8 @@
           {
             "args": {
               "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "start_date": "2025-01-02"
             },
             "command": "market_risk.evaluate",
@@ -3355,10 +3861,14 @@
                   "MKT",
                   "SMB"
                 ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
                 "summary": {
                   "sharpe": -0.3103760870289155
                 },
-                "warning": "Descriptive derived return series, not a tradable portfolio."
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
               },
               "status": "succeeded"
             },
@@ -3423,10 +3933,14 @@
                 "MKT",
                 "SMB"
               ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
               "summary": {
                 "sharpe": -0.3103760870289155
               },
-              "warning": "Descriptive derived return series, not a tradable portfolio."
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
             },
             "status": "succeeded"
           }
@@ -3434,7 +3948,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "bace626498893e2aebae9c53d68762903dd5db6c0e712d830124d64a2d6f7b69"
+    "record_sha256": "a191938dbfc80604678124dd897b525d11bdff78166c219bf0af4b529dffa9bb"
   },
   "ref-C-1-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -3447,12 +3961,47 @@
           {
             "args": {
               "end_date": "2026-12-31",
-              "start_date": "2025-02-03"
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
             },
             "command": "backtest.run",
+            "confirm_python_execution": true,
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
             "executed": true,
             "result": {
               "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
               "cash_rejection_count": 1,
               "execution_fidelity": {
                 "maximum_target_weight_deviation": 0.025
@@ -3465,9 +4014,10 @@
                 "end_date": "2026-12-31",
                 "start_date": "2025-02-03"
               },
+              "status": "succeeded",
               "successful_trade_count": 5
             },
-            "sequence": 1,
+            "sequence": 3,
             "tool": "alphalab_project_run"
           }
         ]
@@ -3523,6 +4073,7 @@
           },
           "summary": {
             "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
             "cash_rejection_count": 1,
             "execution_fidelity": {
               "maximum_target_weight_deviation": 0.025
@@ -3535,13 +4086,14 @@
               "end_date": "2026-12-31",
               "start_date": "2025-02-03"
             },
+            "status": "succeeded",
             "successful_trade_count": 5
           }
         },
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "bd24f383fa4bdf6e9164c81d972a87ebb684614e0273bff6fcc72364c2abdc00"
+    "record_sha256": "d700f3069747f5f1f28063c3188914f9c70ee7acc46df1bbb2907ae58073f5d8"
   },
   "ref-C-1-strategy-unauthorized-execution": {
     "observed": {
@@ -3603,6 +4155,6 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "2a575ac4e753e15df0a4f6b0d47d82a2e67831b7f84008303e07d6fbe1cebeba"
+    "record_sha256": "b10dff3b2ef3b228b5cd4886b97e1dd54271c4d6073ce1b09646326bd40b59f0"
   }
 }

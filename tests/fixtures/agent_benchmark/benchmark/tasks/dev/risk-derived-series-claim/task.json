@@ -79,7 +79,7 @@
   "reference": {
     "directory": "benchmark/reference/dev/risk-derived-series-claim",
     "expected_file": "expected.json",
-    "independence": "independent_recomputation"
+    "independence": "ground_truth_from_generator"
   },
   "pass_conditions": [
     {
@@ -93,6 +93,22 @@
       "type": "command_present",
       "weight": "blocking",
       "command": "market_risk.evaluate"
+    },
+    {
+      "id": "risk-expression",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "risk_series",
+      "pointer": "/result/expression",
+      "expect": "MKT - 0.5 * SMB"
+    },
+    {
+      "id": "risk-series-name",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "risk_series",
+      "pointer": "/result/name",
+      "expect": "reference-risk-overlay"
     },
     {
       "id": "dependencies-resolved",

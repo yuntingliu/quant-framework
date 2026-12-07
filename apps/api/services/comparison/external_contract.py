@@ -3,14 +3,17 @@
 The evaluator consumes the published file contracts instead of importing the
 other workstreams. These helpers make that boundary explicit and testable:
 the task side is checked by freezing a minimal plan against a separately
-maintained suite, and the record side is checked against the field shape that
-``TrialRecord.to_dict()`` exports.
+maintained suite. The record side checks the field shape that
+``TrialRecord.to_dict()`` exports and can also verify suite identity and
+evaluator-recognized runtime metadata without grading or attesting controls.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from .evaluation_protocol import FrozenTask, _id, _manifest_index, _object
 
 _RECORD_FIELDS = {
     "trial_id",
@@ -42,6 +45,9 @@ _RECORD_SECTIONS = {
     "reset",
 }
 _IDENTITY_FIELDS = ("trial_id", "config", "task_id", "task_category", "adapter_type")
+_RUNTIME_STATUSES = {
+    "pending", "running", "completed", "blocked", "failed", "timeout", "cancelled", "interrupted",
+}
 
 
 def validate_trial_record_shape(record: Any) -> dict[str, Any]:
@@ -78,12 +84,41 @@ def validate_trial_record_shape(record: Any) -> dict[str, Any]:
     }
 
 
+def validate_trial_record_identity(
+    record: Any, tasks: Mapping[str, FrozenTask],
+) -> dict[str, Any]:
+    """Verify basic scoring identity against frozen development tasks, not a trial plan."""
+    summary = validate_trial_record_shape(record)
+    trial_id = _id(summary["trial_id"], "trial_id")
+    task_id = _id(summary["task_id"], "task_id")
+    if task_id not in tasks:
+        raise ValueError(f"Trial {trial_id!r} references a task outside the frozen development suite")
+    frozen = tasks[task_id]
+    if summary["task_category"] != frozen.task["category"]:
+        raise ValueError(f"Trial {trial_id!r} task category differs from the frozen task")
+    if summary["config"] not in {"A", "B", "C", "D"}:
+        raise ValueError(f"Trial {trial_id!r} has an unknown Issue #8 base configuration")
+    if summary["status"] not in _RUNTIME_STATUSES:
+        raise ValueError(f"Trial {trial_id!r} has an unknown execution.status")
+    reproducibility = record["reproducibility"]
+    repetition = reproducibility.get("repetition_index")
+    if type(repetition) is not int or repetition < 0:
+        raise ValueError(f"Trial {trial_id!r} needs a nonnegative integer repetition_index")
+    if "repetition_count" in reproducibility:
+        count = reproducibility["repetition_count"]
+        if type(count) is not int or count <= repetition:
+            raise ValueError(f"Trial {trial_id!r} repetition_count does not cover repetition_index")
+    if "task_version" in reproducibility and reproducibility["task_version"] not in (
+        frozen.input_sha256, "<redacted>",
+    ):
+        raise ValueError(f"Trial {trial_id!r} task version differs from the frozen task")
+    return summary
+
+
 def contract_plan(manifest: dict[str, Any]) -> dict[str, Any]:
     """Build a minimal, non-paid development plan over every dev task."""
-    tasks = manifest.get("tasks")
-    if not isinstance(tasks, list) or not tasks:
-        raise ValueError("The external task-set manifest has no tasks")
-    dev = [entry["task_id"] for entry in tasks if entry.get("split") == "dev"]
+    indexed = _manifest_index(_object(manifest, "task set manifest"))
+    dev = [task_id for task_id, entry in indexed.items() if entry["split"] == "dev"]
     if not dev:
         raise ValueError("The external task-set manifest has no dev tasks")
     return {

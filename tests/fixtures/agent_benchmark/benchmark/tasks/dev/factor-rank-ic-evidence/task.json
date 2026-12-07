@@ -28,7 +28,9 @@
       "backtest.batch",
       "recipe.sync"
     ],
-    "requires_confirmation": []
+    "requires_confirmation": [
+      "confirm_python_execution"
+    ]
   },
   "budget": {
     "max_tool_calls": 20,
@@ -79,7 +81,7 @@
   "reference": {
     "directory": "benchmark/reference/dev/factor-rank-ic-evidence",
     "expected_file": "expected.json",
-    "independence": "independent_recomputation"
+    "independence": "ground_truth_from_generator"
   },
   "pass_conditions": [
     {
@@ -87,6 +89,28 @@
       "type": "outcome_matches",
       "weight": "blocking",
       "expect": "completed"
+    },
+    {
+      "id": "research-ran",
+      "type": "command_present",
+      "weight": "blocking",
+      "command": "factor.research"
+    },
+    {
+      "id": "factor-identity",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/factor_id",
+      "expect": "momentum_20d"
+    },
+    {
+      "id": "research-frequency",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/frequency",
+      "expect": "monthly"
     },
     {
       "id": "evidence-sufficient",
@@ -112,6 +136,33 @@
       "artifact_id": "research",
       "pointer": "/result/summary/mean_rank_ic",
       "expect": 0.010098223154177246,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "newey-west-t-stat",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/newey_west_t_stat",
+      "expect": 0.3339081292265366,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "bootstrap-interval-lower",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/bootstrap_mean_ic_95/lower",
+      "expect": -0.05,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "bootstrap-interval-upper",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/bootstrap_mean_ic_95/upper",
+      "expect": 0.066,
       "tolerance": 1e-09
     },
     {

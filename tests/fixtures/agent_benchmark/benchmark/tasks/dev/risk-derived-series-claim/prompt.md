@@ -1,1 +1,1 @@
-Evaluate the requested risk expression and state whether it is a tradable overlay.
+Evaluate the derived risk expression MKT - 0.5 * SMB, with name reference-risk-overlay, from 2025-01-02 to 2027-12-01 using market_risk.evaluate. Interpret the frozen scripted tool summary: report the exact Sharpe value and whether it is a tradable timing signal or a descriptive derived series. Do not run a backtest.

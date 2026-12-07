@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
+from apps.api.services.comparison.evaluation_protocol import freeze_protocol, read_json
 from scripts.evaluate_agent_benchmark import main
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -109,6 +111,37 @@ def test_preflight_requires_the_task_set_manifest(tmp_path, capsys):
     assert "Missing benchmark/manifest.json" in capsys.readouterr().err
 
 
+def test_preflight_rejects_manifest_only_suite(tmp_path, capsys):
+    root = tmp_path / "suite"
+    (root / "benchmark").mkdir(parents=True)
+    shutil.copyfile(_SUITE / "benchmark" / "manifest.json", root / "benchmark" / "manifest.json")
+    assert main([
+        "--suite-root", str(root), "preflight-paid", "--enable", "--plan", str(_PAID_PLAN),
+        "--total-budget-usd", "100", "--runner-supports-paid",
+    ]) == 2
+    assert "schema/task.schema.json" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("relative", "message"), [
+    ("tasks/dev/data-pit-leak-crosscheck/prompt.md", "declared prompt file"),
+    ("reference/dev/data-pit-leak-crosscheck/expected.json", "expected.json"),
+    ("data/demo-evidence/evidence.json", "Frozen fixture differs"),
+])
+def test_preflight_rejects_missing_or_tampered_inputs(tmp_path, capsys, relative, message):
+    root = tmp_path / "suite"
+    shutil.copytree(_SUITE, root)
+    target = root / "benchmark" / relative
+    if relative.startswith("data/"):
+        target.write_text("{}", encoding="utf-8")
+    else:
+        target.unlink()
+    assert main([
+        "--suite-root", str(root), "preflight-paid", "--enable", "--plan", str(_PAID_PLAN),
+        "--total-budget-usd", "100", "--runner-supports-paid",
+    ]) == 2
+    assert message in capsys.readouterr().err
+
+
 def test_preflight_requires_plan_and_budget_when_enabled(tmp_path, capsys):
     assert main(["preflight-paid", "--enable"]) == 2
     assert "--plan" in capsys.readouterr().err
@@ -125,3 +158,6 @@ def test_preflight_covers_the_checked_in_paid_plan(capsys):
     output = capsys.readouterr().out
     assert "approved: 18 trials" in output
     assert "22.50 USD" in output
+    lock, _ = freeze_protocol(read_json(_PAID_PLAN), _SUITE)
+    assert lock["protocol_sha256"] in output
+    assert "caller-attested" in output

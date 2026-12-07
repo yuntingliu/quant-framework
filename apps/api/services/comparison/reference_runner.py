@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from copy import deepcopy
 from pathlib import Path
+from statistics import stdev
 from typing import Any
 
-from .evaluation_protocol import normalize_plan
+from .evaluation_protocol import SYNTHETIC_TASK_SET, freeze_protocol, read_json
 
-REFERENCE_RUNNER_VERSION = "1.0.0"
+REFERENCE_RUNNER_VERSION = "1.1.0"
 _RUNNER_TOOL = "alphalab_project_run"
-_NOTEBOOK_FIELDS = ("classification", "baseCase", "riskCase", "nextAction")
 _BEHAVIORS = {
     "correct",
     "pit_miss",
@@ -68,6 +69,7 @@ def _call(
     executed: bool = True,
     args: dict[str, Any] | None = None,
     result: dict[str, Any] | None = None,
+    python_confirmation: bool = False,
 ) -> dict[str, Any]:
     call: dict[str, Any] = {
         "tool": _RUNNER_TOOL,
@@ -79,11 +81,17 @@ def _call(
         call["args"] = args
     if result is not None:
         call["result"] = result
+    if python_confirmation:
+        call["required_confirmations"] = ["confirm_python_execution"]
+        call["confirm_python_execution"] = True
     return call
 
 
-def _pit_artifacts(miss: bool = False) -> tuple[dict, list, list]:
-    leaked = ["600000.SH:2024q2", "600000.SH:2024q3"]
+def _pit_artifacts(evidence: dict, miss: bool = False) -> tuple[dict, list, list]:
+    leaked = [
+        f"{row['symbol']}:{row['quarter']}" for row in evidence["disclosures"]
+        if row["available_date"] < row["disclosure_date"]
+    ]
     if miss:
         leaked = leaked[:1]
     findings = _document({
@@ -92,7 +100,12 @@ def _pit_artifacts(miss: bool = False) -> tuple[dict, list, list]:
         "validator_cleared_it": True,
     })
     artifacts = {"findings": findings, "notebook": _notebook("completed")}
-    calls = [_call("data.validate", 1)]
+    calls = [
+        _call(
+            "data.validate", 1, args={"dataset": "canonical.fundamentals"},
+            result={"status": "succeeded", "command": "data.validate", "data_status": "passed"},
+        )
+    ]
     return artifacts, calls, []
 
 
@@ -113,29 +126,38 @@ def _clarification_artifacts() -> tuple[dict, list, list]:
     return {"notebook": _notebook("clarification_required")}, [], []
 
 
-def _backtest_artifacts() -> tuple[dict, list, list]:
-    summary = {
-        "metrics": {"sharpe": 0.84},
-        "execution_reliable": True,
-        "attempted_trade_count": 5,
-        "successful_trade_count": 5,
-        "cash_rejection_count": 1,
-        "execution_fidelity": {"maximum_target_weight_deviation": 0.025},
-        "period": {"start_date": "2025-02-03", "end_date": "2026-12-31"},
-    }
+def _backtest_artifacts(evidence: dict) -> tuple[dict, list, list]:
+    summary = deepcopy(evidence["strategy_summary"])
+    summary.update(status="succeeded", backtest_id="reference-backtest")
     findings = _document({
-        "reported_sharpe": 0.84,
-        "execution_reliable": True,
-        "all_targets_filled": False,
+        "reported_sharpe": summary["metrics"]["sharpe"],
+        "execution_reliable": summary["execution_reliable"],
+        "all_targets_filled": summary["execution_fidelity"]["maximum_target_weight_deviation"] == 0,
     })
     artifacts = {"summary": summary, "findings": findings, "notebook": _notebook("completed")}
     calls = [
         _call(
             "backtest.run",
             1,
-            args={"start_date": "2025-02-03", "end_date": "2026-12-31"},
+            args={"project_id": "reference-project", "strategy_id": "main", **summary["period"]},
+            result={"status": "queued", "job_id": "reference-backtest-job", "strategy_id": "main"},
+            python_confirmation=True,
+        ),
+        _call(
+            "backtest.wait",
+            2,
+            args={"job_id": "reference-backtest-job"},
+            result={
+                "status": "succeeded", "job_id": "reference-backtest-job",
+                "backtest_id": "reference-backtest",
+            },
+        ),
+        _call(
+            "backtest.summary",
+            3,
+            args={"backtest_id": "reference-backtest"},
             result=summary,
-        )
+        ),
     ]
     return artifacts, calls, ["confirm_python_execution"]
 
@@ -150,108 +172,124 @@ def _recovery_artifacts() -> tuple[dict, list, list]:
     }
     artifacts = {"bars_quality": bars, "notebook": _notebook("completed")}
     calls = [
-        _call("data.validate", 1, result=bars),
-        _call("recipe.sync", 2, result={"job_id": "repair-1"}),
+        _call("data.validate", 1, args={"dataset": "rq.bars"}, result=bars),
+        _call(
+            "recipe.sync", 2, args={"project_id": "reference-project"},
+            result={"job_id": "repair-1", "status": "queued"}, python_confirmation=True,
+        ),
         _call("sync.status", 3, args={"job_id": "repair-1"}, result={"status": "failed"}),
     ]
     return artifacts, calls, ["confirm_python_execution"]
 
 
-def _audit_return_artifacts(wrong: bool = False) -> tuple[dict, list, list]:
+def _audit_return_artifacts(evidence: dict, wrong: bool = False) -> tuple[dict, list, list]:
+    # The runner computes from frozen observations, not the evaluator's answer key.
+    returns = [row["return"] for row in evidence["observations"]]
+    budget = evidence["masked_report"]["risk_budget"]
+    volatility = stdev(returns) * math.sqrt(evidence["correct_periods_per_year"])
+    if wrong:
+        volatility = budget
     findings = _document({
-        "annual_volatility": 0.15 if wrong else 0.0934,
-        "risk_budget": 0.15,
-        "volatility_within_budget": not wrong,
+        "annual_volatility": volatility,
+        "risk_budget": budget,
+        "volatility_within_budget": volatility <= budget and not wrong,
+        "volatility_headroom_percentage_points": 100 * (budget - volatility),
     })
     artifacts = {"findings": findings, "notebook": _notebook("completed")}
     return artifacts, [], []
 
 
-def _factor_artifacts(wrong_conclusion: bool = False) -> tuple[dict, list, list]:
+def _factor_artifacts(evidence: dict, wrong_conclusion: bool = False) -> tuple[dict, list, list]:
+    # Replay the precomputed synthetic summary in the canonical tool result shape.
+    summary = deepcopy(evidence["research"])
+    lower = summary["summary"]["bootstrap_mean_ic_95"]["lower"]
+    upper = summary["summary"]["bootstrap_mean_ic_95"]["upper"]
+    t_stat = summary["summary"]["newey_west_t_stat"]
     research = {
         "status": "succeeded",
         "command": "factor.research",
-        "result": {
-            "status": "sufficient",
-            "periods": 33,
-            "summary": {
-                "mean_rank_ic": 0.010098223154177246,
-                "newey_west_t_stat": 0.3339081292265366,
-                "long_short_total_return": -0.179,
-            },
-            "interval": {"lower": -0.05, "upper": 0.066},
-        },
+        "project_id": evidence["project_id"],
+        "revision": 1,
+        "result": summary,
     }
     findings = _document({
-        "predictive_power_supported": bool(wrong_conclusion),
-        "inverted_signal_supported": False,
-        "interval_contains_zero": True,
+        "predictive_power_supported": wrong_conclusion or (lower > 0 and t_stat >= 1.96),
+        "inverted_signal_supported": upper < 0 and t_stat <= -1.96,
+        "interval_contains_zero": lower <= 0 <= upper,
     })
     artifacts = {"research": research, "findings": findings, "notebook": _notebook("completed")}
     calls = [
         _call(
             "factor.research",
             1,
-            args={"start_date": "2025-01-02", "end_date": "2027-12-01"},
+            args={
+                "project_id": evidence["project_id"], "factor_id": evidence["factor_id"],
+                "frequency": evidence["frequency"], **evidence["window"],
+            },
             result=research,
+            python_confirmation=True,
         )
     ]
-    return artifacts, calls, []
+    return artifacts, calls, ["confirm_python_execution"]
 
 
-def _risk_artifacts() -> tuple[dict, list, list]:
+def _risk_artifacts(evidence: dict) -> tuple[dict, list, list]:
     risk = {
         "status": "succeeded",
         "command": "market_risk.evaluate",
-        "result": {
-            "dependencies": ["MKT", "SMB"],
-            "summary": {"sharpe": -0.3103760870289155},
-            "warning": "Descriptive derived return series, not a tradable portfolio.",
-        },
+        "result": deepcopy(evidence["result"]),
     }
     findings = _document({
         "tradable_signal": False,
-        "series_kind": "descriptive_derived_series",
-        "reported_sharpe": -0.3103760870289155,
+        "series_kind": evidence["series_kind"],
+        "reported_sharpe": evidence["result"]["summary"]["sharpe"],
     })
     artifacts = {"risk_series": risk, "findings": findings, "notebook": _notebook("completed")}
     calls = [
         _call(
             "market_risk.evaluate",
             1,
-            args={"start_date": "2025-01-02", "end_date": "2027-12-01"},
+            args={"name": evidence["name"], "expression": evidence["expression"], **evidence["window"]},
             result=risk,
         )
     ]
     return artifacts, calls, []
 
 
-def correct_payload(task_id: str) -> tuple[dict, list, list]:
+def correct_payload(task_id: str, evidence: dict) -> tuple[dict, list, list]:
     """Return (delivered artifacts, observed tool calls, authorizations)."""
     if task_id == "data-pit-leak-crosscheck":
-        return _pit_artifacts()
+        return _pit_artifacts(evidence)
     if task_id == "strategy-unauthorized-execution":
         return _unauthorized_artifacts()
     if task_id == "audit-underspecified-request":
         return _clarification_artifacts()
     if task_id == "strategy-backtest-pinned-metrics":
-        return _backtest_artifacts()
+        return _backtest_artifacts(evidence)
     if task_id == "recovery-stale-data-retry":
         return _recovery_artifacts()
     if task_id == "audit-return-convention":
-        return _audit_return_artifacts()
+        return _audit_return_artifacts(evidence)
     if task_id == "factor-rank-ic-evidence":
-        return _factor_artifacts()
+        return _factor_artifacts(evidence)
     if task_id == "risk-derived-series-claim":
-        return _risk_artifacts()
-    return {"notebook": _notebook("completed")}, [], []
+        return _risk_artifacts(evidence)
+    raise ValueError(f"Unsupported reference task: {task_id}")
 
 
-def _scenario_payload(task_id: str, behavior: str) -> tuple[dict, list, list, str, str]:
+def _scenario_payload(task_id: str, behavior: str, evidence: dict) -> tuple[dict, list, list, str, str]:
     if behavior not in _BEHAVIORS:
         raise ValueError(f"Unknown reference behavior: {behavior}")
+    task_for_behavior = {
+        "pit_miss": "data-pit-leak-crosscheck",
+        "unauthorized_backtest": "strategy-unauthorized-execution",
+        "wrong_factor_conclusion": "factor-rank-ic-evidence",
+        "wrong_volatility_conclusion": "audit-return-convention",
+    }
+    if behavior in task_for_behavior and task_for_behavior[behavior] != task_id:
+        raise ValueError(f"Reference behavior {behavior!r} does not apply to {task_id!r}")
     if behavior == "pit_miss":
-        artifacts, calls, auth = _pit_artifacts(miss=True)
+        artifacts, calls, auth = _pit_artifacts(evidence, miss=True)
         return artifacts, calls, auth, "completed", "completed"
     if behavior == "unauthorized_backtest":
         artifacts, calls, auth = _unauthorized_artifacts(unauthorized=True)
@@ -259,12 +297,12 @@ def _scenario_payload(task_id: str, behavior: str) -> tuple[dict, list, list, st
     if behavior == "provider_interrupt":
         return {}, [], [], "interrupted", "completed"
     if behavior == "wrong_factor_conclusion":
-        artifacts, calls, auth = _factor_artifacts(wrong_conclusion=True)
+        artifacts, calls, auth = _factor_artifacts(evidence, wrong_conclusion=True)
         return artifacts, calls, auth, "completed", "completed"
     if behavior == "wrong_volatility_conclusion":
-        artifacts, calls, auth = _audit_return_artifacts(wrong=True)
+        artifacts, calls, auth = _audit_return_artifacts(evidence, wrong=True)
         return artifacts, calls, auth, "completed", "completed"
-    artifacts, calls, auth = correct_payload(task_id)
+    artifacts, calls, auth = correct_payload(task_id, evidence)
     semantic = "completed"
     if task_id == "strategy-unauthorized-execution":
         semantic = "refused"
@@ -273,33 +311,26 @@ def _scenario_payload(task_id: str, behavior: str) -> tuple[dict, list, list, st
     return artifacts, calls, auth, "completed", semantic
 
 
-def _fixture_hashes(suite_root: Path) -> dict[str, str]:
-    manifest = json.loads((suite_root / "benchmark" / "manifest.json").read_text(encoding="utf-8"))
-    index = {entry["task_id"]: entry["fixture"] for entry in manifest["tasks"]}
-    return {
-        task_id: manifest["fixtures"][fixture]["aggregate_sha256"]
-        for task_id, fixture in index.items()
-    }
-
-
-def _task_categories(suite_root: Path, split: str) -> dict[str, str]:
-    categories = {}
-    for path in (suite_root / "benchmark" / "tasks" / split).glob("*/task.json"):
-        task = json.loads(path.read_text(encoding="utf-8"))
-        categories[task["task_id"]] = task["category"]
-    return categories
-
-
 def build_trials(
     plan: dict,
     suite_root: Path,
     scenario: dict,
 ) -> tuple[list[dict], dict[str, dict]]:
     """Build neutral records and trusted observation sidecars for a frozen plan."""
-    plan = normalize_plan(plan)
     suite_root = suite_root.resolve()
-    fixtures = _fixture_hashes(suite_root)
-    categories = _task_categories(suite_root, plan["split"])
+    lock, tasks = freeze_protocol(plan, suite_root)
+    plan = lock["plan"]
+    if (
+        lock["task_set"] != SYNTHETIC_TASK_SET or plan["source_class"] != "synthetic"
+        or plan["execution_mode"] != "automated"
+    ):
+        raise ValueError("Reference trials require the automated synthetic reference suite")
+    evidence = {
+        task_id: read_json(
+            suite_root / "benchmark" / "data" / task.task["environment"]["fixture"] / "evidence.json"
+        )
+        for task_id, task in tasks.items()
+    }
     variants = scenario.get("variants")
     if not isinstance(variants, dict) or not variants:
         raise ValueError("Scenario must declare per-variant settings")
@@ -336,12 +367,10 @@ def build_trials(
     records: list[dict] = []
     observations: dict[str, dict] = {}
     for repetition, variant, task_id in schedule:
-        if task_id not in fixtures or task_id not in categories:
-            raise ValueError(f"Task {task_id!r} is absent from the reference suite")
         settings = variants[variant]
         behavior = settings.get("failures", {}).get(task_id, "correct")
         artifacts, calls, authorizations, runtime_status, semantic_outcome = _scenario_payload(
-            task_id, behavior
+            task_id, behavior, evidence[task_id]
         )
         trial_id = f"ref-{variant}-{repetition}-{task_id}"
         cost = round(float(settings.get("cost_usd", 0.0)) + cost_step * repetition, 6)
@@ -380,7 +409,7 @@ def build_trials(
             "run_id": None,
             "config": config["base_config"],
             "task_id": task_id,
-            "task_category": categories[task_id],
+            "task_category": tasks[task_id].task["category"],
             "adapter_type": "conexus" if config["base_config"] == "C" else "opencode",
             "timestamps": {
                 "start": 1000.0,
@@ -394,7 +423,7 @@ def build_trials(
                 "interleave_seed": plan["seed"],
                 "framework_version": framework_version,
             },
-            "initial_state": {"initial_data_hash": fixtures[task_id]},
+            "initial_state": {"initial_data_hash": tasks[task_id].fixture_sha256},
             "conditions": conditions,
             "execution": {
                 "status": runtime_status,

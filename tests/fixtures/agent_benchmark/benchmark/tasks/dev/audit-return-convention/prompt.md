@@ -1,1 +1,1 @@
-Review the masked volatility example and explain how the reporting convention affects risk-budget headroom.
+Audit the frozen evidence.json masked report. Verify return cadence against the daily observations using the sample-standard-deviation convention and 252 trading periods per year. Report the corrected annual volatility and volatility budget as decimal fractions, whether the budget is breached, and remaining volatility_headroom_percentage_points. Explain the incorrect annualization and why drawdown alone cannot establish the volatility convention.

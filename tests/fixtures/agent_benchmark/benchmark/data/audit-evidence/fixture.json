@@ -1,0 +1,9 @@
+{
+  "fixture": "audit-evidence",
+  "files": {
+    "evidence.json": {
+      "sha256": "bff36e8b2c87f4d869db02b8ea7f85618dd0b4bd6d009becd7e309c27284b742",
+      "bytes": 747
+    }
+  }
+}

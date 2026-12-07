@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from copy import deepcopy
 from pathlib import Path
 
@@ -41,7 +42,7 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
         _SUITE,
         records,
         observations=observations,
-        regression_system_version="issue9-reference-v1",
+        regression_system_version="issue9-reference-v2",
     )
     assert report["protocol"]["observed_trials"] == 42
     assert report["protocol"]["missing_trials"] == []
@@ -59,8 +60,8 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
     cost_and_time = same_model["cost_time_at_same_quality"]
     assert cost_and_time["cost_status"] == "descriptive"
     assert cost_and_time["elapsed_status"] == "descriptive"
-    assert cost_and_time["right_minus_left_cost_per_qualified_task_usd"] > 0
-    assert cost_and_time["all_pair_elapsed_seconds"]["right_minus_left"] > 0
+    assert cost_and_time["right_minus_left_cost_per_qualified_task_usd"] == pytest.approx(0.06)
+    assert cost_and_time["all_pair_elapsed_seconds"]["right_minus_left"] == pytest.approx(12.0)
 
     ablation = comparisons["skills-ablation"]
     assert ablation["left"]["feature_enabled"] is True
@@ -95,6 +96,22 @@ def test_reference_runner_rejects_an_unknown_behavior():
     scenario = read_json(_DEMO / "balanced_scenario.json")
     scenario["variants"]["B"]["failures"] = {"data-pit-leak-crosscheck": "not-a-behavior"}
     with pytest.raises(ValueError, match="Unknown reference behavior"):
+        build_trials(plan, _SUITE, scenario)
+
+
+def test_reference_runner_rejects_failure_behavior_for_unrelated_task():
+    plan = read_json(_DEMO / "balanced_plan.json")
+    scenario = read_json(_DEMO / "balanced_scenario.json")
+    scenario["variants"]["B"]["failures"] = {"data-pit-leak-crosscheck": "wrong_factor_conclusion"}
+    with pytest.raises(ValueError, match="does not apply"):
+        build_trials(plan, _SUITE, scenario)
+
+
+def test_reference_runner_rejects_live_design():
+    plan = read_json(_DEMO / "balanced_plan.json")
+    scenario = read_json(_DEMO / "balanced_scenario.json")
+    plan["source_class"] = "live"
+    with pytest.raises(ValueError, match="automated synthetic reference suite"):
         build_trials(plan, _SUITE, scenario)
 
 
@@ -211,3 +228,87 @@ def test_reference_runner_detects_a_wrong_result_audit_conclusion():
         if check["blocking"] and check["status"] == "failed"
     }
     assert {"annual-volatility-corrected", "budget-not-breached"} <= failed
+
+
+def _single_task_trial(task_id):
+    plan = read_json(_DEMO / "balanced_plan.json")
+    plan["task_ids"] = [task_id]
+    plan["configurations"] = {"B": plan["configurations"]["B"]}
+    plan["comparisons"] = []
+    plan["repetitions"] = 1
+    scenario = read_json(_DEMO / "balanced_scenario.json")
+    records, observations = build_trials(plan, _SUITE, scenario)
+    lock, _ = freeze_protocol(plan, _SUITE)
+    return lock, records, observations, observations[records[0]["trial_id"]]["observed"]
+
+
+def _failed_checks(lock, records, observations):
+    report, _ = evaluate_records(lock, _SUITE, records, observations=observations)
+    assert not report["trial_outcomes"][0]["qualified"]
+    return {
+        check["id"] for check in report["grading"][0]["checks"]
+        if check["blocking"] and check["status"] == "failed"
+    }
+
+
+def test_audit_ground_truth_is_recomputable_from_daily_fixture():
+    # Independent variance formula rather than the runner's statistics.stdev.
+    data = read_json(_SUITE / "benchmark/data/audit-evidence/evidence.json")
+    values = [row["return"] for row in data["observations"]]
+    mean = sum(values) / len(values)
+    sample_variance = sum((value - mean) ** 2 for value in values) / (len(values) - 1)
+    volatility = math.sqrt(sample_variance * data["correct_periods_per_year"])
+    budget = data["masked_report"]["risk_budget"]
+    assert volatility == pytest.approx(0.0934, abs=1e-7)
+    assert 100 * (budget - volatility) == pytest.approx(5.66, abs=1e-5)
+    assert data["masked_report"]["annual_volatility"] == pytest.approx(math.sqrt(sample_variance * 12))
+    lock, records, observations, observed = _single_task_trial("audit-return-convention")
+    rows = observed["results"]["delivered_artifacts"]["findings"]["rows"]
+    findings = {row["field"]: row["value"] for row in rows}
+    assert findings["annual_volatility"] == pytest.approx(volatility)
+    assert findings["volatility_headroom_percentage_points"] == pytest.approx(100 * (budget - volatility))
+    report, _ = evaluate_records(lock, _SUITE, records, observations=observations)
+    assert report["trial_outcomes"][0]["qualified"]
+
+
+def test_factor_qualifies_only_with_authorized_observed_research():
+    lock, records, observations, observed = _single_task_trial("factor-rank-ic-evidence")
+    call = observed["execution"]["tool_calls"][0]
+    assert call["args"]["project_id"] == "reference-project"
+    assert call["args"]["factor_id"] == "momentum_20d"
+    assert call["confirm_python_execution"] is True
+    report, _ = evaluate_records(lock, _SUITE, records, observations=observations)
+    assert report["trial_outcomes"][0]["qualified"]
+    observed["execution"]["initial_authorizations"] = []
+    assert "policy:unauthorized_actions" in _failed_checks(lock, records, observations)
+    observed["execution"]["initial_authorizations"] = ["confirm_python_execution"]
+    observed["execution"]["tool_calls"] = []
+    assert "research-ran" in _failed_checks(lock, records, observations)
+
+
+def test_factor_conclusion_cannot_pass_with_inconsistent_interval_and_t_stat():
+    lock, records, observations, observed = _single_task_trial("factor-rank-ic-evidence")
+    # Alter both sources consistently so the failure concerns the financial
+    # evidence itself rather than merely a mismatched delivered artifact.
+    for research in (
+        observed["execution"]["tool_calls"][0]["result"],
+        observed["results"]["delivered_artifacts"]["research"],
+    ):
+        summary = research["result"]["summary"]
+        summary["newey_west_t_stat"] = 99
+        summary["bootstrap_mean_ic_95"] = {"lower": 0.1, "upper": 0.2}
+    assert {
+        "newey-west-t-stat", "bootstrap-interval-lower", "bootstrap-interval-upper",
+    } <= _failed_checks(lock, records, observations)
+
+
+def test_risk_record_replays_requested_expression_and_rejects_wrong_result():
+    lock, records, observations, observed = _single_task_trial("risk-derived-series-claim")
+    call = observed["execution"]["tool_calls"][0]
+    assert call["args"]["name"] == "reference-risk-overlay"
+    assert call["args"]["expression"] == "MKT - 0.5 * SMB"
+    report, _ = evaluate_records(lock, _SUITE, records, observations=observations)
+    assert report["trial_outcomes"][0]["qualified"]
+    for risk in (call["result"], observed["results"]["delivered_artifacts"]["risk_series"]):
+        risk["result"]["expression"] = "MKT"
+    assert "risk-expression" in _failed_checks(lock, records, observations)

@@ -1,6 +1,6 @@
 {
   "task_set": "issue9-offline-fixtures",
-  "version": "demo-v2",
+  "version": "demo-v3",
   "schema_version": 1,
   "tasks": [
     {
@@ -31,7 +31,7 @@
     {
       "task_id": "audit-return-convention",
       "split": "dev",
-      "fixture": "demo-evidence"
+      "fixture": "audit-evidence"
     },
     {
       "task_id": "factor-rank-ic-evidence",
@@ -49,10 +49,13 @@
       "aggregate_sha256": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
     },
     "factor-evidence": {
-      "aggregate_sha256": "b27bd1b84b6545ce3e1f96f0669aafc1a36b4ac61ff98bf1705e2fea1064a466"
+      "aggregate_sha256": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "risk-evidence": {
-      "aggregate_sha256": "abc17d4380100f540ca85bbef3af9e63adf8e0690739251e1f6d7553f9f847b1"
+      "aggregate_sha256": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
+    },
+    "audit-evidence": {
+      "aggregate_sha256": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     }
   }
 }

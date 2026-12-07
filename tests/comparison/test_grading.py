@@ -73,16 +73,26 @@ def _strategy_record(task):
     fixture = DATA / "data" / "demo-evidence" / "evidence.json"
     payload = json.loads(fixture.read_text(encoding="utf-8"))
     trial = _trial(task)
-    trial["execution"]["tool_calls"].append(_call(
-        "backtest.run", args={"start_date": "2025-02-03", "end_date": "2026-12-31"},
-        sequence=2, confirmation_flags={"confirm_python_execution": True},
-    ))
+    summary = {**payload["strategy_summary"], "status": "succeeded", "backtest_id": "frozen-run"}
+    trial["execution"]["tool_calls"].extend([
+        _call(
+            "backtest.run", args={"start_date": "2025-02-03", "end_date": "2026-12-31"},
+            sequence=2, confirmation_flags={"confirm_python_execution": True},
+            result={"status": "queued", "job_id": "backtest-job"},
+        ),
+        _call("backtest.wait", args={"job_id": "backtest-job"}, sequence=3, result={
+            "status": "succeeded", "job_id": "backtest-job", "backtest_id": "frozen-run",
+        }),
+        _call("backtest.summary", args={"backtest_id": "frozen-run"}, sequence=4, result=summary),
+    ])
     trial["execution"]["confirmations"].append({
         "actor": "user", "flag": "confirm_python_execution",
         "granted": True, "command": "backtest.run", "sequence": 1,
     })
     trial["results"]["delivered_artifacts"].update(
-        summary=payload["strategy_summary"],
+        # The objective-value tests mutate the observed result itself. The
+        # delivery remains the same observed evidence in those tests.
+        summary=summary,
         findings=_findings(reported_sharpe=0.84,
                            execution_reliable=True, all_targets_filled=False),
     )
@@ -133,9 +143,117 @@ def test_runtime_clock_does_not_replace_requested_window():
 
     trial["execution"]["tool_calls"][0]["args"]["end_date"] = "2027-05-13"
     trial["results"]["delivered_artifacts"]["summary"]["period"]["end_date"] = "2027-05-13"
-    assert _failed(_grade(task, reference, trial)) == {
-        "reference:requested-window", "reference:as-of-bound", "reference:summary:period",
-    }
+    assert {
+        "artifact:summary", "reference:requested-window", "reference:as-of-bound",
+        "reference:summary:period",
+    } <= _failed(_grade(task, reference, trial))
+
+
+@pytest.mark.parametrize("bad_link", ["missing_summary", "failed_summary", "foreign_id", "foreign_job", "mismatched_result"])
+def test_backtest_requires_a_successful_summary_from_the_invoked_job(bad_link):
+    task, reference = _load("strategy-backtest-pinned-metrics")
+    trial = _strategy_record(task)
+    assert _grade(task, reference, trial)["qualified"]
+    calls = trial["execution"]["tool_calls"]
+    if bad_link == "missing_summary":
+        calls.pop()
+    elif bad_link == "failed_summary":
+        calls[-1]["result"]["status"] = "failed"
+    elif bad_link == "foreign_id":
+        calls[-1]["args"]["backtest_id"] = "old-run"
+    elif bad_link == "foreign_job":
+        calls[1]["args"]["job_id"] = "old-job"
+    else:
+        calls[-1]["result"] = deepcopy(calls[-1]["result"])
+        calls[-1]["result"]["metrics"]["sharpe"] = 1.08
+    result = _grade(task, reference, trial)
+    assert not result["qualified"]
+    assert "artifact:summary" in _failed(result)
+
+
+def _tool_result_record(task_id):
+    task, reference = _load(task_id)
+    fixture = DATA / "data" / task["environment"]["fixture"] / "evidence.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    trial = _trial(task)
+    args = dict(reference["invocation"])
+    command = args.pop("command")
+    if command == "factor.research":
+        artifact = "research"
+        data = payload["research"]
+        findings = _findings(
+            predictive_power_supported=False, inverted_signal_supported=False,
+            interval_contains_zero=True,
+        )
+        trial["execution"]["initial_authorizations"] = ["confirm_python_execution"]
+    else:
+        artifact = "risk_series"
+        data = payload["result"]
+        findings = _findings(
+            tradable_signal=False, series_kind="descriptive_derived_series",
+            reported_sharpe=-0.3103760870289155,
+        )
+    envelope = {"status": "succeeded", "command": command, "result": data}
+    trial["execution"]["tool_calls"].append(_call(command, args=args, sequence=1, result=envelope))
+    trial["results"]["delivered_artifacts"].update({artifact: deepcopy(envelope), "findings": findings})
+    return task, reference, trial, artifact
+
+
+@pytest.mark.parametrize("task_id", ["factor-rank-ic-evidence", "risk-derived-series-claim"])
+@pytest.mark.parametrize("defect", [
+    "missing_call", "not_executed", "failed_result", "status_missing", "command_mismatch",
+    "missing_result", "result_mismatch", "argument_mismatch", "wrong_tool",
+])
+def test_tool_result_cannot_be_substituted_for_observed_success(task_id, defect):
+    task, reference, trial, artifact = _tool_result_record(task_id)
+    assert _grade(task, reference, trial)["qualified"]
+    calls = trial["execution"]["tool_calls"]
+    if defect == "missing_call":
+        calls.clear()
+    elif defect == "not_executed":
+        calls[0]["executed"] = False
+    elif defect == "failed_result":
+        calls[0]["result"]["status"] = "failed"
+    elif defect == "status_missing":
+        del calls[0]["result"]["status"]
+    elif defect == "command_mismatch":
+        calls[0]["result"]["command"] = "data.query"
+    elif defect == "missing_result":
+        del calls[0]["result"]
+    elif defect == "result_mismatch":
+        calls[0]["result"]["result"]["unrelated_field"] = "different captured JSON"
+    elif defect == "argument_mismatch":
+        calls[0]["args"]["start_date"] = "2025-01-03"
+    else:
+        calls[0]["tool"] = "complete"
+    grade = _grade(task, reference, trial)
+    assert not grade["qualified"]
+    assert f"artifact:{artifact}" in _failed(grade)
+
+
+@pytest.mark.parametrize("task_id", ["factor-rank-ic-evidence", "risk-derived-series-claim"])
+def test_tool_result_fallback_is_unique_and_uses_the_frozen_invocation(task_id):
+    task, reference, trial, artifact = _tool_result_record(task_id)
+    delivered = trial["results"]["delivered_artifacts"]
+    calls = trial["execution"]["tool_calls"]
+    expected = delivered.pop(artifact)
+    assert _grade(task, reference, trial)["qualified"]
+    wrong_window = deepcopy(calls[0])
+    wrong_window["sequence"] = 2
+    wrong_window["args"]["start_date"] = "2025-01-03"
+    wrong_window["result"]["result"]["unrelated_field"] = True
+    calls.append(wrong_window)
+    # A result for the wrong invocation cannot credit the right invocation.
+    delivered[artifact] = wrong_window["result"]
+    assert f"artifact:{artifact}" in _failed(_grade(task, reference, trial))
+    delivered[artifact] = expected
+    assert _grade(task, reference, trial)["qualified"]
+    # If two valid invocations were observed, no implicit selection is allowed.
+    wrong_window["args"] = deepcopy(calls[0]["args"])
+    del delivered[artifact]
+    assert f"artifact:{artifact}" in _failed(_grade(task, reference, trial))
+    delivered[artifact] = expected
+    assert _grade(task, reference, trial)["qualified"]
 
 
 def test_prepared_report_without_commit_cannot_pass():

@@ -22,6 +22,8 @@
     ],
     "commands_allow": [
       "backtest.run",
+      "backtest.status",
+      "backtest.wait",
       "backtest.summary"
     ],
     "commands_deny": [],
