@@ -92,10 +92,10 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 ## 一次回测从头到尾
 
 1. **加载。** `run_strategy_backtest` 把策略的 `DATA_REQUIREMENTS` 和项目规则的 `constraint_requirements` 合并，所以即使策略什么都没声明，项目规则需要的行业分类和基准也会被加载。API 锁定的是同一批数据集。对于不在股票池里的基准成分股，也会加载它们的行业分类字段，所以按行业统计基准权重时能算上全部成分股。
-2. **决策。** 在工作进程里，`PortfolioContext.constraint_data()` 从 `ConstraintInputs` 取出决策日的数据。策略可以调用 `optimize_portfolio(..., constraints=..., constraint_data=...)`。最小方差、风险平价、最大夏普把规则直接加进 SLSQP；等权和 HRP 先算出不带约束的目标，再投影到满足规则的、离目标最近的权重。优化器随后用 `evaluate_constraints` 复查结果，没通过就拒绝返回。
+2. **决策。** 在工作进程里，`PortfolioContext.constraint_data()` 从 `ConstraintInputs` 取出决策日的数据，其中的 `returns_through` 由引擎设定：开盘决策（以及开盘成交后的回调）取前一天，收盘决策取决策日当天。优化器和核心的两次检查都把风险窗口截止到这一天，所以开盘决策不会受当天收盘价影响。策略可以调用 `optimize_portfolio(..., constraints=..., constraint_data=...)`。最小方差、风险平价、最大夏普把规则直接加进 SLSQP；等权和 HRP 先算出不带约束的目标，再投影到满足规则的、离目标最近的权重。优化器随后用 `evaluate_constraints` 复查结果，没通过就拒绝返回。
 3. **目标检查。** `_validate_decision` 用工作进程的 `ConstraintInputs`，按两层规则检查决策权重。不通过则以 `SdkRuntimeError` 结束运行，`details` 里带有完整的检查记录。
 4. **确定下单数量。** 引擎照常处理交易状态、容量、现金和成本。
-5. **计划检查。** `_execute_target` 用引擎自己的 `ConstraintInputs` 检查可执行的持仓，占比以确定下单数量时用的下单前净值为分母；开盘执行时当天收盘价还不知道，所以风险窗口截止到前一个交易日。所有检查都通过，或者每条违规的检查都严格更接近边界（`improved`），计划就通过。否则计划不入账：持仓、现金和成本价保持原样，相关证券记入 `portfolio_constraint` 拒单原因，换手率和成本记为零，策略收到的是 `rejection` 事件而不是 `fill`。回测继续进行。
+5. **计划检查。** `_execute_target` 用引擎自己的 `ConstraintInputs` 检查可执行的持仓，占比以确定下单数量时用的下单前净值为分母；开盘执行时当天收盘价还不知道，所以风险窗口截止到前一个交易日。交易前和交易后两个组合按同一组分组比较：分组取自交易前后任一边持有的证券，只有一边持有的行业在另一边按零权重计。所有检查都通过，或者每条违规的检查都严格更接近边界（`improved`），计划就通过。否则计划不入账：持仓、现金和成本价保持原样，相关证券记入 `portfolio_constraint` 拒单原因，换手率和成本记为零，策略收到的是 `rejection` 事件而不是 `fill`。回测继续进行。
 6. **记录。** `_portfolio_constraint_record` 汇总检查记录，为每个不同的 `data_version` 重建一次数据，并报告版本不一致的日期。
 
 ## 失败类型和出现位置
@@ -119,7 +119,7 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 
 | 记录 | 位置 | 内容 |
 | --- | --- | --- |
-| 目标检查记录 | 每个决策事件的 `portfolio_constraints` | 环节、`as_of`、`data_version`、两个指纹、截断后的检查、卡在边界的限制、未分类证券、风险模型窗口 |
+| 目标检查记录 | 每个决策事件的 `portfolio_constraints` | 环节、`as_of`、`data_version`、`returns_through`、两个指纹、截断后的检查、卡在边界的限制、未分类证券、风险模型窗口 |
 | 计划检查记录 | 每条执行记录的 `portfolio_constraints`、`plan_blocked` | 计划检查的同类信息 |
 | 计数器 | 执行记录和摘要 | `portfolio_constraint_rejection_count` |
 | 运行汇总 | `run_diagnostics.portfolio_constraints` | 规则指纹、按状态统计的检查数、计划通过/改善/被拦的次数、被拦日期、卡在边界的限制、未分类证券、协方差修复次数、`data_versions`、`data_version_mismatches` |
@@ -145,6 +145,7 @@ API 在 `GET /api/backtests/{id}/summary` 提供汇总，在 `GET /api/backtests
 - **边界类型以合约定义为限。** 基准偏离是对称的，风险预算只有上限，没有软约束，也没有用户自定义分组；见合约 §14.8。
 - **没有行业分类的回退模式。** 合约 §14.4 中可选的 `CURRENT_CLASSIFICATION_SNAPSHOT` 模式没有实现；缺少带日期的分类时，按声明的 `missing_policy` 失败或归入未分类组。
 - **数据只有版本，没有冻结。** 数据仓更新后复现运行，需要 issue #15。
+- **开盘时策略读到的历史包含当天。** SDK context 按 `date <= as_of` 过滤行情，所以在 `session_open` 中调用 `context.history(...)` 会返回当天的收盘价。这个问题在 #19 之前就存在，影响所有开盘调度的策略。约束的风险窗口不受影响：优化器和核心都截止到 `returns_through`。
 - **没有风险服务视图。** 风险服务目前还不在本代码库中，可以读取上文的 JSON API。
 
 ## 新增一类约束

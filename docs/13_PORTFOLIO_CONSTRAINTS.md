@@ -145,7 +145,11 @@ passing checks it omitted, and raises rather than drop evidence of a failure.
    universe, the classification fields are loaded too, so industry-level
    benchmark weights count every member.
 2. **Decide.** In the worker, `PortfolioContext.constraint_data()` returns the
-   data for the decision date from `ConstraintInputs`. The strategy may call
+   data for the decision date from `ConstraintInputs`, with `returns_through`
+   set by the engine: the previous day for a decision at the open (and for
+   handlers after an open execution), the decision date at the close. The
+   optimizer and both core checks end their risk windows on it, so an opening
+   decision never depends on that day's close. The strategy may call
    `optimize_portfolio(..., constraints=..., constraint_data=...)`. The
    optimizer adds the rules to SLSQP (minimum variance, risk parity, max
    Sharpe) or projects its unconstrained target onto them (equal weight, HRP),
@@ -159,7 +163,10 @@ passing checks it omitted, and raises rather than drop evidence of a failure.
 5. **Planned check.** `_execute_target` checks the executable holdings,
    measured against the pre-trade NAV that sized the orders, with the engine's
    own `ConstraintInputs`; risk windows end on the previous session for an
-   open execution, because today's close is not yet known. A plan passes if
+   open execution, because today's close is not yet known. Both books are
+   evaluated over the groups of every security held before or after the
+   trades, so a sector that only one side holds is compared at zero weight.
+   A plan passes if
    every check passes or every violated
    check moves strictly closer to its bound (`improved`). Otherwise the plan is
    not booked: holdings, cash and cost basis stay as they were, the symbols are
@@ -198,7 +205,7 @@ with a risk budget names it as the suspect.
 
 | Record | Location | Contents |
 | --- | --- | --- |
-| Target evidence | each decision event, `portfolio_constraints` | stage, `as_of`, `data_version`, both fingerprints, bounded checks, binding limits, unclassified symbols, risk-model windows |
+| Target evidence | each decision event, `portfolio_constraints` | stage, `as_of`, `data_version`, `returns_through`, both fingerprints, bounded checks, binding limits, unclassified symbols, risk-model windows |
 | Planned evidence | each execution row, `portfolio_constraints`, `plan_blocked` | the same for the planned check |
 | Counter | execution rows and summary | `portfolio_constraint_rejection_count` |
 | Run summary | `run_diagnostics.portfolio_constraints` | rule fingerprints, check counts by status, plans passed/improved/blocked, blocked dates, binding limits, unclassified symbols, covariance repairs, `data_versions`, `data_version_mismatches` |
@@ -251,6 +258,11 @@ user's decision.
   or use the declared `missing_policy`.
 - **Data is versioned, not frozen.** Reproducing a Run after a store update
   needs issue #15.
+- **Strategy history at the open includes the same session.** The SDK context
+  filters bars by `date <= as_of`, so `context.history(...)` in a
+  `session_open` handler returns that day's close. This predates #19 and
+  affects every open-time strategy. Constraint risk windows are not affected:
+  the optimizer and the core both stop at `returns_through`.
 - **No risk-service view.** The risk service is not part of this codebase yet;
   it can read the JSON API above.
 

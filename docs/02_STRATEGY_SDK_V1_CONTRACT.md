@@ -731,7 +731,7 @@ RiskBudgetConstraint(
 )
 
 RiskModelSpec(
-    lookback: int,                    # sessions of returns ending at as_of
+    lookback: int,                    # sessions of returns ending at returns_through
     minimum_observations: int,
     estimator: str = "sample",        # SDK v1 supports only "sample"
 )
@@ -758,6 +758,7 @@ PortfolioConstraintData(
     classifications: Mapping[str, ClassificationSnapshot],
     benchmarks: Mapping[str, BenchmarkSnapshot],
     data_version: str | None = None,   # computed; a supplied value must match
+    returns_through: date | None = None,  # last date with known returns; default as_of
 )
 
 ClassificationSnapshot(
@@ -774,6 +775,13 @@ BenchmarkSnapshot(
     source_version: str,
 )
 ```
+
+`returns_through` is the last date whose returns are known when the decision
+is made: `as_of` for a decision at the close, the previous day for a decision
+at the open and for `FILL`/`REJECTION` handlers after an open execution, whose
+same-day close is not yet known. It must not be later than `as_of`. Risk-budget
+windows in the optimizer and in both core checks end on it. It describes the
+decision time rather than the snapshots, so it is not part of `data_version`.
 
 `ClassificationSnapshot` and `BenchmarkSnapshot` are constructed only by data
 adapters, so they are importable from `alphalab.sdk.v1.constraints` but are not
@@ -943,7 +951,8 @@ close, with a missing price leaving a missing return rather than a padded zero
 covariance together with its diagnostics (window dates, complete and dropped
 sessions, and whether a repair was applied); `risk_model_covariance(...)`
 returns the covariance alone. The window is the last `lookback` sessions on or before
-`as_of`, chosen by date regardless of row order. Within that window, sessions
+`as_of` (the constraint data's `returns_through` in the optimizer and the core
+checks), chosen by date regardless of row order. Within that window, sessions
 missing a return for any required symbol are dropped and are not replaced by
 older sessions; fewer than `minimum_observations` complete sessions raise
 `CONSTRAINT_DATA_MISSING`. The sample covariance is annualized and, when it is
@@ -971,8 +980,12 @@ benchmark members with positive weight. The first problem raises
 | `UNCLASSIFIED_SECURITY` | A security with non-zero weight has no group and `missing_policy="reject"` |
 
 Under `missing_policy="unclassified_group"`, securities without a group are
-placed in the reserved group `__unclassified__`. That group is evaluated like
-any other group, so a constraint can bound it explicitly. A symbol belongs to
+placed in the reserved group `__unclassified__`. A constraint can bound it
+explicitly by naming it in `groups`, with both bounds. With `groups=None`
+("every group"), the group is evaluated whenever a security is placed in it
+(a held security in the core checks, a candidate in the optimizer), with the
+upper bound only: a lower bound on every industry would otherwise force the
+purchase of securities without a classification. A symbol belongs to
 exactly one group within one classification snapshot.
 
 ### 14.5 Calculation Semantics
@@ -1098,7 +1111,10 @@ The existing single-name, gross, cash, and turnover limits, current holdings,
 and exiting positions keep their meaning. Risk budgets use the covariance of
 `estimate_risk_model` (section 14.4) over the dated returns passed in, before
 any row is dropped. Returns passed for constraint-aware optimization must be
-indexed by session date; rows after `as_of` are ignored. Compute them as
+indexed by session date; rows after the constraint data's `returns_through`
+are ignored, so at the open a strategy may pass history that includes the
+current session and the optimizer still matches the core. Request one more
+session of history than `lookback` if the window should stay full. Compute them as
 `context.history(field, ...).pct_change(fill_method=None)` so they match the
 core's `returns_from_bars`.
 
@@ -1162,8 +1178,8 @@ even when strategy code declares nothing. The strategy worker and the event
 engine each build a `ConstraintInputs` over the same loaded frames; both checks
 use `constraint_data_from_frames` and `estimate_risk_models` through it, and
 `PortfolioContext.constraint_data()` returns the same data the target check
-uses. Risk models cover the securities with non-zero weight in the vector being
-checked.
+uses, including `returns_through`, which the engine sets for each event. Risk
+models cover the securities with non-zero weight in the vector being checked.
 
 **Target check failure.** A failing target check, or missing or invalid
 constraint data, fails the run. Continuing with another portfolio would
@@ -1181,7 +1197,9 @@ charge to cash scales every weight alike, like price drift, and is not itself
 a violation. Otherwise a plan whose target sits on a bound would be blocked by
 its own commission. Risk windows end on the last return known when the orders
 execute: the previous session for an open execution, the execution date for a
-close execution.
+close execution. Both books report the same subjects: groups come from every
+security held before or after the trades, so a sector, or `__unclassified__`,
+that only one book holds is checked at zero weight in the other.
 
 | Planned check | Result |
 | --- | --- |
@@ -1193,7 +1211,7 @@ Blocking uses the engine's ordinary rejection path; there is no separate
 ledger. Missing execution-date data fails the run.
 
 **Recording.** Each accepted decision's event carries `portfolio_constraints`:
-`stage`, `as_of`, `data_version`, `constraint_set_sha256` for both layers,
+`stage`, `as_of`, `data_version`, `returns_through`, `constraint_set_sha256` for both layers,
 benchmark snapshot dates, the bounded checks, `binding`,
 `unclassified_symbols`, and `risk_models`. Each execution audit row carries the
 planned evidence and `plan_blocked`. For every distinct `data_version`, the
