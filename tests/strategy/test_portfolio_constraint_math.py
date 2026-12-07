@@ -251,7 +251,7 @@ def test_all_cash_implicit_constraints_remain_visible() -> None:
         ("risk", "AAA", "not_evaluated"),
         ("risk", "BBB", "not_evaluated"),
     ]
-    assert all(check.reason_code == "RISK_UNDEFINED" for check in checks[2:])
+    assert all(check.reason_code == "NO_RISKY_HOLDINGS" for check in checks[2:])
 
 
 def test_security_level_constraints_normalize_symbols(three_asset_constraint_case) -> None:

@@ -111,6 +111,25 @@ def benchmark_deviations(
     return {subject: float(deviations[subject]) for subject in sorted(deviations)}
 
 
+NO_RISKY_HOLDINGS = "NO_RISKY_HOLDINGS"
+
+
+def holds_no_risky_securities(weights: Mapping[str, float]) -> bool:
+    """True when every weight is zero: the book is entirely cash."""
+
+    return not any(float(weight) != 0.0 for weight in weights.values())
+
+
+def is_no_risk_check(check: ConstraintCheck) -> bool:
+    """A risk-budget check skipped because its book holds no risky securities."""
+
+    return (
+        check.kind == RiskBudgetConstraint.kind
+        and check.status == "not_evaluated"
+        and check.reason_code == NO_RISKY_HOLDINGS
+    )
+
+
 def risk_contributions(
     weights: Mapping[str, float], covariance: pd.DataFrame
 ) -> dict[str, float] | None:
@@ -253,6 +272,23 @@ def evaluate_constraints(
             continue
 
         if isinstance(constraint, RiskBudgetConstraint):
+            if not any(weight != 0.0 for weight in portfolio.values()):
+                # No risky holdings: no covariance is needed and risk shares
+                # are undefined.  The verifiers do not count these checks as
+                # violations (contract 14.5).
+                subjects, _group_map = _risk_subjects(
+                    constraint, data, portfolio_symbols, grouped_symbols
+                )
+                checks.extend(
+                    _undefined_risk_checks(
+                        subjects,
+                        constraint=constraint,
+                        common=common,
+                        reason_code=NO_RISKY_HOLDINGS,
+                        message="the portfolio holds no risky securities",
+                    )
+                )
+                continue
             covariance = covariances.get(constraint.risk_model)
             if covariance is None:
                 raise PortfolioConstraintError(
@@ -379,6 +415,8 @@ def _undefined_risk_checks(
     *,
     constraint: RiskBudgetConstraint,
     common: Mapping[str, object],
+    reason_code: str = "RISK_UNDEFINED",
+    message: str = "portfolio variance is too small to define risk contributions",
 ) -> list[ConstraintCheck]:
     return [
         ConstraintCheck(
@@ -391,8 +429,8 @@ def _undefined_risk_checks(
             upper=constraint.upper,
             slack=None,
             status="not_evaluated",
-            reason_code="RISK_UNDEFINED",
-            message="portfolio variance is too small to define risk contributions",
+            reason_code=reason_code,
+            message=message,
             **common,
         )
         for subject in sorted(subjects)

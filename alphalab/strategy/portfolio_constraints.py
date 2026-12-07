@@ -8,7 +8,12 @@ from typing import Any, Mapping, Sequence
 
 import pandas as pd
 
-from alphalab.sdk.v1.constraint_math import CovarianceByModel, evaluate_constraints
+from alphalab.sdk.v1.constraint_math import (
+    CovarianceByModel,
+    evaluate_constraints,
+    holds_no_risky_securities,
+    is_no_risk_check,
+)
 from alphalab.sdk.v1.constraints import (
     BenchmarkDeviationConstraint,
     ConstraintCheck,
@@ -110,16 +115,21 @@ def verify_portfolio_constraints(
         )
     )
     evaluated = {(check.layer, check.constraint_id) for check in checks}
+    cash_only = holds_no_risky_securities(decision.target_weights)
     for layer, rule_set in layers:
         if rule_set is not None:
             for constraint in rule_set.constraints:
+                if cash_only and isinstance(constraint, RiskBudgetConstraint):
+                    # A cash-only target has no risk to budget, and a
+                    # security-level budget has no subject to report.
+                    continue
                 if (layer, constraint.id) not in evaluated:
                     raise PortfolioConstraintError(
                         "CONSTRAINT_DATA_MISSING",
                         f"no target check was produced for {layer} constraint {constraint.id!r}",
                         constraint_id=constraint.id,
                     )
-    if any(check.status != "pass" for check in checks):
+    if any(check.status != "pass" and not is_no_risk_check(check) for check in checks):
         raise PortfolioConstraintViolation(checks)
     return checks
 
@@ -174,6 +184,7 @@ def verify_planned_portfolio_constraints(
         for symbol in symbols
         if before_weights[symbol] != 0.0 or after_weights[symbol] != 0.0
     )
+    planned_cash_only = holds_no_risky_securities(after_weights)
     result: list[ConstraintCheck] = []
     for layer, rule_set in layers:
         if rule_set is None or not rule_set.constraints:
@@ -199,6 +210,8 @@ def verify_planned_portfolio_constraints(
         references = {(check.constraint_id, check.subject): check for check in before}
         evaluated = {(check.constraint_id, check.subject) for check in planned}
         for constraint in rule_set.constraints:
+            if planned_cash_only and isinstance(constraint, RiskBudgetConstraint):
+                continue
             if not any(key[0] == constraint.id for key in evaluated):
                 raise PortfolioConstraintError(
                     "CONSTRAINT_DATA_MISSING",
@@ -223,7 +236,10 @@ def verify_planned_portfolio_constraints(
                 check = replace(check, status="improved", reference=reference.actual)
             result.append(check)
     checks = tuple(result)
-    if any(check.status not in {"pass", "improved"} for check in checks):
+    if any(
+        check.status not in {"pass", "improved"} and not is_no_risk_check(check)
+        for check in checks
+    ):
         raise PortfolioConstraintViolation(checks)
     return checks
 
@@ -335,7 +351,9 @@ class ConstraintInputs:
         symbols: Sequence[str],
         as_of: Any,
     ) -> dict[RiskModelSpec, RiskModelEstimate]:
-        if not any(
+        # A cash-only book needs no covariance: its risk-budget checks are
+        # NO_RISKY_HOLDINGS without one.
+        if not symbols or not any(
             isinstance(constraint, RiskBudgetConstraint)
             for constraint_set in constraint_sets
             if constraint_set is not None

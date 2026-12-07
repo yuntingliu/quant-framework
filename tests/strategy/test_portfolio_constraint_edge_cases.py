@@ -587,3 +587,99 @@ def test_membership_only_dates_are_skipped_for_the_weighted_snapshot() -> None:
     snapshot = data.benchmarks["IDX"]
     assert snapshot.effective_date == dt.date(2024, 1, 31)
     assert dict(snapshot.weights) == pytest.approx({"AAA": 0.5, "BBB": 0.3, "CCC": 0.2})
+
+
+def test_unfilled_first_plan_with_a_risk_budget_takes_the_no_fill_path(
+    tmp_path, constraint_backtest_kit
+) -> None:
+    kit = constraint_backtest_kit
+    source = _open_risk_strategy(kit)
+    baseline = _run_open(tmp_path / "a", kit.engine(), source)
+    first_entry = baseline.executions[0]["entry_date"]
+
+    # The account starts in cash and nothing trades on the first execution day.
+    engine = kit.engine()
+    bars = engine.bars
+    halted = bars["date"].eq(pd.Timestamp(first_entry))
+    bars.loc[halted, ["volume", "amount"]] = 0.0
+    result = _run_open(tmp_path / "b", engine, source)
+
+    first = result.executions[0]
+    assert first["entry_date"] == first_entry
+    assert first["traded_weight"] == 0.0
+    assert not first.get("plan_blocked")
+    evidence = first["portfolio_constraints"]
+    risk = [check for check in evidence["checks"]["checks"] if check["kind"] == "risk_budget"]
+    assert risk and {check["reason_code"] for check in risk} == {"NO_RISKY_HOLDINGS"}
+    assert evidence["risk_models"] == []
+    # The run continues and trades on a later day.
+    assert any(row["traded_weight"] > 0 for row in result.executions[1:])
+
+
+def test_cash_only_targets_and_full_exits_pass_risk_budgets() -> None:
+    from alphalab.sdk.v1 import (
+        PortfolioConstraintSet,
+        PortfolioDecision,
+        RiskBudgetConstraint,
+        RiskModelSpec,
+    )
+    from alphalab.strategy.portfolio_constraints import (
+        verify_planned_portfolio_constraints,
+        verify_portfolio_constraints,
+    )
+
+    data = _classified_data({"AAA": "TECH", "BBB": "FIN"})
+    model = RiskModelSpec(lookback=60, minimum_observations=40)
+    for constraint in (
+        RiskBudgetConstraint(id="risk", classification=None, upper=0.6, risk_model=model),
+        RiskBudgetConstraint(id="risk", classification="test_scheme:1", upper=0.6, risk_model=model),
+    ):
+        rules = PortfolioConstraintSet(constraints=(constraint,))
+        cash = PortfolioDecision(target_weights={}, constraints=rules)
+        checks = verify_portfolio_constraints(
+            cash, project_constraints=None, constraint_data=data, covariance_by_model={}
+        )
+        assert all(check.reason_code == "NO_RISKY_HOLDINGS" for check in checks)
+
+        # Selling everything: the pre-trade book is evaluated with its
+        # covariance, the cash-only planned book needs none.
+        covariance = pd.DataFrame(
+            [[0.04, 0.0], [0.0, 0.04]], index=["AAA", "BBB"], columns=["AAA", "BBB"]
+        )
+        checks = verify_planned_portfolio_constraints(
+            cash,
+            {},
+            {"AAA": 0.5, "BBB": 0.5},
+            project_constraints=None,
+            constraint_data=data,
+            covariance_by_model={model: covariance},
+            as_of=data.as_of,
+        )
+        assert checks and all(check.reason_code == "NO_RISKY_HOLDINGS" for check in checks)
+
+
+def test_a_book_with_risky_holdings_and_no_variance_still_fails() -> None:
+    from alphalab.sdk.v1 import (
+        PortfolioConstraintSet,
+        PortfolioDecision,
+        RiskBudgetConstraint,
+        RiskModelSpec,
+    )
+    from alphalab.strategy.portfolio_constraints import (
+        PortfolioConstraintViolation,
+        verify_portfolio_constraints,
+    )
+
+    model = RiskModelSpec(lookback=60, minimum_observations=40)
+    rules = PortfolioConstraintSet(
+        constraints=(RiskBudgetConstraint(id="risk", classification=None, upper=0.6, risk_model=model),)
+    )
+    zero = pd.DataFrame([[0.0, 0.0], [0.0, 0.0]], index=["AAA", "BBB"], columns=["AAA", "BBB"])
+    with pytest.raises(PortfolioConstraintViolation) as excinfo:
+        verify_portfolio_constraints(
+            PortfolioDecision(target_weights={"AAA": 0.5, "BBB": 0.5}, constraints=rules),
+            project_constraints=None,
+            constraint_data=_classified_data({}),
+            covariance_by_model={model: zero},
+        )
+    assert {check.reason_code for check in excinfo.value.checks} == {"RISK_UNDEFINED"}
