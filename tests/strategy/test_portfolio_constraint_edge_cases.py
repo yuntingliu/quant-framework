@@ -275,3 +275,167 @@ def test_benchmark_member_outside_the_universe_keeps_its_weight(method: str) -> 
     checks = {check["subject"]: check for check in result.diagnostics["constraint_checks"]["checks"]}
     assert checks["CCC"]["actual"] == pytest.approx(-0.10)
     assert all(check["status"] == "pass" for check in checks.values())
+
+
+# ---------------------------------------------------------------------------
+# A cap on every group also caps the unclassified group (upper bound only).
+# ---------------------------------------------------------------------------
+
+
+def _classified_data(groups: dict[str, str]):
+    from alphalab.sdk.v1 import PortfolioConstraintData
+    from alphalab.sdk.v1.constraints import ClassificationSnapshot
+
+    as_of = dt.date(2026, 6, 30)
+    return PortfolioConstraintData(
+        as_of=as_of,
+        classifications={
+            "test_scheme:1": ClassificationSnapshot(
+                classification="test_scheme:1",
+                effective_date=as_of,
+                groups=groups,
+                source_version="test",
+            )
+        },
+        benchmarks={},
+    )
+
+
+def _every_group(*, upper: float, lower: float | None = None):
+    from alphalab.sdk.v1 import GroupWeightConstraint, PortfolioConstraintSet
+
+    return PortfolioConstraintSet(
+        constraints=(
+            GroupWeightConstraint(
+                id="sector_cap",
+                classification="test_scheme:1",
+                groups=None,
+                lower=lower,
+                upper=upper,
+                missing_policy="unclassified_group",
+            ),
+        )
+    )
+
+
+def test_every_group_cap_rejects_an_all_unclassified_portfolio() -> None:
+    from alphalab.sdk.v1 import PortfolioDecision
+    from alphalab.strategy.portfolio_constraints import (
+        PortfolioConstraintViolation,
+        verify_portfolio_constraints,
+    )
+
+    data = _classified_data({"AAA": "TECH"})
+    with pytest.raises(PortfolioConstraintViolation) as excinfo:
+        verify_portfolio_constraints(
+            PortfolioDecision(target_weights={"BBB": 1.0}),
+            project_constraints=_every_group(upper=0.30),
+            constraint_data=data,
+            as_of=data.as_of,
+        )
+    checks = {check.subject: check for check in excinfo.value.checks}
+    assert set(checks) == {"TECH", "__unclassified__"}
+    assert checks["TECH"].status == "pass"
+    assert checks["__unclassified__"].status == "fail"
+    assert checks["__unclassified__"].actual == pytest.approx(1.0)
+
+
+def test_every_group_lower_bound_does_not_apply_to_the_unclassified_group() -> None:
+    from alphalab.sdk.v1 import GroupWeightConstraint, PortfolioConstraintSet, evaluate_constraints
+
+    data = _classified_data({"AAA": "TECH", "CCC": "FIN"})
+    weights = {"AAA": 0.45, "CCC": 0.45, "BBB": 0.10}
+    checks = {
+        check.subject: check
+        for check in evaluate_constraints(_every_group(lower=0.20, upper=0.50), data, weights)
+    }
+    assert checks["__unclassified__"].lower is None
+    assert checks["__unclassified__"].upper == pytest.approx(0.50)
+    assert checks["__unclassified__"].status == "pass"
+    assert checks["TECH"].lower == pytest.approx(0.20)
+
+    # Naming the reserved group keeps both bounds.
+    named = PortfolioConstraintSet(
+        constraints=(
+            GroupWeightConstraint(
+                id="unclassified_band",
+                classification="test_scheme:1",
+                groups=("__unclassified__",),
+                lower=0.20,
+                upper=0.50,
+                missing_policy="unclassified_group",
+            ),
+        )
+    )
+    (check,) = evaluate_constraints(named, data, weights)
+    assert check.lower == pytest.approx(0.20) and check.status == "fail"
+
+
+@pytest.mark.parametrize("method", ["minimum_variance", "equal_weight"])
+def test_optimizer_caps_the_unclassified_group(method: str) -> None:
+    import numpy as np
+
+    from alphalab.sdk.v1 import optimize_portfolio
+
+    generator = np.random.default_rng(3)
+    dates = pd.bdate_range(end="2026-06-30", periods=80)
+    # CCC is unclassified and has the lowest volatility, so minimum variance
+    # would put most of the portfolio in it without the cap.
+    returns = pd.DataFrame(
+        generator.normal(0.0, 1.0, (len(dates), 3)) * [0.03, 0.03, 0.005],
+        index=dates,
+        columns=["AAA", "BBB", "CCC"],
+    )
+    data = _classified_data({"AAA": "TECH", "BBB": "FIN"})
+
+    result = optimize_portfolio(
+        returns,
+        method=method,
+        minimum_observations=40,
+        constraints=_every_group(lower=0.10, upper=0.40),
+        constraint_data=data,
+    )
+
+    assert result.weights["CCC"] <= 0.40 + 1e-6
+    checks = {check["subject"]: check for check in result.diagnostics["constraint_checks"]["checks"]}
+    assert set(checks) == {"FIN", "TECH", "__unclassified__"}
+    assert checks["__unclassified__"]["lower"] is None
+    assert all(check["status"] == "pass" for check in checks.values())
+
+
+def test_every_group_risk_budget_includes_the_unclassified_group() -> None:
+    from alphalab.sdk.v1 import (
+        PortfolioConstraintSet,
+        RiskBudgetConstraint,
+        RiskModelSpec,
+        evaluate_constraints,
+    )
+
+    spec = RiskModelSpec(lookback=60, minimum_observations=40)
+    rules = PortfolioConstraintSet(
+        constraints=(
+            RiskBudgetConstraint(
+                id="sector_risk",
+                classification="test_scheme:1",
+                groups=None,
+                upper=0.60,
+                risk_model=spec,
+                missing_policy="unclassified_group",
+            ),
+        )
+    )
+    covariance = pd.DataFrame(
+        [[0.01, 0.0], [0.0, 0.09]], index=["AAA", "BBB"], columns=["AAA", "BBB"]
+    )
+    checks = {
+        check.subject: check
+        for check in evaluate_constraints(
+            rules,
+            _classified_data({"AAA": "TECH"}),
+            {"AAA": 0.5, "BBB": 0.5},
+            covariance_by_model={spec: covariance},
+        )
+    }
+    # BBB carries 90% of the variance and has no classification.
+    assert checks["__unclassified__"].actual == pytest.approx(0.9)
+    assert checks["__unclassified__"].status == "fail"

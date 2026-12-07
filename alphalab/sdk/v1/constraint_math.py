@@ -17,6 +17,7 @@ import pandas as pd
 from alphalab.sdk.v1.constraints import (
     CHECK_LAYERS,
     CHECK_STAGES,
+    UNCLASSIFIED_GROUP,
     BenchmarkDeviationConstraint,
     ConstraintCheck,
     GroupWeightConstraint,
@@ -192,17 +193,20 @@ def evaluate_constraints(
             actuals = group_weights(
                 portfolio,
                 group_map,
-                subjects=_group_subjects(constraint, data),
+                subjects=group_subjects(constraint, data, group_map),
             )
-            checks.extend(
-                _bounded_checks(
-                    actuals,
-                    constraint=constraint,
-                    lower=constraint.lower,
-                    upper=constraint.upper,
-                    common=common,
+            group_checks: list[ConstraintCheck] = []
+            for subject, actual in actuals.items():
+                group_checks.extend(
+                    _bounded_checks(
+                        {subject: actual},
+                        constraint=constraint,
+                        lower=group_lower_bound(constraint, subject),
+                        upper=constraint.upper,
+                        common=common,
+                    )
                 )
-            )
+            checks.extend(sorted(group_checks, key=lambda check: check.subject))
             continue
 
         if isinstance(constraint, BenchmarkDeviationConstraint):
@@ -299,26 +303,43 @@ def _risk_subjects(
         missing_policy=constraint.missing_policy,
         constraint_id=constraint.id,
     )
-    subjects = _group_subjects(constraint, data)
+    subjects = group_subjects(constraint, data, group_map)
     return sorted(subjects), group_map
 
 
-def _group_subjects(
+def group_subjects(
     constraint: GroupWeightConstraint | RiskBudgetConstraint,
     data: PortfolioConstraintData,
-) -> Sequence[str] | None:
+    group_map: Mapping[str, str],
+) -> tuple[str, ...]:
     """Return declared subjects, or every group in the dated snapshot.
 
     ``groups=None`` means every group separately.  That universe belongs to
     the classification snapshot, not merely to the holdings whose weights are
     non-zero today; otherwise a lower bound could disappear when a group is
-    sold to zero or the portfolio is all cash.
+    sold to zero or the portfolio is all cash.  The reserved unclassified
+    group is added whenever ``group_map`` places a security in it: the
+    verifier passes the held securities, the optimizer its candidates.
     """
 
     if constraint.groups is not None:
-        return constraint.groups
+        return tuple(constraint.groups)
     snapshot = data.classifications[constraint.classification]
-    return tuple(sorted(set(snapshot.groups.values())))
+    return tuple(sorted(set(snapshot.groups.values()) | set(group_map.values())))
+
+
+def group_lower_bound(constraint: GroupWeightConstraint, subject: str) -> float | None:
+    """The lower bound for one group; the implicit unclassified group has none.
+
+    With ``groups=None`` a lower bound such as "every industry at least 2%"
+    is about industries.  Applied to securities without a classification it
+    would force the optimizer to buy them, so only the upper bound applies.
+    A rule that names the unclassified group in ``groups`` keeps both bounds.
+    """
+
+    if constraint.groups is None and subject == UNCLASSIFIED_GROUP:
+        return None
+    return constraint.lower
 
 
 def _bounded_checks(

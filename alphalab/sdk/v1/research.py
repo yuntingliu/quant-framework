@@ -16,6 +16,8 @@ from scipy.spatial.distance import squareform
 
 from alphalab.sdk.v1.constraint_math import (
     evaluate_constraints,
+    group_lower_bound,
+    group_subjects,
 )
 from alphalab.sdk.v1.constraint_math import (
     risk_contributions as calculate_risk_contributions,
@@ -533,13 +535,19 @@ def _solver_constraint_functions(
                 missing_policy=constraint.missing_policy,
                 constraint_id=constraint.id,
             )
-            subjects = _group_subjects(constraint, data)
-            for subject in subjects:
+            for subject in group_subjects(constraint, data, group_map):
                 positions = np.array(
                     [index[symbol] for symbol, group in group_map.items() if group == subject],
                     dtype=int,
                 )
-                functions.extend(_bounded_weight_functions(positions, 0.0, constraint.lower, constraint.upper))
+                functions.extend(
+                    _bounded_weight_functions(
+                        positions,
+                        0.0,
+                        group_lower_bound(constraint, subject),
+                        constraint.upper,
+                    )
+                )
             continue
 
         if isinstance(constraint, BenchmarkDeviationConstraint):
@@ -605,7 +613,7 @@ def _solver_constraint_functions(
                     missing_policy=constraint.missing_policy,
                     constraint_id=constraint.id,
                 )
-                subjects = _group_subjects(constraint, data)
+                subjects = group_subjects(constraint, data, group_map)
                 position_sets = {
                     subject: np.array(
                         [index[symbol] for symbol, group in group_map.items() if group == subject],
@@ -616,15 +624,6 @@ def _solver_constraint_functions(
             for positions in position_sets.values():
                 functions.append(_risk_budget_function(positions, covariance, constraint.upper))
     return functions
-
-
-def _group_subjects(
-    constraint: GroupWeightConstraint | RiskBudgetConstraint,
-    data: PortfolioConstraintData,
-) -> Sequence[str]:
-    if constraint.groups is not None:
-        return constraint.groups
-    return tuple(sorted(set(data.classifications[constraint.classification].groups.values())))
 
 
 def _bounded_weight_functions(
@@ -872,8 +871,9 @@ def _diagnose_linear_infeasibility(
                     missing_policy=constraint.missing_policy,
                     constraint_id=constraint.id,
                 )
-                for subject in _group_subjects(constraint, data):
+                for subject in group_subjects(constraint, data, group_map):
                     members = [index[symbol] for symbol, group in group_map.items() if group == subject]
+                    lower = group_lower_bound(constraint, subject)
                     if constraint.upper is not None:
                         groups.append(
                             (
@@ -881,11 +881,11 @@ def _diagnose_linear_infeasibility(
                                 [(unit(members), constraint.upper)],
                             )
                         )
-                    if constraint.lower is not None:
+                    if lower is not None:
                         groups.append(
                             (
-                                {"constraint_id": constraint.id, "subject": subject, "bound": "lower", "current": constraint.lower, "direction": -1, "scale": 1.0},
-                                [(unit(members, -1.0), -constraint.lower)],
+                                {"constraint_id": constraint.id, "subject": subject, "bound": "lower", "current": lower, "direction": -1, "scale": 1.0},
+                                [(unit(members, -1.0), -lower)],
                             )
                         )
             elif isinstance(constraint, BenchmarkDeviationConstraint):
