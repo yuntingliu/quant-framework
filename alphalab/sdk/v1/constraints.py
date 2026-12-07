@@ -965,11 +965,19 @@ def estimate_risk_model(
 
     frame = returns.copy()
     index = pd.to_datetime(frame.index, errors="coerce")
-    if index.isna().any() or index.duplicated().any():
+    if index.isna().any():
         raise PortfolioConstraintError(
-            "CONSTRAINT_DATA_INVALID", "returns must have unique, valid session dates"
+            "CONSTRAINT_DATA_INVALID", "returns must have valid session dates"
         )
-    frame.index = index.normalize()
+    # One row per session: timestamps within one date are the same session.
+    index = index.normalize()
+    if index.duplicated().any():
+        duplicate = index[index.duplicated()][0].date().isoformat()
+        raise PortfolioConstraintError(
+            "CONSTRAINT_DATA_INVALID",
+            f"returns must have one row per session date; {duplicate} appears more than once",
+        )
+    frame.index = index
     columns = [str(column).strip().upper() for column in frame.columns]
     if len(set(columns)) != len(columns):
         raise PortfolioConstraintError(

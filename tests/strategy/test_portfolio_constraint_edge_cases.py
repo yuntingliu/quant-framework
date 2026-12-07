@@ -531,3 +531,25 @@ def test_planned_check_covers_the_unclassified_group_when_bought() -> None:
     by_subject = {check.subject: check for check in checks}
     assert by_subject["__unclassified__"].actual == pytest.approx(0.25)
     assert all(check.status == "pass" for check in checks)
+
+
+# --- P2 review items ---------------------------------------------------------
+
+
+def test_returns_within_one_session_date_count_once() -> None:
+    from alphalab.sdk.v1 import RiskModelSpec
+    from alphalab.sdk.v1.constraints import PortfolioConstraintError, estimate_risk_model
+
+    returns = pd.DataFrame(
+        {"AAA": [0.01, -0.02], "BBB": [0.0, 0.01]},
+        index=pd.to_datetime(["2024-01-02 09:30", "2024-01-02 15:00"]),
+    )
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        estimate_risk_model(
+            returns,
+            ["AAA", "BBB"],
+            RiskModelSpec(lookback=5, minimum_observations=2),
+            as_of="2024-01-02",
+        )
+    assert excinfo.value.code == "CONSTRAINT_DATA_INVALID"
+    assert "2024-01-02" in str(excinfo.value)
