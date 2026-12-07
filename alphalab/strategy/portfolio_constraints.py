@@ -166,6 +166,14 @@ def verify_planned_portfolio_constraints(
     symbols = sorted(set(current_weights) | set(planned_weights))
     before_weights = {symbol: current_weights.get(symbol, 0.0) for symbol in symbols}
     after_weights = {symbol: planned_weights.get(symbol, 0.0) for symbol in symbols}
+    # Group subjects come from every security held on either side, so a sector
+    # or the unclassified group that only one book holds is reported at zero
+    # weight in the other, and every planned check has a pre-trade reference.
+    held = sorted(
+        symbol
+        for symbol in symbols
+        if before_weights[symbol] != 0.0 or after_weights[symbol] != 0.0
+    )
     result: list[ConstraintCheck] = []
     for layer, rule_set in layers:
         if rule_set is None or not rule_set.constraints:
@@ -177,6 +185,7 @@ def verify_planned_portfolio_constraints(
             layer=layer,
             stage="planned",
             covariance_by_model=covariance_by_model,
+            subject_symbols=held,
         )
         planned = evaluate_constraints(
             rule_set,
@@ -185,6 +194,7 @@ def verify_planned_portfolio_constraints(
             layer=layer,
             stage="planned",
             covariance_by_model=covariance_by_model,
+            subject_symbols=held,
         )
         references = {(check.constraint_id, check.subject): check for check in before}
         evaluated = {(check.constraint_id, check.subject) for check in planned}

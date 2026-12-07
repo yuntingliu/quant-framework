@@ -439,3 +439,95 @@ def test_every_group_risk_budget_includes_the_unclassified_group() -> None:
     # BBB carries 90% of the variance and has no classification.
     assert checks["__unclassified__"].actual == pytest.approx(0.9)
     assert checks["__unclassified__"].status == "fail"
+
+
+# ---------------------------------------------------------------------------
+# Planned checks compare the same subjects before and after the trades.
+# ---------------------------------------------------------------------------
+
+
+def _sector_benchmark_data(groups: dict[str, str], weights: dict[str, float]):
+    from alphalab.sdk.v1 import PortfolioConstraintData
+    from alphalab.sdk.v1.constraints import BenchmarkSnapshot, ClassificationSnapshot
+
+    as_of = dt.date(2026, 6, 30)
+    return PortfolioConstraintData(
+        as_of=as_of,
+        classifications={
+            "test_scheme:1": ClassificationSnapshot(
+                classification="test_scheme:1",
+                effective_date=as_of,
+                groups=groups,
+                source_version="test",
+            )
+        },
+        benchmarks={
+            "IDX": BenchmarkSnapshot(
+                benchmark="IDX", effective_date=as_of, weights=weights, source_version="test"
+            )
+        },
+    )
+
+
+def test_planned_check_covers_a_sector_absent_before_the_trade() -> None:
+    from alphalab.sdk.v1 import (
+        BenchmarkDeviationConstraint,
+        PortfolioConstraintSet,
+        PortfolioDecision,
+    )
+    from alphalab.strategy.portfolio_constraints import (
+        verify_planned_portfolio_constraints,
+        verify_portfolio_constraints,
+    )
+
+    rules = PortfolioConstraintSet(
+        constraints=(
+            BenchmarkDeviationConstraint(
+                id="sector_active",
+                benchmark="IDX",
+                classification="test_scheme:1",
+                max_abs_deviation=0.20,
+                max_staleness_days=31,
+            ),
+        )
+    )
+    data = _sector_benchmark_data({"AAA": "TECH", "BBB": "FIN"}, {"AAA": 1.0})
+    target = {"AAA": 0.9, "BBB": 0.1}
+    decision = PortfolioDecision(target_weights=target, constraints=rules)
+
+    verify_portfolio_constraints(decision, project_constraints=None, constraint_data=data)
+    checks = verify_planned_portfolio_constraints(
+        decision,
+        target,
+        {"AAA": 1.0},
+        project_constraints=None,
+        constraint_data=data,
+        as_of=data.as_of,
+    )
+
+    by_subject = {check.subject: check for check in checks}
+    assert set(by_subject) == {"FIN", "TECH"}
+    assert by_subject["FIN"].actual == pytest.approx(0.10)
+    assert by_subject["TECH"].actual == pytest.approx(-0.10)
+    assert all(check.status == "pass" for check in checks)
+
+
+def test_planned_check_covers_the_unclassified_group_when_bought() -> None:
+    from alphalab.sdk.v1 import PortfolioDecision
+    from alphalab.strategy.portfolio_constraints import verify_planned_portfolio_constraints
+
+    data = _classified_data({"AAA": "TECH"})
+    rules = _every_group(upper=0.30)
+    target = {"AAA": 0.25, "BBB": 0.25}
+    checks = verify_planned_portfolio_constraints(
+        PortfolioDecision(target_weights=target, constraints=rules),
+        target,
+        {"AAA": 0.25},
+        project_constraints=None,
+        constraint_data=data,
+        as_of=data.as_of,
+    )
+
+    by_subject = {check.subject: check for check in checks}
+    assert by_subject["__unclassified__"].actual == pytest.approx(0.25)
+    assert all(check.status == "pass" for check in checks)

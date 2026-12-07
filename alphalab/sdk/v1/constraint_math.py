@@ -149,6 +149,7 @@ def evaluate_constraints(
     layer: str = "strategy",
     stage: str = "optimizer",
     covariance_by_model: CovarianceByModel | None = None,
+    subject_symbols: Iterable[str] | None = None,
 ) -> tuple[ConstraintCheck, ...]:
     """Evaluate every declared hard constraint in deterministic order.
 
@@ -157,6 +158,11 @@ def evaluate_constraints(
     optimizer and core independently rebuild exactly the model named by each
     constraint.  The function returns checks even when risk is mathematically
     undefined; missing required inputs remain hard data errors.
+
+    Groups are found from the securities with non-zero weight.
+    ``subject_symbols`` adds securities whose groups are reported even at
+    zero weight: the planned check passes every security held before or
+    after the trades, so both books produce the same subjects.
     """
 
     if not isinstance(constraint_set, PortfolioConstraintSet):
@@ -170,8 +176,10 @@ def evaluate_constraints(
 
     portfolio = _weights(weights)
     portfolio_symbols = sorted(portfolio)
-    nonzero_symbols = [symbol for symbol, weight in portfolio.items() if weight != 0.0]
-    validate_constraint_data(constraint_set, data, nonzero_symbols)
+    grouped_symbols = [symbol for symbol, weight in portfolio.items() if weight != 0.0]
+    if subject_symbols is not None:
+        grouped_symbols = sorted(set(grouped_symbols) | {str(symbol) for symbol in subject_symbols})
+    validate_constraint_data(constraint_set, data, grouped_symbols)
     covariances = covariance_by_model or {}
     checks: list[ConstraintCheck] = []
     common = {
@@ -186,7 +194,7 @@ def evaluate_constraints(
         if isinstance(constraint, GroupWeightConstraint):
             group_map = data.group_map(
                 constraint.classification,
-                nonzero_symbols,
+                grouped_symbols,
                 missing_policy=constraint.missing_policy,
                 constraint_id=constraint.id,
             )
@@ -216,7 +224,7 @@ def evaluate_constraints(
                     portfolio, benchmark.weights, subjects=constraint.groups
                 )
             else:
-                relevant = set(nonzero_symbols)
+                relevant = set(grouped_symbols)
                 relevant.update(symbol for symbol, weight in benchmark.weights.items() if weight > 0)
                 group_map = data.group_map(
                     constraint.classification,
@@ -224,11 +232,13 @@ def evaluate_constraints(
                     missing_policy=constraint.missing_policy,
                     constraint_id=constraint.id,
                 )
+                # Every group of a grouped security or benchmark member, as
+                # in the optimizer, including groups held at zero weight.
                 actuals = benchmark_deviations(
                     portfolio,
                     benchmark.weights,
                     group_by_symbol=group_map,
-                    subjects=constraint.groups,
+                    subjects=constraint.groups or sorted(set(group_map.values())),
                 )
             limit = constraint.max_abs_deviation
             checks.extend(
@@ -252,7 +262,7 @@ def evaluate_constraints(
                 )
             security_contributions = risk_contributions(portfolio, covariance)
             subjects, group_map = _risk_subjects(
-                constraint, data, portfolio_symbols, nonzero_symbols
+                constraint, data, portfolio_symbols, grouped_symbols
             )
             if security_contributions is None:
                 checks.extend(
@@ -288,7 +298,7 @@ def _risk_subjects(
     constraint: RiskBudgetConstraint,
     data: PortfolioConstraintData,
     portfolio_symbols: Sequence[str],
-    nonzero_symbols: Sequence[str],
+    grouped_symbols: Sequence[str],
 ) -> tuple[list[str], dict[str, str] | None]:
     if constraint.classification is None:
         subjects = (
@@ -299,7 +309,7 @@ def _risk_subjects(
         return sorted(subjects), None
     group_map = data.group_map(
         constraint.classification,
-        nonzero_symbols,
+        grouped_symbols,
         missing_policy=constraint.missing_policy,
         constraint_id=constraint.id,
     )
