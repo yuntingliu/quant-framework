@@ -553,3 +553,37 @@ def test_returns_within_one_session_date_count_once() -> None:
         )
     assert excinfo.value.code == "CONSTRAINT_DATA_INVALID"
     assert "2024-01-02" in str(excinfo.value)
+
+
+def test_weighted_snapshot_fails_when_any_member_lacks_a_weight() -> None:
+    from alphalab.sdk.v1.constraints import PortfolioConstraintError, constraint_data_from_frames
+
+    components = pd.DataFrame(
+        {
+            "date": ["2024-01-31"] * 3,
+            "index_symbol": "IDX",
+            "symbol": ["AAA", "BBB", "CCC"],
+            "weight": [0.7, 0.3, None],
+        }
+    )
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        constraint_data_from_frames("2024-02-05", index_components=components)
+    assert excinfo.value.code == "CONSTRAINT_DATA_INVALID"
+    assert excinfo.value.subject == "CCC"
+
+
+def test_membership_only_dates_are_skipped_for_the_weighted_snapshot() -> None:
+    from alphalab.sdk.v1.constraints import constraint_data_from_frames
+
+    components = pd.DataFrame(
+        {
+            "date": ["2024-01-31"] * 3 + ["2024-02-05"] * 3,
+            "index_symbol": "IDX",
+            "symbol": ["AAA", "BBB", "CCC"] * 2,
+            "weight": [0.5, 0.3, 0.2, None, None, None],
+        }
+    )
+    data = constraint_data_from_frames("2024-02-05", index_components=components)
+    snapshot = data.benchmarks["IDX"]
+    assert snapshot.effective_date == dt.date(2024, 1, 31)
+    assert dict(snapshot.weights) == pytest.approx({"AAA": 0.5, "BBB": 0.3, "CCC": 0.2})

@@ -886,12 +886,24 @@ def constraint_data_from_frames(
     )
     if components is not None and "weight" in components:
         weights = pd.to_numeric(components["weight"], errors="coerce")
-        weighted = components.assign(weight=weights).loc[
-            components["date"].le(cutoff) & weights.notna()
-        ]
-        for benchmark, rows in weighted.groupby("index_symbol", sort=True):
-            latest_date = rows["date"].max()
+        dated = components.assign(weight=weights).loc[components["date"].le(cutoff)]
+        for benchmark, rows in dated.groupby("index_symbol", sort=True):
+            # A weighted snapshot is a date on which any member has a weight;
+            # membership-only dates are skipped.  On the chosen date every
+            # member must have a weight (contract 14.4).
+            weighted_dates = rows.loc[rows["weight"].notna(), "date"]
+            if weighted_dates.empty:
+                continue
+            latest_date = weighted_dates.max()
             snapshot = rows.loc[rows["date"].eq(latest_date)]
+            unweighted = sorted(snapshot.loc[snapshot["weight"].isna(), "symbol"].astype(str))
+            if unweighted:
+                raise PortfolioConstraintError(
+                    "CONSTRAINT_DATA_INVALID",
+                    f"benchmark {benchmark} snapshot {latest_date.date().isoformat()} lacks "
+                    f"weights for {unweighted[:5]}",
+                    subject=unweighted[0],
+                )
             benchmarks[str(benchmark)] = BenchmarkSnapshot(
                 benchmark=str(benchmark),
                 effective_date=latest_date,
