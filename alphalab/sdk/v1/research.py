@@ -551,7 +551,9 @@ def _solver_constraint_functions(
                     benchmark_weight = benchmark.weights.get(subject, 0.0)
                     functions.extend(
                         _bounded_weight_functions(
-                            np.array([] if position is None else [position]),
+                            # A benchmark member outside the universe holds
+                            # zero weight; an empty index must still be integer.
+                            np.array([] if position is None else [position], dtype=int),
                             -benchmark_weight,
                             -constraint.max_abs_deviation,
                             constraint.max_abs_deviation,

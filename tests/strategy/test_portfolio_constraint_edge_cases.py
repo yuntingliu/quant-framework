@@ -210,3 +210,68 @@ def test_returns_through_round_trips_without_changing_the_data_version(
     assert restored.data_version == data.data_version
     with pytest.raises(PortfolioConstraintError, match="after as_of"):
         replace(data, returns_through=dt.date(2026, 7, 1))
+
+
+# ---------------------------------------------------------------------------
+# Benchmark constituents outside the investment universe.
+# ---------------------------------------------------------------------------
+
+
+def _two_asset_returns(seed: int = 7) -> pd.DataFrame:
+    import numpy as np
+
+    generator = np.random.default_rng(seed)
+    dates = pd.bdate_range(end="2026-06-30", periods=80)
+    return pd.DataFrame(
+        generator.normal(0.0, 0.01, (len(dates), 2)), index=dates, columns=["AAA", "BBB"]
+    )
+
+
+@pytest.mark.parametrize("method", ["minimum_variance", "risk_parity", "equal_weight"])
+def test_benchmark_member_outside_the_universe_keeps_its_weight(method: str) -> None:
+    from alphalab.sdk.v1 import (
+        BenchmarkDeviationConstraint,
+        PortfolioConstraintData,
+        PortfolioConstraintSet,
+        optimize_portfolio,
+    )
+    from alphalab.sdk.v1.constraints import BenchmarkSnapshot
+
+    as_of = dt.date(2026, 6, 30)
+    data = PortfolioConstraintData(
+        as_of=as_of,
+        classifications={},
+        benchmarks={
+            "IDX": BenchmarkSnapshot(
+                benchmark="IDX",
+                effective_date=as_of,
+                weights={"AAA": 0.45, "BBB": 0.45, "CCC": 0.10},
+                source_version="test",
+            )
+        },
+    )
+    rules = PortfolioConstraintSet(
+        constraints=(
+            BenchmarkDeviationConstraint(
+                id="active_weight",
+                benchmark="IDX",
+                classification=None,
+                max_abs_deviation=0.15,
+                max_staleness_days=31,
+            ),
+        )
+    )
+
+    result = optimize_portfolio(
+        _two_asset_returns(),
+        method=method,
+        minimum_observations=40,
+        constraints=rules,
+        constraint_data=data,
+    )
+
+    assert result.weights["AAA"] == pytest.approx(0.5, abs=0.05 + 1e-6)
+    assert result.weights["BBB"] == pytest.approx(0.5, abs=0.05 + 1e-6)
+    checks = {check["subject"]: check for check in result.diagnostics["constraint_checks"]["checks"]}
+    assert checks["CCC"]["actual"] == pytest.approx(-0.10)
+    assert all(check["status"] == "pass" for check in checks.values())
