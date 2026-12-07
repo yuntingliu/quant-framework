@@ -871,7 +871,10 @@ and benchmarks they name (`PortfolioConstraintSet.classifications` and
 Industry-level benchmark deviation needs the group of every benchmark member,
 not only of the securities in the run's universe. The research recipe therefore
 syncs classifications for the synced stocks and every member of
-`INDEX_SYMBOLS`, and the core loads the classification fields of benchmark
+`INDEX_SYMBOLS` on each snapshot date. A classification backfill uses the
+membership of the date it fills: for a date before the run's component sync,
+the recipe requests that date's members from RQData, so a member that has
+since left the index keeps its classification. The core loads the classification fields of benchmark
 members outside the universe alongside the universe's daily factors.
 
 **Industry classification.** A classification is identified as
@@ -931,13 +934,15 @@ Level-2 and level-3 codes come from `rq.get_industry_mapping("citics_2019")`.
 `rq.index_weights(index, date=month_end)` on calendar month-end snapshots;
 other snapshot dates carry membership only. The provider returns fractions,
 which are stored unchanged. A benchmark's snapshot is the latest weighted
-snapshot on or before `as_of`, so the weights used mid-month are those of the
+snapshot on or before `as_of`: the latest date on which any member has a
+weight. Membership-only dates are skipped. So the weights used mid-month are those of the
 previous month end, and around the June and December index reviews they can
 list the previous members for a few weeks. A snapshot older than
 `max_staleness_days` calendar days fails; with monthly weights, rules should
 allow at least 35 days. Weights MUST be finite and non-negative and sum to
-`1 +/- 1e-3`. A snapshot in which any member lacks a weight therefore fails;
-the adapter never renormalizes. Benchmark members outside the strategy
+`1 +/- 1e-3`. Every member of the chosen snapshot MUST have a weight; a
+missing one fails with `CONSTRAINT_DATA_INVALID` naming the member, and the
+adapter never renormalizes. Benchmark members outside the strategy
 universe keep their benchmark weight, so they contribute negative active
 weight. Turning on `INDEX_WEIGHTS` does not add weights to dates synced
 earlier; those dates need one sync with `FORCE = True`.
@@ -952,7 +957,10 @@ covariance together with its diagnostics (window dates, complete and dropped
 sessions, and whether a repair was applied); `risk_model_covariance(...)`
 returns the covariance alone. The window is the last `lookback` sessions on or before
 `as_of` (the constraint data's `returns_through` in the optimizer and the core
-checks), chosen by date regardless of row order. Within that window, sessions
+checks), chosen by date regardless of row order. Timestamps are reduced to
+their date first, and returns MUST have one row per session date: two rows on
+one date (09:30 and 15:00, say) fail with `CONSTRAINT_DATA_INVALID`. Within
+that window, sessions
 missing a return for any required symbol are dropped and are not replaced by
 older sessions; fewer than `minimum_observations` complete sessions raise
 `CONSTRAINT_DATA_MISSING`. The sample covariance is annualized and, when it is
@@ -1010,7 +1018,11 @@ Risk contributions match the existing `risk_contributions` output of
 `optimize_portfolio(...)`. They sum to one over risky holdings, and a single
 contribution can be negative when it hedges the rest of the portfolio. When
 $w^\top \Sigma w \le 10^{-20}$, risk-budget checks are `not_evaluated` with
-`RISK_UNDEFINED`. SDK v1 supports only upper risk budgets because lower bounds
+`RISK_UNDEFINED`, and they fail. A book with no risky holdings (every weight
+zero, all cash) needs no covariance: its risk-budget checks are
+`not_evaluated` with `NO_RISKY_HOLDINGS` and do not fail the target or block a
+plan, because with no risk there is no share to exceed. A security-level
+budget then has no subject and produces no check. SDK v1 supports only upper risk budgets because lower bounds
 on risk contributions make the feasible set non-convex.
 
 **Worked example.** Three securities: `AAA` and `BBB` are in group `TECH`, and
@@ -1156,8 +1168,19 @@ Otherwise the error is `CONSTRAINTS_INFEASIBLE`. Option 1 is the smallest
 combined relaxation; each further option is the smallest relaxation that leaves
 one limit of option 1 unchanged. Each suggestion records `option`,
 `constraint_id`, `subject`, `bound`, `current`, `suggested` (rounded outward to
-0.01 percentage point), and `change`. Every option suffices on its own; none is
-applied.
+0.01 percentage point), `change`, and `sufficient`. None is applied.
+Without risk budgets, every option suffices on its own (`sufficient: true`).
+With risk budgets active, the options resolve the conflict among the linear
+limits only: `sufficient` is false, and the message names the risk budgets that
+were not checked.
+
+**Risk-budget capacity.** Risk contributions sum to one. When a risk budget's
+subjects cover every candidate, at most $n$ of them (those holding a
+candidate) share that total, so an upper limit below $1/n$ cannot hold for any
+weights. Before solving, the optimizer reports such a budget as
+`CONSTRAINTS_INFEASIBLE` with a suggestion to raise its upper to at least $1/n$
+(`sufficient: false`: necessary, but the other rules may still conflict). Two
+stocks with each contribution capped at 45% fail here, since $2 \times 0.45 < 1$.
 
 ### 14.10 Core Verification and Results
 
@@ -1170,7 +1193,8 @@ evaluation produces `ConstraintCheck` records with `stage="target"` and the
 applicable layer, rule hash, and core data version. Every declared constraint
 must produce a check, and every check must pass. Missing inputs, a mismatched
 decision date or data version, undefined risk, and any failed check reject the
-target before the decision is accepted.
+target before the decision is accepted. A cash-only target passes its risk
+budgets (section 14.5, `NO_RISKY_HOLDINGS`).
 
 **Inputs.** Before a run, the core adds the classifications and benchmarks of
 the project-layer set to the data it loads and locks, so project rules work
@@ -1208,13 +1232,21 @@ that only one book holds is checked at zero weight in the other.
 | Any check is worse, unchanged while failing, or newly failing | The plan is not booked: holdings, cash, and entry prices stay at their pre-trade state, every attempted trade is recorded with rejection reason `portfolio_constraint`, and the run continues with warning `PORTFOLIO_CONSTRAINT_BLOCKS` |
 
 Blocking uses the engine's ordinary rejection path; there is no separate
-ledger. Missing execution-date data fails the run.
+ledger. Missing execution-date data fails the run. When both books are cash
+(an account that starts in cash and cannot trade), the plan is checked like any
+other: its risk-budget checks are `NO_RISKY_HOLDINGS`, nothing is blocked, and
+the unfilled orders take the ordinary rejection path.
 
-**Recording.** Each accepted decision's event carries `portfolio_constraints`:
+**Recording.** Each accepted decision's event carries `portfolio_constraints`.
+Session events and the `fill` and `rejection` events that follow an execution
+are all recorded, so a target returned by a fill or rejection handler keeps
+its evidence. The record holds
 `stage`, `as_of`, `data_version`, `returns_through`, `constraint_set_sha256` for both layers,
 benchmark snapshot dates, the bounded checks, `binding`,
 `unclassified_symbols`, and `risk_models`. Each execution audit row carries the
-planned evidence and `plan_blocked`. For every distinct `data_version`, the
+planned evidence and `plan_blocked`; a blocked plan keeps the full evidence
+of the check that blocked it (data version, `returns_through`, rule hashes,
+risk models) together with the failure. For every distinct `data_version`, the
 engine rebuilds the data from its own frames and compares versions; a different
 rebuilt version is listed in `data_version_mismatches` with warning
 `PORTFOLIO_CONSTRAINT_DATA_MISMATCH`. `run_diagnostics.portfolio_constraints`
@@ -1232,7 +1264,11 @@ unchanged data between runs; a Run does not store its own copy.
 
 **API and workbench.** The backtest summary includes the run summary and
 `portfolio_constraint_rejection_count`. `GET /backtests/{id}/events?kind=constraints`
-pages the decision evidence, planned checks, and data snapshots. Rule and data
+pages the decision evidence and planned checks in the order they happened: by
+date, and within a date the open execution, the handlers that follow it, the
+open decision, then the same for the close. `order=desc` pages newest first;
+the validation workbench uses it to show the most recent evidence of both
+stages. Rule and data
 fingerprints are returned unredacted as public audit identifiers. The strategy
 workbench preview shows the target evidence, or the failure with its
 adjustment options; the validation workbench shows the run summary, recent

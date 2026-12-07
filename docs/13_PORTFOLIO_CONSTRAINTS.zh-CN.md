@@ -77,13 +77,15 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 
 ### 约束数据和 `data_version`
 
-`PortfolioConstraintData` 对应一个 `as_of` 日期，包含每套行业分类在该日或之前最新的一份快照，以及每个基准在该日或之前最新的一份带权重快照。`data_version` 是这些内容（包括 `as_of`）的 SHA-256。决策里如果写明了 `constraint_data_version`，必须和系统为该日期构建的数据一致。
+`PortfolioConstraintData` 对应一个 `as_of` 日期，包含每套行业分类在该日或之前最新的一份快照，以及每个基准在该日或之前最新的一份带权重快照（即最近一个有成分股带权重的日期；那一天的每只成分股都必须有权重）。`data_version` 是这些内容（包括 `as_of`）的 SHA-256。决策里如果写明了 `constraint_data_version`，必须和系统为该日期构建的数据一致。
 
-行业分类以数据商的数字代码存放在 `rq.daily_factors` 里，字段名形如 `<来源>:<级别>`，例如 `citics_2019:1`（代码 `"62"` 是计算机）。框架不提供代码到名称的对照表，可读名称由策略自己定义常量。基准权重来自 `rq.index_weights`，RQData 每月发布一次，因此 `max_staleness_days` 建议不少于 35。
+行业分类以数据商的数字代码存放在 `rq.daily_factors` 里，字段名形如 `<来源>:<级别>`，例如 `citics_2019:1`（代码 `"62"` 是计算机）。框架不提供代码到名称的对照表，可读名称由策略自己定义常量。基准权重来自 `rq.index_weights`，RQData 每月发布一次，因此 `max_staleness_days` 建议不少于 35。研究数据配方按每个快照日期当天的成分股请求行业分类，所以回补历史日期时，后来调出指数的成分股也有分类。
 
 ### 风险模型
 
-`RiskBudgetConstraint` 指定一个 `RiskModelSpec`（`lookback`、`minimum_observations`、估计方法）。窗口按日期选取，截止在决策日；然后在窗口内统计完整的交易日数，缺数据的交易日不会用更早的交易日补上。优化器和系统调用同一个 `estimate_risk_model`，传入同一份没有删过行的收益，所以两边看到的协方差完全相同。
+`RiskBudgetConstraint` 指定一个 `RiskModelSpec`（`lookback`、`minimum_observations`、估计方法）。窗口按日期选取，截止在决策日；然后在窗口内统计完整的交易日数，缺数据的交易日不会用更早的交易日补上。优化器和系统调用同一个 `estimate_risk_model`，传入同一份没有删过行的收益，所以两边看到的协方差完全相同。收益率每个交易日只能有一行：先把时间戳化成日期，再检查是否重复。
+
+没有风险持仓的组合不需要协方差。它的风险预算检查记为 `not_evaluated`，原因是 `NO_RISKY_HOLDINGS`，既不让目标检查失败，也不拦计划：全现金目标、清仓、第一笔没有成交的计划都能通过。
 
 ### 检查和检查记录
 
@@ -95,8 +97,9 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 2. **决策。** 在工作进程里，`PortfolioContext.constraint_data()` 从 `ConstraintInputs` 取出决策日的数据，其中的 `returns_through` 由引擎设定：开盘决策（以及开盘成交后的回调）取前一天，收盘决策取决策日当天。优化器和核心的两次检查都把风险窗口截止到这一天，所以开盘决策不会受当天收盘价影响。策略可以调用 `optimize_portfolio(..., constraints=..., constraint_data=...)`。最小方差、风险平价、最大夏普把规则直接加进 SLSQP；等权和 HRP 先算出不带约束的目标，再投影到满足规则的、离目标最近的权重。优化器随后用 `evaluate_constraints` 复查结果，没通过就拒绝返回。
 3. **目标检查。** `_validate_decision` 用工作进程的 `ConstraintInputs`，按两层规则检查决策权重。不通过则以 `SdkRuntimeError` 结束运行，`details` 里带有完整的检查记录。
 4. **确定下单数量。** 引擎照常处理交易状态、容量、现金和成本。
-5. **计划检查。** `_execute_target` 用引擎自己的 `ConstraintInputs` 检查可执行的持仓，占比以确定下单数量时用的下单前净值为分母；开盘执行时当天收盘价还不知道，所以风险窗口截止到前一个交易日。交易前和交易后两个组合按同一组分组比较：分组取自交易前后任一边持有的证券，只有一边持有的行业在另一边按零权重计。所有检查都通过，或者每条违规的检查都严格更接近边界（`improved`），计划就通过。否则计划不入账：持仓、现金和成本价保持原样，相关证券记入 `portfolio_constraint` 拒单原因，换手率和成本记为零，策略收到的是 `rejection` 事件而不是 `fill`。回测继续进行。
-6. **记录。** `_portfolio_constraint_record` 汇总检查记录，为每个不同的 `data_version` 重建一次数据，并报告版本不一致的日期。
+5. **计划检查。** `_execute_target` 用引擎自己的 `ConstraintInputs` 检查可执行的持仓，占比以确定下单数量时用的下单前净值为分母；开盘执行时当天收盘价还不知道，所以风险窗口截止到前一个交易日。交易前和交易后两个组合按同一组分组比较：分组取自交易前后任一边持有的证券，只有一边持有的行业在另一边按零权重计。所有检查都通过，或者每条违规的检查都严格更接近边界（`improved`），计划就通过。否则计划不入账：持仓、现金和成本价保持原样，相关证券记入 `portfolio_constraint` 拒单原因，换手率和成本记为零，策略收到的是 `rejection` 事件而不是 `fill`。回测继续进行。被拦下的计划和入账的计划保留同样完整的证据，它的数据版本同样会被核对。
+6. **回调。** `fill` 和 `rejection` 回调在执行之后运行，和开盘、收盘事件一样被记录；回调返回的新目标会经过目标检查，并保留检查证据。
+7. **记录。** `_portfolio_constraint_record` 汇总检查记录，为每个不同的 `data_version` 重建一次数据，并报告版本不一致的日期。
 
 ## 失败类型和出现位置
 
@@ -113,7 +116,7 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 | 计划会让违规加重 | 核心（引擎） | 警告 `PORTFOLIO_CONSTRAINT_BLOCKS` | 计划不入账；运行继续 |
 | 重建的数据与记录的版本不一致 | 核心（引擎） | 警告 `PORTFOLIO_CONSTRAINT_DATA_MISMATCH` | 在汇总里报告 |
 
-调整方案来自一个线性规划：按每条限制自己的单位，计算线性限制（单票上限、分组上下限、基准偏离、换手率）各要放宽多少。方案 1 是总放宽量最小的方案；对方案 1 里放宽的每一条限制，再各算一个"保持这一条不动"的最小放宽方案，总共最多四个方案。这些方案只是建议。风险预算是非线性的，不参与这项诊断；带风险预算的求解失败时，错误会把它列为可能的原因。
+调整方案来自一个线性规划：按每条限制自己的单位，计算线性限制（单票上限、分组上下限、基准偏离、换手率）各要放宽多少。方案 1 是总放宽量最小的方案；对方案 1 里放宽的每一条限制，再各算一个"保持这一条不动"的最小放宽方案，总共最多四个方案。这些方案只是建议。风险预算是非线性的，不参与这项诊断：有风险预算时，每条建议的 `sufficient` 为 false，错误信息会说明这些方案只解决线性限制之间的冲突。带风险预算的求解失败时，错误会把它列为可能的原因。有一种风险预算冲突可以在求解前精确判断：如果一条风险预算的对象覆盖了全部候选证券，且"对象个数 × 上限 < 1"，它就不可能满足（所有风险贡献加起来等于 1），优化器会建议把上限提高到至少 `1/n`。
 
 ## 运行记录了什么
 
@@ -127,7 +130,7 @@ apps/api              摘要、events?kind=constraints、任务失败明细
 
 运行记录的是数据版本，而不是数据副本。要复核一次运行：用 `constraint_data_from_frames` 从同一个运行时数据仓重建检查日期（`as_of`）的数据，确认 `data_version` 一致，再调用 `evaluate_constraints`。如果数据仓之后更新过，版本号会对不上，这个差异是可见的；还原当时的原始数据由 issue #15 的研究数据快照负责。
 
-API 在 `GET /api/backtests/{id}/summary` 提供汇总，在 `GET /api/backtests/{id}/events?kind=constraints` 分页提供检查记录。指纹属于公开的审计标识，不做脱敏。
+API 在 `GET /api/backtests/{id}/summary` 提供汇总，在 `GET /api/backtests/{id}/events?kind=constraints` 分页提供检查记录，两个环节按发生顺序混排；加 `order=desc` 则从最新的开始分页。指纹属于公开的审计标识，不做脱敏。
 
 ## 信任边界
 
@@ -166,6 +169,7 @@ API 在 `GET /api/backtests/{id}/summary` 提供汇总，在 `GET /api/backtests
 | 优化器 | `tests/strategy/test_sdk_research.py`；不加约束时结果不变，见 `test_optimizer_upstream_parity.py` |
 | 系统检查和拦单 | `tests/strategy/test_portfolio_constraint_verification.py`、`test_portfolio_decision_constraints.py` |
 | 完整回测 | `tests/strategy/test_portfolio_constraint_backtest.py` |
+| 评审发现的边界情况（PR #61） | `tests/strategy/test_portfolio_constraint_edge_cases.py`、`tests/dataio/test_constraint_data_sync.py` |
 | API | `tests/api/test_portfolio_constraint_results.py` |
 | 桌面端 | `apps/desktop/tests/portfolioConstraints.test.ts` |
 

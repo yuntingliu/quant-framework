@@ -107,7 +107,8 @@ precedence.
 
 `PortfolioConstraintData` holds, for one `as_of` date, each classification's
 latest snapshot on or before that date and each benchmark's latest weighted
-snapshot. `data_version` is the SHA-256 of that content, including `as_of`. A
+snapshot (the latest date on which any member has a weight; every member of
+that date must have one). `data_version` is the SHA-256 of that content, including `as_of`. A
 decision that names a `constraint_data_version` must match the core's own data
 for its date.
 
@@ -116,6 +117,8 @@ named `<source>:<level>`, for example `citics_2019:1` (code `"62"` is computers)
 The framework ships no code-to-name table; strategies define readable names as
 their own constants. Benchmark weights are `rq.index_weights`, which RQData
 publishes monthly, so a `max_staleness_days` of at least 35 is advisable.
+The research recipe classifies every index member as of each snapshot date, so
+a backfill keeps the classification of a member that has since left the index.
 
 ### Risk model
 
@@ -124,7 +127,12 @@ A `RiskBudgetConstraint` names a `RiskModelSpec` (`lookback`,
 the decision date; complete sessions are then counted inside it, and an
 incomplete session is never replaced by an older one. The optimizer and the core
 call the same `estimate_risk_model` on the same unfiltered returns, so they see
-the same covariance.
+the same covariance. Returns have one row per session date; timestamps are
+reduced to dates before duplicates are checked.
+
+A book with no risky holdings needs no covariance. Its risk-budget checks are
+`not_evaluated` with `NO_RISKY_HOLDINGS` and neither fail a target nor block a
+plan: an all-cash target, a full exit, and an unfilled first plan all pass.
 
 ### Check and check record
 
@@ -172,8 +180,12 @@ passing checks it omitted, and raises rather than drop evidence of a failure.
    not booked: holdings, cash and cost basis stay as they were, the symbols are
    recorded under the `portfolio_constraint` rejection reason, turnover and costs
    are zero, and the strategy receives a `rejection` event, not a `fill`. The
-   backtest continues.
-6. **Record.** `_portfolio_constraint_record` summarizes the evidence, rebuilds
+   backtest continues. The blocked plan keeps the same evidence as a booked
+   one, so its data version is verified too.
+6. **Handlers.** `fill` and `rejection` handlers run after the execution and
+   are recorded like session events; a target one of them returns goes
+   through the target check and keeps its evidence.
+7. **Record.** `_portfolio_constraint_record` summarizes the evidence, rebuilds
    the data for every distinct `data_version`, and reports any version that
    differs.
 
@@ -198,8 +210,13 @@ deviations, turnover) would have to move. Option 1 is the smallest total
 relaxation; for each limit option 1 moves, a further option is the smallest
 relaxation that leaves that limit untouched, up to four options in all. They are
 advice only.
-Risk budgets are nonlinear and are not part of this diagnosis; a solver failure
-with a risk budget names it as the suspect.
+Risk budgets are nonlinear and are not part of this diagnosis. With one
+active, each suggestion has `sufficient: false` and the message says the
+options resolve the linear conflict only; a solver failure with a risk budget
+names it as the suspect. One risk-budget conflict is exact and found before
+solving: when a budget's subjects cover every candidate and
+`subjects x upper < 1`, it cannot hold, because contributions sum to 1, and
+the optimizer suggests raising the upper to at least `1/n`.
 
 ## What a Run records
 
@@ -219,7 +236,8 @@ and the mismatch is visible; restoring the original data is the job of the
 research snapshots in issue #15.
 
 The API exposes the summary at `GET /api/backtests/{id}/summary` and the
-evidence, one page at a time, at `GET /api/backtests/{id}/events?kind=constraints`.
+evidence, one page at a time, at `GET /api/backtests/{id}/events?kind=constraints`,
+in the order it happened across both stages; `order=desc` pages newest first.
 Fingerprints are public audit identifiers and are not redacted.
 
 ## Trust boundary
@@ -291,6 +309,7 @@ handle checks generically.
 | Optimizer | `tests/strategy/test_sdk_research.py`, and `test_optimizer_upstream_parity.py` for unchanged results without constraints |
 | Core checks and blocking | `tests/strategy/test_portfolio_constraint_verification.py`, `test_portfolio_decision_constraints.py` |
 | Whole backtests | `tests/strategy/test_portfolio_constraint_backtest.py` |
+| Review edge cases (PR #61) | `tests/strategy/test_portfolio_constraint_edge_cases.py`, `tests/dataio/test_constraint_data_sync.py` |
 | API | `tests/api/test_portfolio_constraint_results.py` |
 | Desktop | `apps/desktop/tests/portfolioConstraints.test.ts` |
 
