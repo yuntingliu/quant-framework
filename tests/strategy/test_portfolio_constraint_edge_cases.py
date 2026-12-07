@@ -753,3 +753,63 @@ def test_blocked_plan_keeps_its_execution_date_evidence(three_asset_constraint_c
     assert summary["planned"]["blocked"] == 1
     assert summary["data_versions"] == 1
     assert summary["data_version_mismatches"] == []
+
+
+_FILL_HANDLER = '''
+
+@on_event(Event.FILL, id="rebalance_after_fill")
+def rebalance_after_fill(context, state):
+    # The save-time probe runs with synthetic symbols; act only in the backtest.
+    if state.get("rebalanced_after_fill") or "AAA" not in context.universe:
+        return None
+    return PortfolioDecision(
+        target_weights={"AAA": 0.25, "CCC": 0.375, "DDD": 0.375},
+        state={**state, "rebalanced_after_fill": True},
+        reason="after_fill",
+        constraints=RULES,
+    )
+'''
+
+
+def test_targets_returned_by_fill_handlers_keep_their_target_checks(
+    tmp_path, constraint_backtest_kit
+) -> None:
+    from alphalab.strategy.engine import run_strategy_backtest
+    from alphalab.strategy.repository import StrategyRepository
+
+    kit = constraint_backtest_kit
+    source = kit.strategy("minimum_variance").replace(
+        "    execution,\n", "    Event,\n    execution,\n    on_event,\n"
+    ) + _FILL_HANDLER
+    repository = StrategyRepository(tmp_path / "fill.db")
+    try:
+        repository.create_project("fill_handler", name="Fill handler", source=source)
+        result = run_strategy_backtest(
+            repository,
+            "fill_handler",
+            "2024-04-01",
+            "2024-08-30",
+            kit.engine(),
+            execution_data_policy="illustrative",
+        )
+    finally:
+        repository.close()
+
+    events = result.diagnostics["events"]
+    handled = [event for event in events if event["event"] == "fill"]
+    assert handled, "the fill handler ran"
+    # Later fill events report the same last decision but return no new one.
+    returned = [event for event in handled if event.get("portfolio_constraints")]
+    assert len(returned) == 1
+    assert returned[0]["decision_reason"] == "after_fill"
+    evidence = returned[0]["portfolio_constraints"]
+    assert evidence["stage"] == "target"
+    assert evidence["as_of"] == returned[0]["date"]
+    # The handler's target was executed and is counted with the run's decisions.
+    executed = [row for row in result.executions if row["decision_date"] == returned[0]["date"]]
+    assert executed
+    summary = result.diagnostics["portfolio_constraints"]
+    session_decisions = [
+        event for event in events if event["event"] != "fill" and event.get("portfolio_constraints")
+    ]
+    assert summary["target"]["decisions"] == len(session_decisions) + 1

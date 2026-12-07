@@ -510,6 +510,7 @@ def run_strategy_backtest(
                     pending_open,
                     pending_close,
                     at_open=True,
+                    event_diagnostics=event_diagnostics,
                 )
 
             if _event_needed(run_manifest, "session_open", current_date, prepared.sessions):
@@ -609,6 +610,7 @@ def run_strategy_backtest(
                     pending_open,
                     pending_close,
                     at_open=False,
+                    event_diagnostics=event_diagnostics,
                 )
 
             if _event_needed(run_manifest, "session_close", current_date, prepared.sessions):
@@ -1300,13 +1302,14 @@ def _dispatch_execution_events(
     pending_close: dict[str, Any] | None,
     *,
     at_open: bool,
+    event_diagnostics: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], Mapping[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
     next_state = dict(state)
     next_last = last_decision
     for event in _execution_event_names(audit):
         if not _event_needed(manifest, event, as_of, sessions):
             continue
-        next_state, next_last, followup = _run_event(
+        next_state, next_last, followup, value = _run_event(
             session,
             project,
             as_of,
@@ -1319,8 +1322,12 @@ def _dispatch_execution_events(
             next_state,
             next_last,
             seed,
+            include_value=True,
             at_open=at_open,
         )
+        # Recorded like session events, so a target the handler returns keeps
+        # its target-check evidence in the run summary and the events API.
+        event_diagnostics.append(_compact_event_diagnostic(as_of, event, value))
         if followup:
             pending_open, pending_close = _queue_decision(
                 followup, as_of, pending_open, pending_close
