@@ -1,7 +1,5 @@
 # Portfolio constraints architecture
 
-English | [简体中文](13_PORTFOLIO_CONSTRAINTS.zh-CN.md)
-
 How sector, benchmark-deviation and risk-budget constraints move through
 AlphaLab: which module owns each step, what one backtest does with them, what a
 Run records, and where the current limits are. The rules themselves (objects,
