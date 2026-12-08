@@ -103,3 +103,32 @@ def test_connection_test_respects_explicit_proxy_but_keeps_loopback_direct(monke
         base_url="http://127.0.0.1:12345/v1", api_key="",
     )).json()["ok"] is True
     assert observed == ["http://127.0.0.1:12346", None]
+
+
+def test_connection_test_rejects_oversized_provider_response(monkeypatch, tmp_path):
+    api = client(monkeypatch, tmp_path)
+    original = httpx.AsyncClient
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=b"x" * (1024 * 1024 + 1),
+        )
+
+    monkeypatch.setattr(
+        model_providers.httpx,
+        "AsyncClient",
+        lambda **kwargs: original(
+            transport=httpx.MockTransport(handler),
+            **kwargs,
+        ),
+    )
+
+    response = api.post(
+        "/api/model-providers/test",
+        json=profile(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is False
+    assert "unexpectedly large" in response.json()["message"]

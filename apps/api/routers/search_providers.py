@@ -62,16 +62,31 @@ async def test_search_provider(request: SearchProviderRequest) -> dict:
                                          headers={"Authorization": "Bearer " + token})
         if response.status_code != 200:
             return {"ok": False, "message": "The local search test failed. Check Agent availability."}
-        payload = response.json().get("result", {})
-        if payload.get("success") is not True:
+        
+        body = response.json()
+        payload = body.get("result") if isinstance(body, dict) else None
+        if not isinstance(payload, dict) or payload.get("success") is not True:
             return {"ok": False, "message": "Search failed. Check the selected provider, key, model access and network settings."}
+
         results = []
-        for row in payload.get("results", [])[:3]:
-            url = urlsplit(row["url"])
+        rows = payload.get("results")
+        if not isinstance(rows, list):
+            return {"ok": False, "message": "Search returned an invalid result format."}
+
+        for row in rows[:3]:
+            if not isinstance(row, dict):
+                continue
+            title = row.get("title")
+            link = row.get("url")
+            if not isinstance(title, str) or not isinstance(link, str):
+                continue
+            url = urlsplit(link)
             if url.scheme in {"http", "https"} and url.hostname and not url.username and not url.password:
-                results.append({"title": row["title"], "url": row["url"]})
+                results.append({"title": title, "url": link})
+
         if not results:
             return {"ok": False, "message": "Search returned no source links."}
+
         return {"ok": True, "message": "Search responded with source links.", "results": results}
     except (httpx.HTTPError, ValueError, TypeError, KeyError):
         return {"ok": False, "message": "Search test failed or timed out. Check the provider and network settings."}

@@ -578,6 +578,36 @@ def test_data_recipe_workspace_uses_python_as_the_template_and_parameter_source(
     assert switched_back.json()["source_sha256"] == custom.json()["source_sha256"]
 
 
+def test_data_sync_connection_probe_sanitizes_calendar_errors(monkeypatch) -> None:
+    class FakeRQ:
+        def get_latest_trading_date(self, **kwargs):
+            assert kwargs == {"market": "cn"}
+            raise RuntimeError("private provider details and password=secret123")
+
+    class FakeClient:
+        def connect(self):
+            return FakeRQ()
+
+    monkeypatch.setattr(
+        data_sync_service.RQDataClient,
+        "from_env",
+        lambda: FakeClient(),
+    )
+
+    response = TestClient(app).post(
+        "/api/data-sync/connection-test",
+        json={"template_id": "rq.etf_daily"},
+    )
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail == (
+        "RQData connection succeeded but calendar probe failed for cn"
+    )
+    assert "secret123" not in detail
+    assert "private provider details" not in detail
+
+
 def test_data_recipe_submission_applies_known_migration_before_queueing(
     tmp_path,
     monkeypatch,

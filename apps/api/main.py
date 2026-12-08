@@ -1,4 +1,4 @@
-"""FastAPI app for the barebone workstation."""
+
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from apps.api.routers import (
     agent_tools,
     backtests,
     compat,
+    configuration,
     conexus,
     data,
     data_sync,
@@ -30,6 +31,7 @@ from apps.api.routers import (
     python_editor,
     sdk_docs,
     search_providers,
+    settings_transfer,
     strategy,
     system,
     validation,
@@ -137,9 +139,11 @@ app.include_router(python_editor.router)
 app.include_router(sdk_docs.router)
 app.include_router(system.router)
 app.include_router(compat.router)
+app.include_router(configuration.router)
 app.include_router(conexus.router)
 app.include_router(model_providers.router)
 app.include_router(search_providers.router)
+app.include_router(settings_transfer.router)
 
 
 @app.get("/", response_model=None)
