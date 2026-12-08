@@ -456,3 +456,39 @@ def test_classification_backfill_uses_the_membership_of_each_date(tmp_path, monk
         factors["field"].eq("citics_2019:1") & factors["date"].eq(pd.Timestamp("2024-01-31"))
     ]
     assert dict(zip(january["symbol"], january["value"]))["600519.SH"] == 36.0
+
+
+class _MissingJanuaryIndustryRQ(_ConstraintSyncRQ):
+    """The provider returns no classification for the January month end."""
+
+    def get_instrument_industry(self, order_book_ids, *, source, level, date, **_):
+        if pd.Timestamp(date) == pd.Timestamp("2024-01-31"):
+            self.industry_requests.append(list(order_book_ids))
+            return pd.DataFrame(
+                {"first_industry_code": [], "first_industry_name": []},
+                index=pd.Index([], name="order_book_id"),
+            )
+        return super().get_instrument_industry(
+            order_book_ids, source=source, level=level, date=date
+        )
+
+
+def test_an_empty_classification_snapshot_fails_the_sync(tmp_path, monkeypatch) -> None:
+    from alphalab.data_sdk.v1.recipe import RQDataAPI
+
+    fake = _MissingJanuaryIndustryRQ()
+    monkeypatch.setattr(RQDataAPI, "_module", lambda _self: fake)
+    source = render_builtin_recipe(
+        "rq.a_share_research", start="2024-01-29", end="2024-02-02", symbols=["000001.SZ"]
+    )
+    source = source.replace(
+        "CONSTRAINT_CLASSIFICATIONS = ()\n", 'CONSTRAINT_CLASSIFICATIONS = ("citics_2019:1",)\n'
+    ).replace(
+        'INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH")',
+        'INDEX_SYMBOLS = ("000300.SH",)',
+    )
+
+    # The sync stops at the empty snapshot instead of reaching the next step,
+    # so the gap surfaces here rather than as CONSTRAINT_DATA_MISSING in a run.
+    with pytest.raises(ValueError, match="no citics_2019:1 classification for 2024-01-31"):
+        probe_data_recipe(source, mode="run", root=tmp_path)

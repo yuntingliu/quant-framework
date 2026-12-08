@@ -264,6 +264,7 @@ def _quarter(value):
                 set(stock_order_book_ids)
                 | set(rq_order_book_ids(sorted(members)) if members else ())
             )
+            classified_rows = 0
             for batch in _batches(classified_order_book_ids, 1000):
                 raw_industry = rq.get_instrument_industry(
                     batch,
@@ -278,7 +279,14 @@ def _quarter(value):
                     snapshot_date=snapshot_date,
                 )
                 if not industry.empty:
+                    classified_rows += len(industry)
                     context.publish("rq.daily_factors", industry)
+            # Classification rows are exempt from the daily gap check, so an
+            # empty snapshot is caught here rather than in the first run.
+            if classified_rows == 0:
+                raise ValueError(
+                    f"RQData returned no {classification} classification for {snapshot_date}"
+                )
 
     start_quarter = _quarter(start)
     end_quarter = _quarter(end)

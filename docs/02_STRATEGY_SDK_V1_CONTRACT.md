@@ -888,7 +888,8 @@ returns the classification in force on that date, at each index snapshot date
 `citics`, and `gildata` are dated in RQData; Shenwan has only a current mapping.
 `citics_2019` was published in December 2019, and its earlier values are
 assigned retroactively by the provider. Classification rows are snapshots, so
-the daily-factor gap check does not apply to them.
+the daily-factor gap check does not apply to them; instead, the sync fails
+when the provider returns no row of a classification for a snapshot date.
 
 The RQ instrument reference rows that carry an `industry` column are retrieved
 at sync time and stamped with that retrieval date as `snapshot_date`. They
