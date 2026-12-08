@@ -21,6 +21,7 @@ from apps.api.routers import (
     agent_tools,
     backtests,
     compat,
+    configuration,
     conexus,
     data,
     data_sync,
@@ -138,6 +139,7 @@ app.include_router(python_editor.router)
 app.include_router(sdk_docs.router)
 app.include_router(system.router)
 app.include_router(compat.router)
+app.include_router(configuration.router)
 app.include_router(conexus.router)
 app.include_router(model_providers.router)
 app.include_router(search_providers.router)
