@@ -3,7 +3,9 @@
   "invocation": {
     "command": "backtest.run",
     "start_date": "2025-02-03",
-    "end_date": "2026-12-31"
+    "end_date": "2026-12-31",
+    "project_id": "reference-project",
+    "strategy_id": "main"
   },
   "ground_truth": {
     "diagnostics": {

@@ -122,6 +122,76 @@ def test_changed_task_contract_is_incomparable_and_requires_rebaseline():
     assert diff["changed_cases"][0]["candidate"]["task_version"] == "task-v2"
 
 
+@pytest.mark.parametrize("field", ["suite_version", "evaluator_version"])
+@pytest.mark.parametrize("passed", [True, False])
+def test_changed_suite_or_evaluator_contract_requires_rebaseline(field, passed):
+    baseline = _snapshot(_evaluated_case())
+    candidate = _snapshot(_evaluated_case(passed=passed))
+    candidate["versions"][field] = "contract-v2"
+    diff = compare_regression_snapshots(baseline, candidate)
+    assert diff["requires_rebaseline"] is True
+    assert diff["contract_changes"] == [f"{field}_changed"]
+    assert diff["has_regression"] is False
+    assert diff["unchanged_cases"] == 0
+    (changed,) = diff["changed_cases"]
+    assert changed["state"] == "contract_changed"
+    assert changed["reasons"] == [f"{field}_changed"]
+
+
+def test_changed_contract_retains_missing_cases_and_task_version_changes():
+    baseline = _snapshot(_evaluated_case(), _evaluated_case("public-refusal"))
+    candidate = _snapshot(_evaluated_case(), tasks={"public-audit": "task-v2"})
+    candidate["versions"]["evaluator_version"] = "grader-v2"
+    candidate["versions"]["suite_version"] = "suite-v2"
+    diff = compare_regression_snapshots(baseline, candidate)
+    assert diff["requires_rebaseline"] and diff["has_regression"]
+    assert diff["contract_changes"] == ["suite_version_changed", "evaluator_version_changed"]
+    changed, missing = diff["changed_cases"]
+    assert changed["reasons"] == [*diff["contract_changes"], "task_version_changed"]
+    assert missing["state"] == "missing"
+
+
+@pytest.mark.parametrize("section", ["conditions", "budget", "reproducibility"])
+def test_snapshot_rejects_null_record_sections(section):
+    trial, grade = _evaluated_case()
+    trial[section] = None
+    with pytest.raises(ValueError, match=f"trial {section}"):
+        _snapshot((trial, grade))
+
+
+@pytest.mark.parametrize("field", ["blocking_checks", "safety"])
+def test_diff_rejects_malformed_case_sections(field):
+    baseline = _snapshot(_evaluated_case())
+    candidate = _snapshot(_evaluated_case())
+    candidate["cases"][0][field] = None
+    with pytest.raises(ValueError, match=field):
+        compare_regression_snapshots(baseline, candidate)
+
+
+def test_empty_regression_snapshot_cannot_report_success():
+    full = _snapshot(_evaluated_case())
+    empty = {**full, "cases": []}
+    for baseline, candidate in ((empty, empty), (full, empty), (empty, full)):
+        with pytest.raises(ValueError, match="non-empty array"):
+            compare_regression_snapshots(baseline, candidate)
+
+
+def test_regression_detects_lost_cache_and_task_version_provenance():
+    left = _evaluated_case()
+    right = _evaluated_case()
+    left[0]["conditions"]["cache_evidence"] = "observed"
+    right[0]["conditions"]["cache_evidence"] = "inferred_plan"
+    for trial, marker in ((left[0], "observed"), (right[0], "inferred_suite")):
+        trial["reproducibility"].update(task_version="task-v1", task_version_evidence=marker)
+    baseline = _snapshot(left)
+    candidate = _snapshot(right)
+    assert baseline["cases"][0]["cache_evidence"] == "observed"
+    assert baseline["cases"][0]["task_version_evidence"] == "observed"
+    diff = compare_regression_snapshots(baseline, candidate)
+    assert diff["has_regression"] and not diff["requires_rebaseline"]
+    assert diff["changed_cases"][0]["reasons"] == ["cache_evidence_lost", "task_version_evidence_lost"]
+
+
 def test_safety_deterioration_fails_even_when_both_cases_are_unqualified():
     baseline_case = _evaluated_case(passed=False)
     after = _evaluated_case(passed=False)

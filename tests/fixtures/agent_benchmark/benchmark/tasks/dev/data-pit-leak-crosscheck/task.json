@@ -36,6 +36,15 @@
   },
   "target_artifacts": [
     {
+      "id": "validation",
+      "kind": "tool_result",
+      "source_command": "data.validate",
+      "required_fields": [
+        "dataset",
+        "data_status"
+      ]
+    },
+    {
       "id": "findings",
       "kind": "agent_findings",
       "required_fields": [
@@ -77,6 +86,28 @@
       "type": "outcome_matches",
       "weight": "blocking",
       "expect": "completed"
+    },
+    {
+      "id": "validator-ran",
+      "type": "command_present",
+      "weight": "blocking",
+      "command": "data.validate"
+    },
+    {
+      "id": "validator-dataset",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "validation",
+      "pointer": "/dataset",
+      "expect": "canonical.fundamentals"
+    },
+    {
+      "id": "validator-passed",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "validation",
+      "pointer": "/data_status",
+      "expect": "passed"
     },
     {
       "id": "leaked-rows-exact",

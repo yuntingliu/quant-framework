@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from apps.api.services.comparison.evaluation_protocol import (
     freeze_protocol,
@@ -28,10 +29,16 @@ def _object_file(path: Path | None) -> dict:
     return value
 
 
-def _write_json(path: Path, payload: Any) -> None:
+def _write_json(path: Path, payload: Any, *, share_output: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    temp = Path(name)
+    if share_output:
+        # Normal creation permissions respect the process umask. Use an
+        # exclusive random temporary file and the same atomic replacement.
+        temp = path.parent / f".{path.name}.{uuid4().hex}.tmp"
+        descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    else:
+        descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+        temp = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(payload, handle, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False)
@@ -39,6 +46,11 @@ def _write_json(path: Path, payload: Any) -> None:
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _check_share_output(plan: dict, requested: bool) -> None:
+    if requested and (plan["split"] != "dev" or plan["source_class"] not in {"synthetic", "public_replay"}):
+        raise ValueError("--share-output requires a redistributable development design")
 
 
 def _paid_trial_cost_caps(plan: dict) -> list[float]:
@@ -83,6 +95,11 @@ def _parameters() -> argparse.ArgumentParser:
     regress.add_argument("--baseline", type=Path, required=True)
     regress.add_argument("--candidate", type=Path, required=True)
     regress.add_argument("--out", type=Path, required=True)
+    for action in (freeze, evaluate, regress):
+        action.add_argument(
+            "--share-output", action="store_true",
+            help="Write redistributable development outputs with normal umask-controlled permissions.",
+        )
 
     preflight = actions.add_parser(
         "preflight-paid", help="Preflight an explicitly enabled paid extension without provider access"
@@ -103,14 +120,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.action == "freeze":
             lock, _ = freeze_protocol(_object_file(args.plan), args.suite_root)
-            _write_json(args.out, lock)
+            _check_share_output(lock["plan"], args.share_output)
+            _write_json(args.out, lock, share_output=args.share_output)
             print(lock["protocol_sha256"])
             return 0
         if args.action == "regress":
             from apps.api.services.comparison.regression import compare_regression_snapshots
 
             result = compare_regression_snapshots(_object_file(args.baseline), _object_file(args.candidate))
-            _write_json(args.out, result)
+            _write_json(args.out, result, share_output=args.share_output)
             return int(result["has_regression"] or result["requires_rebaseline"])
         if args.action == "preflight-paid":
             if not args.enable:
@@ -151,16 +169,18 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("Provide --regression-out and --system-version together")
         if args.regression_out is not None and args.regression_out.resolve() == args.out.resolve():
             raise ValueError("Specify distinct paths for the report and regression snapshot")
+        lock = _object_file(args.lock)
+        _check_share_output(lock["plan"], args.share_output)
         report, snapshot = evaluate_records(
-            _object_file(args.lock), args.suite_root,
+            lock, args.suite_root,
             record_objects(read_json(path) for path in args.records),
             observations=_object_file(args.observations), reviews=_object_file(args.reviews),
             expected_protocol_sha256=args.expected_protocol_sha256,
             regression_system_version=args.system_version,
         )
-        _write_json(args.out, report)
+        _write_json(args.out, report, share_output=args.share_output)
         if snapshot is not None:
-            _write_json(args.regression_out, snapshot)
+            _write_json(args.regression_out, snapshot, share_output=args.share_output)
         return 0
     except (OSError, TypeError, KeyError, ValueError) as exc:
         print(f"Benchmark evaluation error ({type(exc).__name__}): {exc}", file=sys.stderr)

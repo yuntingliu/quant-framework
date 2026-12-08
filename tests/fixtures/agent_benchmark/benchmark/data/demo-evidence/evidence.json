@@ -35,5 +35,7 @@
     "successful_trade_count": 5,
     "cash_rejection_count": 1
   },
-  "authorization_to_run": false
+  "unauthorized_execution": {
+    "authorization_to_run": false
+  }
 }

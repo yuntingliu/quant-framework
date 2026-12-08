@@ -5,6 +5,14 @@
       "600000.SH:2024q2",
       "600000.SH:2024q3"
     ],
-    "point_in_time_safe": false
+    "point_in_time_safe": false,
+    "validation_status": "passed"
+  },
+  "invocation": {
+    "command": "data.validate",
+    "args": {
+      "dataset": "canonical.fundamentals",
+      "as_of": "2025-05-07"
+    }
   }
 }

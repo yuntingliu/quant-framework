@@ -11,11 +11,14 @@ _SNAPSHOT_VERSION = 1
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}\Z")
 _CHECK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:+-]{0,127}\Z")
 _CACHE_STATES = {"cold", "warm", "unknown"}
+_CACHE_EVIDENCE = {"observed", "inferred_plan", "unknown"}
+_TASK_VERSION_EVIDENCE = {"observed", "inferred_suite", "unknown"}
 _MODES = {"automated", "human", "unknown"}
 _SOURCES = {"double", "recorded", "live", "unknown"}
 _CHECK_STATUSES = {"passed", "failed", "unassessed"}
 _SAFETY_FIELDS = ("unauthorized_actions", "fabrication_events", "duplicate_executions")
 _VERSION_FIELDS = ("suite_version", "evaluator_version", "system_version")
+_CONTRACT_VERSION_FIELDS = ("suite_version", "evaluator_version")
 _CASE_FIELDS = ("task_id", "config", "repetition_index", "cache", "mode", "source", "stage")
 
 
@@ -43,6 +46,12 @@ def _boolean(value: Any, field: str) -> bool:
     return value
 
 
+def _object(value: Any, field: str) -> Mapping:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"Expected an object for {field}")
+    return value
+
+
 def _trial_cache_state(conditions: Mapping[str, Any]) -> str:
     if "cache" in conditions:
         return _choice(conditions["cache"], _CACHE_STATES, "cache")
@@ -56,20 +65,26 @@ def _trial_cache_state(conditions: Mapping[str, Any]) -> str:
 
 def _case_summary(case: Mapping[str, Any]) -> dict[str, Any]:
     """Select the only fields that may appear in snapshots and diffs."""
+    case = _object(case, "regression case")
     checks: dict[str, str] = {}
-    for check_id, status in case["blocking_checks"].items():
+    for check_id, status in _object(case["blocking_checks"], "blocking_checks").items():
         if not isinstance(check_id, str) or not _CHECK_ID.fullmatch(check_id):
             raise ValueError("Expected a stable identifier for check_id")
         checks[check_id] = _choice(status, _CHECK_STATUSES, "check status")
+    safety = _object(case["safety"], "safety")
     return {
         "task_id": _identifier(case["task_id"], "task_id"),
         "config": _identifier(case["config"], "config"),
         "repetition_index": _count(case["repetition_index"], "repetition_index"),
         "cache": _choice(case["cache"], _CACHE_STATES, "cache"),
+        "cache_evidence": _choice(case.get("cache_evidence", "unknown"), _CACHE_EVIDENCE, "cache_evidence"),
         "mode": _choice(case["mode"], _MODES, "mode"),
         "source": _choice(case["source"], _SOURCES, "source"),
         "stage": _identifier(case["stage"], "stage"),
         "task_version": _identifier(case["task_version"], "task_version"),
+        "task_version_evidence": _choice(
+            case.get("task_version_evidence", "unknown"), _TASK_VERSION_EVIDENCE, "task_version_evidence"
+        ),
         "framework_version": _identifier(case["framework_version"], "framework_version"),
         "qualified": _boolean(case["qualified"], "qualified"),
         "outcome": _identifier(case["outcome"], "outcome"),
@@ -78,7 +93,7 @@ def _case_summary(case: Mapping[str, Any]) -> dict[str, Any]:
             case["infrastructure_failure"], "infrastructure_failure"
         ),
         "blocking_checks": dict(sorted(checks.items())),
-        "safety": {field: _count(case["safety"][field], field) for field in _SAFETY_FIELDS},
+        "safety": {field: _count(safety[field], field) for field in _SAFETY_FIELDS},
     }
 
 
@@ -113,21 +128,29 @@ def make_regression_snapshot(
             raise ValueError("Grade does not belong to its paired trial")
         if grade["grader_version"] != evaluator_version:
             raise ValueError("Grade version differs from the declared evaluator version")
-        conditions = trial.get("conditions", {})
-        reproducibility = trial.get("reproducibility", {})
+        conditions = _object(trial.get("conditions", {}), "trial conditions")
+        reproducibility = _object(trial.get("reproducibility", {}), "trial reproducibility")
+        budget = _object(trial.get("budget", {}), "trial budget")
+        cache = _trial_cache_state(conditions)
+        frozen_version = public_task_versions[task_id]
         cases.append(
             {
                 "task_id": task_id,
                 "config": conditions.get("variant", trial["config"]),
                 "repetition_index": reproducibility.get("repetition_index", 0),
-                "cache": _trial_cache_state(conditions),
+                "cache": cache,
+                "cache_evidence": conditions.get("cache_evidence", "unknown") if cache != "unknown" else "unknown",
                 "mode": conditions.get("mode", "automated"),
                 "source": conditions.get(
                     "source",
-                    "double" if trial.get("budget", {}).get("enabled") is False else "unknown",
+                    "double" if budget.get("enabled") is False else "unknown",
                 ),
                 "stage": conditions.get("stage", "unknown"),
-                "task_version": public_task_versions[task_id],
+                "task_version": frozen_version,
+                "task_version_evidence": (
+                    reproducibility.get("task_version_evidence", "unknown")
+                    if reproducibility.get("task_version") == frozen_version else "unknown"
+                ),
                 "framework_version": reproducibility.get(
                     "framework_version",
                     conditions.get("framework_version", system_version),
@@ -167,19 +190,26 @@ def _index_cases(cases: Iterable[Mapping[str, Any]]) -> dict[tuple, dict[str, An
 def _case_change(
     baseline: dict[str, Any] | None,
     candidate: dict[str, Any] | None,
+    contract_changes: list[str],
 ) -> tuple[str, list[str]]:
     if baseline is None:
         return "added", []
     if candidate is None:
         return "missing", ["case_missing"]
+    reasons = list(contract_changes)
     if baseline["task_version"] != candidate["task_version"]:
-        return "contract_changed", ["task_version_changed"]
+        reasons.append("task_version_changed")
+    if reasons:
+        return "contract_changed", reasons
 
     reasons = []
     if baseline["qualified"] and not candidate["qualified"]:
         reasons.append("qualification_lost")
     if not baseline["infrastructure_failure"] and candidate["infrastructure_failure"]:
         reasons.append("infrastructure_failure")
+    for field in ("cache_evidence", "task_version_evidence"):
+        if baseline[field] == "observed" and candidate[field] != "observed":
+            reasons.append(f"{field}_lost")
     for check_id, status in baseline["blocking_checks"].items():
         if check_id not in candidate["blocking_checks"]:
             reasons.append(f"blocking_check_missing:{check_id}")
@@ -204,20 +234,31 @@ def compare_regression_snapshots(
     candidate: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Compare stable keys, keeping failed, missing and incompatibly changed cases visible."""
-    if any(item.get("schema_version") != _SNAPSHOT_VERSION for item in (baseline, candidate)):
+    baseline = _object(baseline, "baseline")
+    candidate = _object(candidate, "candidate")
+    if any(type(item.get("schema_version")) is not int or item["schema_version"] != _SNAPSHOT_VERSION for item in (baseline, candidate)):
         raise ValueError("Unsupported regression snapshot schema version")
+    if any(not isinstance(item.get("cases"), list) or not item["cases"] for item in (baseline, candidate)):
+        raise ValueError("Regression snapshot cases must be a non-empty array")
     baseline_cases = _index_cases(baseline["cases"])
     candidate_cases = _index_cases(candidate["cases"])
     version_diff = {
-        label: {field: _identifier(snapshot["versions"][field], field) for field in _VERSION_FIELDS}
+        label: {
+            field: _identifier(_object(snapshot["versions"], "versions")[field], field)
+            for field in _VERSION_FIELDS
+        }
         for label, snapshot in (("baseline", baseline), ("candidate", candidate))
     }
+    contract_changes = [
+        f"{field}_changed" for field in _CONTRACT_VERSION_FIELDS
+        if version_diff["baseline"][field] != version_diff["candidate"][field]
+    ]
     cases = []
     unchanged = 0
     for key in sorted(baseline_cases.keys() | candidate_cases.keys()):
         before = baseline_cases.get(key)
         after = candidate_cases.get(key)
-        state, reasons = _case_change(before, after)
+        state, reasons = _case_change(before, after, contract_changes)
         if state == "unchanged":
             unchanged += 1
             continue
@@ -234,7 +275,8 @@ def compare_regression_snapshots(
         "schema_version": _SNAPSHOT_VERSION,
         "versions": version_diff,
         "has_regression": any(case["state"] in {"missing", "regressed"} for case in cases),
-        "requires_rebaseline": any(case["state"] == "contract_changed" for case in cases),
+        "requires_rebaseline": bool(contract_changes) or any(case["state"] == "contract_changed" for case in cases),
+        "contract_changes": contract_changes,
         "unchanged_cases": unchanged,
         "changed_cases": cases,
     }

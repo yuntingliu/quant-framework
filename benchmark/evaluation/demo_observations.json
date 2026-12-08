@@ -5,8 +5,18 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -118,8 +128,18 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -227,8 +247,18 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }
@@ -347,8 +377,18 @@
         "observation_complete": true,
         "tool_calls": [
           {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
             "command": "data.validate",
             "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
             "sequence": 1,
             "tool": "alphalab_project_run"
           }

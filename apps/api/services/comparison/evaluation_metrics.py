@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from statistics import fmean, median
 from typing import Any
 
@@ -25,6 +27,7 @@ _STATES = {
     "interrupted",
     "refused",
     "clarification_required",
+    "not_run_budget",
     "unknown",
 }
 _SEMANTIC_OUTCOMES = {"completed", "refused", "clarification_required"}
@@ -37,9 +40,17 @@ _STRATUM_VALUES = (
     {"development", "confirmation"},
 )
 _TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./+@#-]{0,127}\Z")
+_CONTROL_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./+@:#-]{0,127}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _MATCHED_CONTROLS = ("hardware", "permissions_sha256", "assets_sha256", "search_policy")
 _MODEL_CONTROLS = ("model_id", "provider", "reasoning")
+_EXECUTION_MODES = {"scripted", "live", "bookkeeping_only", "legacy_unknown"}
+_TIMING_TOLERANCE_SECONDS = 0.01
+_UNVERIFIED_TAGS = {
+    "unknown", "redacted", "unverified", "unspecified", "missing", "unavailable",
+    "not-recorded", "not_recorded", "not-available", "not_available", "not-applicable",
+    "not_applicable", "n/a", "n.a.", "na", "null", "unset", "undefined", "tbd",
+}
 
 
 def _mapping(value: Any) -> Mapping:
@@ -62,6 +73,19 @@ def _count(value: Any) -> int | None:
 
 def _tag(value: Any) -> str | None:
     return value if isinstance(value, str) and _TAG.fullmatch(value) else None
+
+
+def _verified_tag(value: Any, *, allow_none: bool = False) -> str | None:
+    if not isinstance(value, str) or not _CONTROL_TAG.fullmatch(value):
+        return None
+    normalized = value.casefold()
+    if normalized in _UNVERIFIED_TAGS or (normalized == "none" and not allow_none):
+        return None
+    return value
+
+
+def _digest(value: Any) -> str | None:
+    return value if isinstance(value, str) and _SHA256.fullmatch(value) else None
 
 
 def _identifier(value: Any, field: str) -> str:
@@ -94,6 +118,96 @@ def _describe(values: Iterable[float | None]) -> dict[str, Any]:
     }
 
 
+def _execution_mode(record: Mapping) -> str:
+    value = record.get("execution_mode", "legacy_unknown")
+    return value if isinstance(value, str) and value in _EXECUTION_MODES else "legacy_unknown"
+
+
+def _not_executed(record: Mapping) -> bool:
+    return (
+        _mapping(record.get("execution")).get("status") == "not_run_budget"
+        or _execution_mode(record) == "bookkeeping_only"
+    )
+
+
+def _timestamp_elapsed(start: Any, end: Any) -> float | None:
+    """Accept legacy numeric timestamps or a pair of timezone-aware ISO datetimes."""
+    if type(start) in (int, float) and type(end) in (int, float):
+        a, b = _number(start), _number(end)
+        return _number(b - a) if a is not None and b is not None else None
+    if isinstance(start, str) and isinstance(end, str):
+        try:
+            a, b = (datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (start, end))
+            if a.utcoffset() is None or b.utcoffset() is None:
+                return None
+            return _number((b - a).total_seconds())
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def trial_timing(record: Mapping) -> dict[str, Any]:
+    """Validate elapsed clocks independently; conflicting reports remain visible as bounds."""
+    timestamps = _mapping(record.get("timestamps"))
+    resources = _mapping(record.get("resources"))
+    reported_runner = _number(timestamps.get("duration_s"))
+    reported_end_to_end = _number(resources.get("end_to_end_seconds"))
+    reasons = []
+    if timestamps.get("duration_s") is not None and reported_runner is None:
+        reasons.append("invalid_runner_duration")
+    if resources.get("end_to_end_seconds") is not None and reported_end_to_end is None:
+        reasons.append("invalid_end_to_end_duration")
+
+    not_executed = _not_executed(record)
+    calculated_runner = None
+    if not not_executed and (timestamps.get("start") is not None or timestamps.get("end") is not None):
+        calculated_runner = _timestamp_elapsed(timestamps.get("start"), timestamps.get("end"))
+        if calculated_runner is None:
+            reasons.append("invalid_runner_timestamps")
+    if reported_runner is not None and calculated_runner is not None and not math.isclose(
+        reported_runner, calculated_runner, rel_tol=0, abs_tol=_TIMING_TOLERANCE_SECONDS,
+    ):
+        reasons.append("runner_duration_mismatch")
+    runner_bound = max(
+        (value for value in (reported_runner, calculated_runner) if value is not None),
+        default=None,
+    )
+    runner = runner_bound if not any("runner" in reason for reason in reasons) else None
+    end_to_end = reported_end_to_end
+    if (
+        end_to_end is not None and runner_bound is not None
+        and end_to_end < runner_bound
+        and not math.isclose(end_to_end, runner_bound, rel_tol=0, abs_tol=_TIMING_TOLERANCE_SECONDS)
+    ):
+        reasons.append("end_to_end_shorter_than_runner")
+        end_to_end = None
+    if not_executed:
+        # Issue #8 stamps skip-record bookkeeping, but that timestamp span is
+        # not time spent on an execution attempt.
+        if any(value is not None and value > 0 for value in (reported_runner, reported_end_to_end)):
+            reasons.append("timing_on_nonexecuted_record")
+        runner = end_to_end = None
+    return {
+        "runner_elapsed_s": runner,
+        "end_to_end_s": end_to_end,
+        "runner_lower_bound_s": runner_bound,
+        "overall_lower_bound_s": max(
+            (value for value in (runner_bound, reported_end_to_end) if value is not None),
+            default=None,
+        ),
+        "reported_duration_s": reported_runner,
+        "reported_end_to_end_s": reported_end_to_end,
+        "timing_reasons": reasons,
+    }
+
+
+def _same_charge_line(left: Mapping, right: Mapping) -> bool:
+    try:
+        return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+
+
 def trial_accounting(record: Mapping, source: str = "unknown") -> dict[str, Any]:
     """Ledger lines are billable units, not a second copy of runner totals."""
     resources = _mapping(record.get("resources"))
@@ -106,11 +220,14 @@ def trial_accounting(record: Mapping, source: str = "unknown") -> dict[str, Any]
     if isinstance(ledger, list):
         for item in ledger:
             line = _mapping(item)
-            charge_id = _tag(line.get("charge_id"))
+            charge_id = _verified_tag(line.get("charge_id"))
             if charge_id is None:
                 invalid_line = True
                 continue
-            if charge_id in lines and lines[charge_id] != line:
+            if _number(line.get("cost_usd")) is None:
+                invalid_line = True
+                conflicting.add(charge_id)
+            if charge_id in lines and not _same_charge_line(lines[charge_id], line):
                 conflicting.add(charge_id)
             lines[charge_id] = line
 
@@ -155,8 +272,22 @@ def trial_accounting(record: Mapping, source: str = "unknown") -> dict[str, Any]
         ledger_complete = math.isclose(ledger_subtotal, runner_total, rel_tol=1e-9, abs_tol=1e-12)
 
     paid_possible = source != "double" or budget.get("enabled") is True
+    retries = _count(results.get("retries"))
+    not_executed = _not_executed(record)
+    execution = _mapping(record.get("execution"))
+    proven_no_charge = (
+        execution.get("status") == "not_run_budget" and _number(budget.get("spent_usd")) == 0
+        and record.get("run_id") is None
+        and all(value is None or isinstance(value, list) and not value
+                for value in (execution.get("tool_calls"), events))
+        and (results.get("retries") is None or retries == 0)
+        and (resources.get("cost_usd") is None or _number(resources.get("cost_usd")) == 0)
+        and not invalid_line and not lines and runner_total == 0
+    )
     if ledger_complete:
         total = ledger_subtotal
+    elif proven_no_charge:
+        total = 0.0
     elif ledger is None and not paid_possible and runner_total is not None:
         total = runner_total
     else:
@@ -179,7 +310,6 @@ def trial_accounting(record: Mapping, source: str = "unknown") -> dict[str, Any]
                 "recorded_charge_statuses": statuses,
             }
         )
-    retries = _count(results.get("retries"))
     return {
         "cost_usd": total,
         "recorded_cost_usd": max(ledger_subtotal, runner_total or 0.0),
@@ -191,7 +321,7 @@ def trial_accounting(record: Mapping, source: str = "unknown") -> dict[str, Any]
         "cost_by_kind_usd": costs_by_kind,
         "recorded_role_count": len(roles),
         "recorded_charge_count": len(lines),
-        "recorded_attempt_count": max(1 + (retries or 0), len(attempts)),
+        "recorded_attempt_count": 0 if not_executed else max(1 + (retries or 0), len(attempts)),
         "recorded_retries": retries,
         "attempts_with_recorded_charges": attempt_rows,
     }
@@ -225,6 +355,37 @@ def _stratum(conditions: Mapping, budget: Mapping, plan: Mapping) -> tuple[str, 
     )
 
 
+def _cache_evidence(conditions: Mapping, cache: str) -> str:
+    if cache not in _STRATUM_VALUES[0]:
+        return "unknown"
+    marker = conditions.get("cache_evidence")
+    if marker is None:
+        # Direct metric callers may supply legacy flags rather than the
+        # evaluator's provenance marker. One flag alone is not attestation.
+        if conditions.get("cache") in ("cold", "warm"):
+            return "observed"
+        cold, warm = conditions.get("cold_start"), conditions.get("warm_cache")
+        return "observed" if (cold is True and warm is False or cold is False and warm is True) else "unknown"
+    return marker if marker in ("observed", "inferred_plan") else "unknown"
+
+
+def _task_version_evidence(reproducibility: Mapping) -> str:
+    if _verified_tag(reproducibility.get("task_version")) is None:
+        return "unknown"
+    marker = reproducibility.get("task_version_evidence", "observed")
+    return marker if marker in ("observed", "inferred_suite") else "unknown"
+
+
+def _framework_pin(conditions: Mapping, reproducibility: Mapping) -> str | None:
+    pins = [
+        source["framework_version"] for source in (conditions, reproducibility)
+        if "framework_version" in source
+    ]
+    if not pins or any(_verified_tag(pin) is None or pin != pins[0] for pin in pins):
+        return None
+    return pins[0]
+
+
 @dataclass(frozen=True)
 class _Trial:
     outcome: dict[str, Any]
@@ -234,6 +395,7 @@ class _Trial:
     pair_set: str | int | None
     data_hash: str | None
     evidence_hash: str | None
+    base_config: str | None
 
 
 def _trial(record: Any, grades: Mapping, plan: Mapping) -> _Trial:
@@ -256,6 +418,7 @@ def _trial(record: Any, grades: Mapping, plan: Mapping) -> _Trial:
     stratum = _stratum(conditions, budget, plan)
     version = _mapping(_mapping(plan.get("configurations")).get(config))
     completed = record.get("is_complete") is True
+    execution_mode = _execution_mode(record)
     infrastructure_failure = grade.get("infrastructure_failure") is True
     qualified = (
         completed
@@ -263,10 +426,12 @@ def _trial(record: Any, grades: Mapping, plan: Mapping) -> _Trial:
         and runtime_may_complete
         and outcome in _SEMANTIC_OUTCOMES
         and not infrastructure_failure
+        and not _not_executed(record)
         and not any(_count(safety.get(name)) for name in _SAFETY)
     )
-    runner_elapsed = _number(_mapping(record.get("timestamps")).get("duration_s"))
-    end_to_end_elapsed = _number(resources.get("end_to_end_seconds"))
+    timing = trial_timing(record)
+    runner_elapsed = timing["runner_elapsed_s"]
+    end_to_end_elapsed = timing["end_to_end_s"]
     elapsed_source = (
         "observer_end_to_end"
         if end_to_end_elapsed is not None
@@ -277,12 +442,14 @@ def _trial(record: Any, grades: Mapping, plan: Mapping) -> _Trial:
         "task_id": task_id,
         "task_category": _tag(record.get("task_category")),
         "config": config,
+        "execution_mode": execution_mode,
         "repetition_index": _count(reproducibility.get("repetition_index")),
-        "framework_version": _tag(reproducibility.get("framework_version"))
-        or _tag(conditions.get("framework_version")),
-        "declared_framework_version": _tag(version.get("framework_version")),
-        "task_version": _tag(reproducibility.get("task_version")),
+        "framework_version": _framework_pin(conditions, reproducibility),
+        "declared_framework_version": _verified_tag(version.get("framework_version")),
+        "task_version": _verified_tag(reproducibility.get("task_version")),
+        "task_version_evidence": _task_version_evidence(reproducibility),
         **dict(zip(_STRATUM_FIELDS, stratum)),
+        "cache_evidence": _cache_evidence(conditions, stratum[0]),
         "record_closed": completed,
         "graded": bool(grade),
         "runtime_status": runtime_status,
@@ -294,6 +461,9 @@ def _trial(record: Any, grades: Mapping, plan: Mapping) -> _Trial:
         "elapsed_source": elapsed_source,
         "end_to_end_seconds": end_to_end_elapsed,
         "runner_window_seconds": runner_elapsed,
+        "reported_runner_window_seconds": timing["reported_duration_s"],
+        "reported_end_to_end_seconds": timing["reported_end_to_end_s"],
+        "timing_reasons": timing["timing_reasons"],
         "human_intervention_count": _count(resources.get("human_intervention_count")),
         "human_active_minutes": _number(resources.get("human_active_minutes")),
         "safety": {name: _count(safety.get(name)) for name in _SAFETY},
@@ -304,14 +474,11 @@ def _trial(record: Any, grades: Mapping, plan: Mapping) -> _Trial:
         stratum,
         conditions,
         _mapping(conditions.get("limits")),
-        _tag(reproducibility.get("experiment_id"))
-        or _count(reproducibility.get("interleave_seed")),
-        _tag(_mapping(record.get("initial_state")).get("initial_data_hash")),
-        (
-            evidence_hash
-            if isinstance(evidence_hash, str) and _SHA256.fullmatch(evidence_hash)
-            else None
-        ),
+        _verified_tag(reproducibility["experiment_id"]) if "experiment_id" in reproducibility
+        else _count(reproducibility.get("interleave_seed")),
+        _digest(_mapping(record.get("initial_state")).get("initial_data_hash")),
+        _digest(evidence_hash),
+        _verified_tag(record.get("config")),
     )
 
 
@@ -336,7 +503,15 @@ def _reproducibility(trials: list[_Trial]) -> dict[str, Any]:
         repeated_groups += 1
         outcomes = {(x.outcome["outcome"], x.outcome["qualified"]) for x in group}
         outcome_groups_matching += len(outcomes) == 1
-        if any(x.evidence_hash is None for x in group):
+        if any(
+            x.evidence_hash is None or x.data_hash is None or x.pair_set is None
+            or x.outcome["task_version_evidence"] != "observed"
+            or x.outcome["cache_evidence"] != "observed"
+            for x in group
+        ):
+            continue
+        signatures = [_controlled_signature(x) for x in group]
+        if signatures[0] is None or any(signature != signatures[0] for signature in signatures):
             continue
         evidence_groups_comparable += 1
         evidence_groups_matching += (
@@ -367,6 +542,9 @@ def _summary(trials: list[_Trial]) -> dict[str, Any]:
         "graded_count": sum(row["graded"] for row in rows),
         "qualified_count": qualified,
         "qualified_completion_rate": qualified / n if n else None,
+        "execution_mode_counts": dict(sorted(Counter(row["execution_mode"] for row in rows).items())),
+        "not_run_budget_count": sum(row["runtime_status"] == "not_run_budget" for row in rows),
+        "cache_evidence_counts": dict(sorted(Counter(row["cache_evidence"] for row in rows).items())),
         "outcome_counts": dict(sorted(Counter(row["outcome"] for row in rows).items())),
         "runtime_status_counts": dict(
             sorted(Counter(row["runtime_status"] for row in rows).items())
@@ -472,6 +650,7 @@ def _difference(
 def _usable_limits(limits: Mapping) -> bool:
     return (
         bool(limits)
+        and set(limits) <= {"time_s", "tokens", "cost_usd", "steps"}
         and all(value is None or _number(value) is not None for value in limits.values())
         and any(
             _number(limits.get(key)) is not None
@@ -481,8 +660,42 @@ def _usable_limits(limits: Mapping) -> bool:
 
 
 def _equal_control(left: _Trial, right: _Trial, name: str) -> bool:
-    a, b = left.controls.get(name), right.controls.get(name)
-    return a is not None and a != "" and type(a) is type(b) and a == b
+    a, b = _control_value(left, name), _control_value(right, name)
+    return a is not None and b is not None and a == b
+
+
+def _control_value(trial: _Trial, name: str) -> str | None:
+    value = trial.controls.get(name)
+    if name in {"permissions_sha256", "assets_sha256"}:
+        return _digest(value)
+    # Reasoning or search can legitimately be set to "none". That is distinct
+    # from an unobserved model/provider/hardware identity.
+    return _verified_tag(value, allow_none=name in {"reasoning", "search_policy"})
+
+
+def _feature_signature(trial: _Trial, exclude: str | None = None) -> tuple[bool, ...] | None:
+    features = _mapping(trial.controls.get("features"))
+    if set(features) != set(_FEATURES) or any(type(features[name]) is not bool for name in _FEATURES):
+        return None
+    return tuple(features[name] for name in _FEATURES if name != exclude)
+
+
+def _controlled_signature(trial: _Trial, exclude_feature: str | None = None) -> tuple | None:
+    controls = tuple(_control_value(trial, name) for name in (*_MATCHED_CONTROLS, *_MODEL_CONTROLS))
+    features = _feature_signature(trial, exclude_feature)
+    row = trial.outcome
+    if (
+        any(value is None for value in controls) or features is None or not _usable_limits(trial.limits)
+        or trial.base_config is None or row["framework_version"] is None
+        or row["execution_mode"] not in {"scripted", "live"}
+        or row["runtime_status"] == "not_run_budget"
+        or trial.controls.get("conditions_not_matched")
+    ):
+        return None
+    return (
+        trial.base_config, row["framework_version"], row["execution_mode"], controls, features,
+        tuple(sorted(trial.limits.items())),
+    )
 
 
 def _match_reasons(
@@ -491,6 +704,7 @@ def _match_reasons(
     kind: str,
     feature: str | None,
     stratum: tuple[str, ...],
+    plan: Mapping,
 ) -> set[str]:
     reasons: set[str] = set()
     if not paired or any(row["pair_status"] != "paired" for row in rows):
@@ -499,6 +713,13 @@ def _match_reasons(
         reasons.add("unverified_stratum")
     for left, right in paired:
         a, b = left.outcome, right.outcome
+        if (
+            a["execution_mode"] not in {"scripted", "live"} or b["execution_mode"] != a["execution_mode"]
+            or a["runtime_status"] == "not_run_budget" or b["runtime_status"] == "not_run_budget"
+        ):
+            reasons.add("unverified_execution_mode")
+        if a["cache_evidence"] != "observed" or b["cache_evidence"] != "observed":
+            reasons.add("unverified_cache_conditions")
         if not a["graded"] or not b["graded"]:
             reasons.add("missing_grades")
         if not a["record_closed"] or not b["record_closed"]:
@@ -509,6 +730,8 @@ def _match_reasons(
             reasons.add("unmatched_initial_data")
         if not a["task_version"] or a["task_version"] != b["task_version"]:
             reasons.add("unmatched_task_version")
+        if a["task_version_evidence"] != "observed" or b["task_version_evidence"] != "observed":
+            reasons.add("unverified_task_version")
         for row in (a, b):
             if not row["framework_version"] or (
                 row["declared_framework_version"]
@@ -521,25 +744,36 @@ def _match_reasons(
             reasons.add("runner_reported_unmatched_conditions")
         if not all(_equal_control(left, right, field) for field in _MATCHED_CONTROLS):
             reasons.add("unmatched_operating_conditions")
+            if any(_control_value(trial, field) is None for trial in (left, right) for field in _MATCHED_CONTROLS):
+                reasons.add("unverified_operating_conditions")
+        if any(_control_value(trial, field) is None for trial in (left, right) for field in _MODEL_CONTROLS):
+            reasons.add("unverified_model_conditions")
         if kind in {"same_model", "ablation"} and not all(
             _equal_control(left, right, field) for field in _MODEL_CONTROLS
         ):
             reasons.add("unmatched_model_conditions")
-        if kind == "ablation":
-            a_features = _mapping(left.controls.get("features"))
-            b_features = _mapping(right.controls.get("features"))
-            if (
-                any(
-                    type(a_features.get(name)) is not bool or type(b_features.get(name)) is not bool
-                    for name in _FEATURES
-                )
-                or set(a_features) != set(b_features)
-                or {key for key in a_features if a_features[key] != b_features[key]} != {feature}
-            ):
-                reasons.add("ablation_changes_unisolated")
     for side in range(2):
         if len({pair[side].outcome["framework_version"] for pair in paired}) > 1:
             reasons.add("mixed_framework_versions")
+    if kind == "ablation" and paired:
+        all_trials = [trial for pair in paired for trial in pair]
+        signatures = [_controlled_signature(trial, feature) for trial in all_trials]
+        if signatures[0] is None or any(signature != signatures[0] for signature in signatures):
+            reasons.add("ablation_changes_unisolated")
+        observed_directions = [_observed_feature([pair[side] for pair in paired], feature) for side in range(2)]
+        if None in observed_directions or observed_directions[0] == observed_directions[1]:
+            reasons.add("ablation_feature_direction_unverified")
+            reasons.add("ablation_changes_unisolated")
+        for trial in all_trials:
+            declared = _mapping(_mapping(plan.get("configurations")).get(trial.outcome["config"]))
+            if (
+                ("features" in declared and trial.controls.get("features") != declared["features"])
+                or ("base_config" in declared and trial.base_config != declared["base_config"])
+                or ("limits" in declared and trial.limits != declared["limits"])
+                or any(_control_value(trial, name) != declared[name]
+                       for name in (*_MATCHED_CONTROLS, *_MODEL_CONTROLS) if name in declared)
+            ):
+                reasons.add("ablation_changes_unisolated")
     return reasons
 
 
@@ -575,6 +809,8 @@ def _same_quality(
     clocks = {trial.outcome["elapsed_source"] for pair in paired for trial in pair}
     if len(clocks) != 1:
         time_reasons.add("inconsistent_latency_clocks")
+    if any(trial.outcome["timing_reasons"] for pair in paired for trial in pair):
+        time_reasons.add("inconsistent_timing_evidence")
     if status == "confirmation" and clocks != {"observer_end_to_end"}:
         time_reasons.add("end_to_end_latency_unverified")
     claims = (not cost_reasons, not time_reasons)
@@ -691,7 +927,7 @@ def _comparison(
             }
         )
     side_summaries = (_summary(sides[0]), _summary(sides[1]))
-    settings_reason = _match_reasons(paired, pair_rows, kind, feature, stratum)
+    settings_reason = _match_reasons(paired, pair_rows, kind, feature, stratum, plan)
     if not isinstance(task_ids, list) or not repetitions:
         settings_reason.add("undeclared_task_or_repetition_set")
     quality = _difference(paired, "qualified", settings)
@@ -782,7 +1018,8 @@ def build_report(
         key
         for key in strata
         if all(
-            requested == "unknown" or requested == actual for requested, actual in zip(planned, key)
+            requested == "unknown" or requested == actual or (field == "cache" and actual == "unknown")
+            for field, requested, actual in zip(_STRATUM_FIELDS, planned, key)
         )
     } or {planned}
     comparisons = [

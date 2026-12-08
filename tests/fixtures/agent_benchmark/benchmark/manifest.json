@@ -1,6 +1,6 @@
 {
   "task_set": "issue9-offline-fixtures",
-  "version": "demo-v3",
+  "version": "demo-v4",
   "schema_version": 1,
   "tasks": [
     {
@@ -46,7 +46,7 @@
   ],
   "fixtures": {
     "demo-evidence": {
-      "aggregate_sha256": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "aggregate_sha256": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "factor-evidence": {
       "aggregate_sha256": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"

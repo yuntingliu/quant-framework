@@ -43,8 +43,15 @@ def evaluate_records(
         raise ValueError("Public regression snapshots support redistributable development tasks only")
     if formal and plan["thresholds"]["minimum_human_score"] <= 0:
         raise ValueError("A confirmation design requires a positive human-review threshold")
+    if observations is not None and not isinstance(observations, Mapping):
+        raise ValueError("Observations must map trial IDs to observation objects")
+    if reviews is not None and not isinstance(reviews, Mapping):
+        raise ValueError("Reviews must map trial IDs to arrays of review objects")
     observations = observations or {}
     reviews = reviews or {}
+    if any(not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows)
+           for rows in reviews.values()):
+        raise ValueError("Each trial review must be an array of review objects")
     schedule = [
         (task_id, variant, repetition)
         for repetition in range(plan["repetitions"])
@@ -77,6 +84,13 @@ def evaluate_records(
             frozen.task, record, reference=frozen.reference, reviews=reviews.get(trial_id, ()),
             minimum_human_score=plan["thresholds"]["minimum_human_score"] if formal else None,
         )
+        if (record.get("execution_mode") == "bookkeeping_only"
+                or record.get("execution", {}).get("status") == "not_run_budget"):
+            grade["checks"].append({
+                "id": "protocol:execution-evidence", "domain": "policy", "blocking": True,
+                "status": "failed",
+            })
+            grade["qualified"] = False
         if formal:
             matched = not record["conditions"].get("conditions_not_matched")
             grade["checks"].append({

@@ -16,6 +16,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 _DEMO = _ROOT / "benchmark" / "evaluation"
 _SUITE = _ROOT / "tests" / "fixtures" / "agent_benchmark"
 _ISSUE8_EXPORT = _ROOT / "tests" / "fixtures" / "issue8_contract" / "trial_record_5683d27.json"
+_ISSUE8_LATEST_EXPORT = _ROOT / "tests" / "fixtures" / "issue8_contract" / "trial_record_7d7d67a.json"
 
 
 def test_issue8_record_shape_is_accepted_and_missing_fields_are_rejected():
@@ -79,10 +80,38 @@ def test_pinned_issue8_serializer_export_is_shape_only(capsys):
     assert "scoring compatibility was not checked" in capsys.readouterr().out
 
 
+def test_current_pinned_issue8_serializer_export_includes_execution_mode(capsys):
+    # Constructed by calling the actual TrialRecord.to_dict() from PR #39
+    # commit 7d7d67a550501fad5937f4a337bdeea28c036ff1, using only the isolated
+    # Config/Status/TrialRecord classes and fixed synthetic identifiers.
+    # No runner, adapter, or provider was instantiated.
+    record = read_json(_ISSUE8_LATEST_EXPORT)
+    summary = validate_trial_record_shape(record)
+    assert summary["execution_mode"] == "bookkeeping_only"
+    args = ["--suite-root", str(_SUITE), "--records", str(_ISSUE8_LATEST_EXPORT)]
+    assert main(args) == 2
+    assert "outside the frozen development suite" in capsys.readouterr().err
+    assert main([*args, "--shape-only"]) == 0
+
+
+def test_current_issue8_budget_unscheduled_status_is_recognized(tmp_path):
+    record = read_json(_DEMO / "demo_records.json")[0]
+    record["execution_mode"] = "live"
+    record["execution"]["status"] = "not_run_budget"
+    record["reproducibility"]["task_version"] = None
+    path = tmp_path / "record.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert main(["--suite-root", str(_SUITE), "--records", str(path)]) == 0
+    record["execution_mode"] = "unknown-mode"
+    with pytest.raises(ValueError, match="execution_mode"):
+        validate_trial_record_shape(record)
+
+
 @pytest.mark.parametrize(("field", "value", "error"), [
     ("task_id", "not-in-suite", "outside the frozen development suite"),
     ("task_category", "not-a-category", "task category differs"),
     ("config", "X", "base configuration"),
+    ("adapter_type", "conexus", "adapter_type differs"),
     ("execution.status", "banana", "unknown execution.status"),
     ("reproducibility.repetition_index", -1, "repetition_index"),
     ("reproducibility.repetition_count", 0, "repetition_count"),

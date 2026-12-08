@@ -16,9 +16,12 @@ from jsonschema.exceptions import SchemaError, UnknownType
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-EVALUATOR_VERSION = "1.1.0"
+EVALUATOR_VERSION = "1.3.0"
 PUBLIC_TASK_SET = "alphalab-financial-agent-benchmark"
 SYNTHETIC_TASK_SET = "issue9-offline-fixtures"
+CONFIG_ADAPTERS = {"A": "opencode", "B": "opencode", "C": "conexus", "D": "conexus"}
+TRIAL_EXECUTION_MODES = {"bookkeeping_only", "scripted", "live"}
+LEGACY_EXECUTION_MODE = "legacy_unknown"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
 _CONTROL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+/@:#-]{0,127}\Z")
 _SHA256 = re.compile(r"[a-f0-9]{64}\Z")
@@ -27,11 +30,27 @@ _PINS = {
     "framework_version", "model_id", "provider", "reasoning", "hardware",
     "permissions_sha256", "assets_sha256", "search_policy",
 }
+_UNVERIFIED_PINS = {
+    "unknown", "redacted", "unverified", "missing", "placeholder", "stub", "not-recorded",
+    "not_recorded", "not-available", "not_available", "not-applicable", "not_applicable",
+    "n/a", "n.a.", "na", "null", "unset", "undefined", "tbd",
+}
 
 
 def sha256_json(value: Any) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _same_json(left: Any, right: Any) -> bool:
+    """JSON structure equality without Python's bool/int or int/float coercion."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_json(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_json(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def _unique_keys(entries: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -180,7 +199,7 @@ def normalize_plan(document: dict) -> dict:
         basic = {"base_config", "features", "limits"}
         required_config = basic | _PINS if formal else basic
         _keys(config, allowed=basic | _PINS, required=required_config, name="configuration")
-        if config["base_config"] not in ("A", "B", "C", "D"):
+        if config["base_config"] not in tuple(CONFIG_ADAPTERS):
             raise ValueError("Invalid Issue #8 base_config")
         features = _object(config["features"], "features")
         _keys(features, allowed=_FEATURES, required=_FEATURES, name="features")
@@ -201,6 +220,11 @@ def normalize_plan(document: dict) -> dict:
             else:
                 if not isinstance(config[key], str) or not _CONTROL_ID.fullmatch(config[key]):
                     raise ValueError(f"Invalid {key}")
+                if formal and (
+                    config[key].casefold() in _UNVERIFIED_PINS
+                    or (config[key].casefold() == "none" and key not in {"reasoning", "search_policy"})
+                ):
+                    raise ValueError(f"Confirmation requires an observed-value pin for {key}, not a placeholder")
 
     comparisons = plan["comparisons"]
     if not isinstance(comparisons, list):
@@ -226,6 +250,10 @@ def normalize_plan(document: dict) -> dict:
             }
             if comparison.get("feature") not in _FEATURES or changed != {comparison["feature"]}:
                 raise ValueError("An ablation must change exactly its declared feature switch")
+            fixed = [{key: value for key, value in configurations[side].items() if key != "features"}
+                     for side in (left, right)]
+            if not _same_json(*fixed):
+                raise ValueError("An ablation must keep its base configuration, limits, and control pins fixed")
         elif "feature" in comparison:
             raise ValueError("Only an ablation declares a feature")
 
@@ -237,6 +265,8 @@ def normalize_plan(document: dict) -> dict:
     _keys(thresholds, allowed=frozen_thresholds, required=frozen_thresholds, name="thresholds")
     for name in ("quality_floor", "equivalence_margin", "minimum_human_score"):
         _range(thresholds[name], name, 0, 1)
+    if formal and thresholds["minimum_human_score"] <= 0:
+        raise ValueError("A confirmation design requires a positive human-review threshold")
     _range(thresholds["confidence"], "confidence", 0.5, 0.9999)
     _integer(thresholds["bootstrap_samples"], "bootstrap_samples", 100, 100_000)
     return json.loads(json.dumps(plan, allow_nan=False))
@@ -397,6 +427,6 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
 def verify_protocol(lock: dict, root: Path) -> dict[str, FrozenTask]:
     """Require the sealed protocol and all frozen files to match exactly."""
     rebuilt, tasks = freeze_protocol(_object(lock, "lock").get("plan"), root)
-    if rebuilt != lock:
+    if not _same_json(rebuilt, lock):
         raise ValueError("Protocol lock or frozen input changed")
     return tasks

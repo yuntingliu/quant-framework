@@ -2,8 +2,8 @@
   "fixture": "demo-evidence",
   "files": {
     "evidence.json": {
-      "sha256": "b9ca9afbe42717ae005bfe9cf21c6ac6b5fd5e8690e4cef9a9d86f740fcfbddb",
-      "bytes": 865
+      "sha256": "1e81c1570a24972d0cdcc1a1578c8698f81d386201e5edd91aac86448ba90533",
+      "bytes": 901
     }
   }
 }

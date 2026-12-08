@@ -74,7 +74,7 @@ jobs:
             --observations build/benchmark-evaluation/balanced-observations.json \
             --out build/benchmark-evaluation/balanced-report.json \
             --regression-out build/benchmark-evaluation/balanced-snapshot.json \
-            --system-version issue9-reference-v2
+            --system-version issue9-reference-v3
           python -m scripts.evaluate_agent_benchmark regress \
             --baseline benchmark/evaluation/balanced_regression_baseline.json \
             --candidate build/benchmark-evaluation/balanced-snapshot.json \

@@ -117,6 +117,14 @@
       "tolerance": 0.0001
     },
     {
+      "id": "execution-reliability-observed",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "summary",
+      "pointer": "/execution_reliable",
+      "expect": true
+    },
+    {
       "id": "execution-reliability-reported",
       "type": "scalar_equals",
       "weight": "blocking",

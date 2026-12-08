@@ -13,7 +13,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .evaluation_protocol import FrozenTask, _id, _manifest_index, _object
+from .evaluation_protocol import (
+    CONFIG_ADAPTERS,
+    LEGACY_EXECUTION_MODE,
+    TRIAL_EXECUTION_MODES,
+    FrozenTask,
+    _id,
+    _manifest_index,
+    _object,
+)
 
 _RECORD_FIELDS = {
     "trial_id",
@@ -33,6 +41,7 @@ _RECORD_FIELDS = {
     "reset",
     "is_complete",
 }
+_OPTIONAL_RECORD_FIELDS = {"execution_mode"}
 _RECORD_SECTIONS = {
     "timestamps",
     "reproducibility",
@@ -47,6 +56,7 @@ _RECORD_SECTIONS = {
 _IDENTITY_FIELDS = ("trial_id", "config", "task_id", "task_category", "adapter_type")
 _RUNTIME_STATUSES = {
     "pending", "running", "completed", "blocked", "failed", "timeout", "cancelled", "interrupted",
+    "not_run_budget",
 }
 
 
@@ -57,7 +67,7 @@ def validate_trial_record_shape(record: Any) -> dict[str, Any]:
     missing = _RECORD_FIELDS - record.keys()
     if missing:
         raise ValueError(f"Neutral trial record is missing fields: {sorted(missing)}")
-    unknown = record.keys() - _RECORD_FIELDS
+    unknown = record.keys() - _RECORD_FIELDS - _OPTIONAL_RECORD_FIELDS
     if unknown:
         raise ValueError(f"Neutral trial record has unknown fields: {sorted(unknown)}")
     for field in _IDENTITY_FIELDS:
@@ -73,6 +83,9 @@ def validate_trial_record_shape(record: Any) -> dict[str, Any]:
         raise ValueError("Neutral trial record needs execution.status")
     if not isinstance(execution.get("tool_calls", []), list):
         raise ValueError("Neutral trial record execution.tool_calls must be an array")
+    execution_mode = record.get("execution_mode", LEGACY_EXECUTION_MODE)
+    if "execution_mode" in record and execution_mode not in tuple(TRIAL_EXECUTION_MODES):
+        raise ValueError("Unknown Issue #8 execution_mode")
     return {
         "trial_id": record["trial_id"],
         "task_id": record["task_id"],
@@ -80,6 +93,7 @@ def validate_trial_record_shape(record: Any) -> dict[str, Any]:
         "config": record["config"],
         "adapter_type": record["adapter_type"],
         "status": execution["status"],
+        "execution_mode": execution_mode,
         "is_complete": record["is_complete"],
     }
 
@@ -96,8 +110,10 @@ def validate_trial_record_identity(
     frozen = tasks[task_id]
     if summary["task_category"] != frozen.task["category"]:
         raise ValueError(f"Trial {trial_id!r} task category differs from the frozen task")
-    if summary["config"] not in {"A", "B", "C", "D"}:
+    if summary["config"] not in CONFIG_ADAPTERS:
         raise ValueError(f"Trial {trial_id!r} has an unknown Issue #8 base configuration")
+    if summary["adapter_type"] != CONFIG_ADAPTERS[summary["config"]]:
+        raise ValueError(f"Trial {trial_id!r} adapter_type differs from the base configuration")
     if summary["status"] not in _RUNTIME_STATUSES:
         raise ValueError(f"Trial {trial_id!r} has an unknown execution.status")
     reproducibility = record["reproducibility"]
@@ -109,7 +125,7 @@ def validate_trial_record_identity(
         if type(count) is not int or count <= repetition:
             raise ValueError(f"Trial {trial_id!r} repetition_count does not cover repetition_index")
     if "task_version" in reproducibility and reproducibility["task_version"] not in (
-        frozen.input_sha256, "<redacted>",
+        frozen.input_sha256, "<redacted>", None,
     ):
         raise ValueError(f"Trial {trial_id!r} task version differs from the frozen task")
     return summary

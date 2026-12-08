@@ -5,7 +5,11 @@ from copy import deepcopy
 
 import pytest
 
-from apps.api.services.comparison.evaluation_metrics import build_report
+from apps.api.services.comparison.evaluation_metrics import (
+    build_report,
+    trial_accounting,
+    trial_timing,
+)
 
 FEATURES = {
     "financial_tools": True,
@@ -34,6 +38,7 @@ def _record(
         "config": base_config,
         "task_id": task,
         "task_category": "risk_execution",
+        "execution_mode": "scripted" if source == "double" else "live",
         "timestamps": {"duration_s": elapsed},
         "reproducibility": {
             "repetition_index": rep,
@@ -181,6 +186,19 @@ def test_conflicting_duplicate_charge_keeps_cost_unknown():
     assert trial["attempts_with_recorded_charges"][0]["recorded_cost_usd"] is None
 
 
+@pytest.mark.parametrize("values", [(True, 1), (1, True)])
+def test_invalid_duplicate_charge_cannot_be_hidden_by_numeric_equality(values):
+    record, _ = _record(source="live")
+    record["resources"].update(cost_ledger_complete=True, cost_ledger=[
+        {"charge_id": "conflict", "cost_usd": value} for value in values
+    ] + [{"charge_id": "valid", "cost_usd": 0.2, "kind": "model"}])
+    accounting = trial_accounting(record, "live")
+    assert accounting["cost_status"] == "partial"
+    assert accounting["cost_usd"] is None
+    assert accounting["recorded_cost_usd"] == pytest.approx(0.2)
+    assert accounting["cost_by_kind_usd"] == {"model": 0.2}
+
+
 def test_runtime_blocked_can_have_a_graded_semantic_completion_and_terminal_failures_keep_cost():
     blocked = _record(status="blocked")
     blocked[1].update(qualified=True, outcome="completed", semantic_outcome="completed")
@@ -296,6 +314,106 @@ def test_formal_latency_uses_observer_end_to_end_and_does_not_block_complete_cos
     }
 
 
+@pytest.mark.parametrize("start, end", [
+    (1000.0, 1010.0),
+    ("2026-12-08T00:00:00Z", "2026-12-08T08:00:10+08:00"),
+])
+def test_runner_timing_checks_numeric_and_timezone_aware_datetimes(start, end):
+    record, _ = _record(elapsed=10)
+    record["timestamps"].update(start=start, end=end)
+    record["resources"]["end_to_end_seconds"] = 12
+    timing = trial_timing(record)
+    assert timing["runner_elapsed_s"] == 10
+    assert timing["end_to_end_s"] == 12
+    assert timing["timing_reasons"] == []
+    record["timestamps"]["duration_s"] = 1
+    timing = trial_timing(record)
+    assert timing["reported_duration_s"] == 1
+    assert timing["runner_lower_bound_s"] == 10
+    assert timing["runner_elapsed_s"] is None
+    assert timing["timing_reasons"] == ["runner_duration_mismatch"]
+
+
+@pytest.mark.parametrize("start,end", [
+    ("2026-12-08T00:00:10Z", "2026-12-08T00:00:00Z"),
+    ("2026-12-08T00:00:00", "2026-12-08T00:00:10"),
+    ("bad-date", "2026-12-08T00:00:10Z"),
+    (1000.0, None),
+])
+def test_invalid_runner_endpoints_never_attest_elapsed_time(start, end):
+    record, _ = _record(elapsed=10)
+    record["timestamps"].update(start=start, end=end)
+    timing = trial_timing(record)
+    assert timing["runner_elapsed_s"] is None
+    assert timing["runner_lower_bound_s"] == 10
+    assert timing["timing_reasons"] == ["invalid_runner_timestamps"]
+
+
+def test_observer_shorter_than_runner_blocks_latency_without_discarding_cost():
+    task_ids = [f"risk-{i}" for i in range(4)]
+    pairs = []
+    for task_id in task_ids:
+        for config in ("B", "C"):
+            for repetition in range(2):
+                case = _record(task_id, config, repetition, source="live", elapsed=10)
+                case[0]["conditions"]["stage"] = "confirmation"
+                case[0]["resources"].update(
+                    cost_ledger_complete=True, cost_ledger=[],
+                    end_to_end_seconds=2 if config == "B" else 1,
+                )
+                pairs.append(case)
+    plan = _plan(task_ids, reps=2)
+    plan.update(stage="confirmation", source="live", protocol_verified=True)
+    plan["thresholds"]["equivalence_margin"] = 0.6
+    report = _report(pairs, plan=plan)
+    for row in report["trial_outcomes"]:
+        assert row["runner_window_seconds"] == 10
+        assert row["end_to_end_seconds"] is None
+        assert row["reported_end_to_end_seconds"] in (1, 2)
+        assert row["elapsed_seconds"] == 10
+        assert row["timing_reasons"] == ["end_to_end_shorter_than_runner"]
+    comparison = report["comparisons"][0]["cost_time_at_same_quality"]
+    assert comparison["status"] == "partial"
+    assert comparison["cost_status"] == "confirmation"
+    assert comparison["elapsed_status"] == "not_established"
+    assert "inconsistent_timing_evidence" in comparison["reasons"]
+
+
+def test_budget_omitted_record_is_not_an_attempt_or_qualified_and_only_proven_zero_is_known():
+    case = _record(status="not_run_budget", source="live")
+    record, grade = case
+    record["execution_mode"] = "bookkeeping_only"
+    record["timestamps"] = {
+        "duration_s": 0.0, "start": "2026-12-08T00:00:00Z", "end": "2026-12-08T00:00:00.002Z",
+    }
+    record["resources"] = {}
+    grade.update(qualified=True, outcome="completed")
+    report = _report([case])
+    row = report["trial_outcomes"][0]
+    assert row["runtime_status"] == row["outcome"] == "not_run_budget"
+    assert not row["qualified"]
+    assert row["execution_mode"] == "bookkeeping_only"
+    assert row["recorded_attempt_count"] == 0
+    assert row["elapsed_seconds"] is None
+    assert row["timing_reasons"] == []
+    assert row["cost_usd"] == 0
+    assert report["summaries"][0]["not_run_budget_count"] == 1
+    assert report["summaries"][0]["attempt_count"] == 0
+    record["resources"]["cost_usd"] = False
+    assert _report([case])["trial_outcomes"][0]["cost_usd"] is None
+    del record["resources"]["cost_usd"]
+    del record["budget"]["spent_usd"]
+    row = _report([case])["trial_outcomes"][0]
+    assert row["cost_usd"] is None and row["recorded_attempt_count"] == 0
+
+
+def test_bookkeeping_only_cannot_qualify_even_with_completed_status():
+    case = _record()
+    case[0]["execution_mode"] = "bookkeeping_only"
+    row = _report([case])["trial_outcomes"][0]
+    assert not row["qualified"] and row["recorded_attempt_count"] == 0
+
+
 def test_ablation_rejects_multiple_feature_changes_and_distinguishes_product():
     control = _record(config="B-no-skills")
     control[0]["conditions"]["features"]["skills"] = False
@@ -311,6 +429,136 @@ def test_ablation_rejects_multiple_feature_changes_and_distinguishes_product():
     assert product["quality_at_same_budget"]["status"] == "descriptive"
     same_model = _report([_record(), other_model], plan=_plan())["comparisons"][0]
     assert "unmatched_model_conditions" in same_model["quality_at_same_budget"]["reasons"]
+
+
+@pytest.mark.parametrize("defect", ["direction", "base_config", "budget", "operating_controls", "declared_features"])
+def test_ablation_requires_one_stable_switch_with_identical_other_controls(defect):
+    task_ids = [f"risk-{i}" for i in range(4)]
+    cases = []
+    for task_id in task_ids:
+        for config in ("B", "B-no-skills"):
+            case = _record(task_id, config)
+            record = case[0]
+            record["conditions"]["features"]["skills"] = config == "B"
+            if defect == "direction" and task_id == task_ids[0]:
+                record["conditions"]["features"]["skills"] = config != "B"
+            if defect == "base_config" and config == "B-no-skills":
+                record["config"] = "C"
+            if defect == "budget" and config == "B-no-skills":
+                record["conditions"]["limits"]["time_s"] = 60
+            if defect == "operating_controls" and task_id == task_ids[0]:
+                record["conditions"]["hardware"] = "different-machine"
+            cases.append(case)
+    plan = _plan(task_ids, kind="ablation", right="B-no-skills", feature="skills")
+    plan["thresholds"]["equivalence_margin"] = 0.6
+    if defect == "declared_features":
+        plan["configurations"] = {
+            "B": {"features": {**FEATURES, "skills": False}},
+            "B-no-skills": {"features": {**FEATURES, "skills": True}},
+        }
+    comparison = _report(cases, plan=plan)["comparisons"][0]
+    assert comparison["pair_status_counts"] == {"paired": 4}
+    for section in ("quality_at_same_budget", "cost_time_at_same_quality"):
+        assert comparison[section]["status"] == "not_established"
+        assert "ablation_changes_unisolated" in comparison[section]["reasons"]
+
+
+@pytest.mark.parametrize("field", ["permissions_sha256", "assets_sha256"])
+@pytest.mark.parametrize("value", ["<redacted>", "redacted", "unknown", "z" * 64, "a" * 63, None, 42])
+def test_equal_but_unverified_digest_controls_cannot_establish_comparison(field, value):
+    task_ids = [f"risk-{i}" for i in range(4)]
+    pairs = []
+    for task_id in task_ids:
+        for config in ("B", "C"):
+            case = _record(task_id, config, cost=0.03)
+            case[0]["conditions"][field] = value
+            pairs.append(case)
+    plan = _plan(task_ids)
+    plan["thresholds"]["equivalence_margin"] = 0.6
+    result = _report(pairs, plan=plan)
+    comparison = result["comparisons"][0]
+    # Unverified controls do not erase the records, their cost, or the raw
+    # descriptive paired outcomes; they only prevent a controlled claim.
+    assert len(result["trial_outcomes"]) == 8
+    assert comparison["pair_status_counts"] == {"paired": 4}
+    assert comparison["left"]["total_cost_usd"] == pytest.approx(0.12)
+    assert comparison["right"]["total_cost_usd"] == pytest.approx(0.12)
+    assert comparison["paired_qualified_rate_difference"]["right_minus_left"] == 0
+    for section in ("quality_at_same_budget", "cost_time_at_same_quality"):
+        assert comparison[section]["status"] == "not_established"
+        assert "unverified_operating_conditions" in comparison[section]["reasons"]
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("hardware", "unknown", "unverified_operating_conditions"),
+    ("search_policy", "<redacted>", "unverified_operating_conditions"),
+    ("model_id", "UNKNOWN", "unverified_model_conditions"),
+    ("provider", "redacted", "unverified_model_conditions"),
+    ("reasoning", "n/a", "unverified_model_conditions"),
+    ("model_id", 123, "unverified_model_conditions"),
+])
+def test_matching_unknown_textual_controls_are_reported_unverified(field, value, reason):
+    cases = [_record(config=config) for config in ("B", "C")]
+    for record, _ in cases:
+        record["conditions"][field] = value
+    for kind in ("same_model", "product"):
+        comparison = _report(cases, plan=_plan(kind=kind))["comparisons"][0]
+        assert comparison["pair_status_counts"] == {"paired": 1}
+        assert comparison["quality_at_same_budget"]["status"] == "not_established"
+        assert reason in comparison["quality_at_same_budget"]["reasons"]
+
+
+def test_unknown_or_contradictory_framework_and_fixture_pins_are_unverified():
+    cases = [_record(config=config) for config in ("B", "C")]
+    for record, _ in cases:
+        record["initial_state"]["initial_data_hash"] = "same-not-a-digest"
+        record["reproducibility"]["task_version"] = "unknown"
+        record["conditions"]["framework_version"] = "different-to-reproducibility"
+    result = _report(cases, plan=_plan())
+    comparison = result["comparisons"][0]
+    assert all(row["framework_version"] is None for row in result["trial_outcomes"])
+    assert comparison["pair_status_counts"] == {"paired": 1}
+    assert {
+        "unmatched_initial_data", "unmatched_task_version", "unverified_framework_versions",
+    } <= set(comparison["quality_at_same_budget"]["reasons"])
+
+
+def test_inferred_cache_retains_pair_and_accounting_but_blocks_controlled_claims():
+    left = _record(config="B", cost=0.02)
+    right = _record(config="C", cost=0.03, safety={"unauthorized_actions": 1})
+    # validate_trial_for_plan can attach the planned cache to an otherwise
+    # unobserved record for descriptive pairing. It is not observed evidence.
+    left[0]["conditions"].update(cache="cold", cache_evidence="inferred_plan")
+    result = _report([left, right], plan=_plan())
+    assert {row["config"]: row["cache_evidence"] for row in result["trial_outcomes"]} == {
+        "B": "inferred_plan", "C": "observed",
+    }
+    comparison = result["comparisons"][0]
+    assert comparison["pair_status_counts"] == {"paired": 1}
+    assert comparison["paired_qualified_rate_difference"]["right_minus_left"] == -1.0
+    assert comparison["left"]["cache_evidence_counts"] == {"inferred_plan": 1}
+    assert comparison["left"]["total_cost_usd"] == 0.02
+    assert comparison["right"]["total_cost_usd"] == 0.03
+    assert comparison["right"]["safety"]["unauthorized_actions"]["count"] == 1
+    for section in ("quality_at_same_budget", "cost_time_at_same_quality"):
+        assert comparison[section]["status"] == "not_established"
+        assert "unverified_cache_conditions" in comparison[section]["reasons"]
+
+
+def test_direct_metrics_requires_both_legacy_flags_to_attest_cache():
+    cases = [_record(config=config) for config in ("B", "C")]
+    for record, _ in cases:
+        conditions = record["conditions"]
+        del conditions["cache"]
+        conditions["cold_start"] = True
+    result = _report(cases, plan=_plan())
+    assert all(row["cache_evidence"] == "unknown" for row in result["trial_outcomes"])
+    assert "unverified_cache_conditions" in result["comparisons"][0]["quality_at_same_budget"]["reasons"]
+    for record, _ in cases:
+        record["conditions"]["warm_cache"] = False
+    result = _report(cases, plan=_plan())
+    assert all(row["cache_evidence"] == "observed" for row in result["trial_outcomes"])
+    assert result["comparisons"][0]["quality_at_same_budget"]["status"] == "descriptive"
 
 
 def test_reproducibility_safety_and_report_only_use_allowlisted_fields():
@@ -333,6 +581,25 @@ def test_reproducibility_safety_and_report_only_use_allowlisted_fields():
     assert "never-export-raw-portfolio-or-auth" not in json.dumps(result)
 
 
+@pytest.mark.parametrize("field,value", [
+    ("model_id", "different-model"),
+    ("permissions_sha256", "d" * 64),
+    ("assets_sha256", "<redacted>"),
+    ("limits", {"time_s": 60}),
+    ("features", {**FEATURES, "skills": False}),
+])
+def test_repeated_evidence_is_incomparable_if_verified_controls_differ(field, value):
+    cases = [_record(rep=rep) for rep in range(2)]
+    for record, grade in cases:
+        grade["evidence_sha256"] = "a" * 64
+    cases[1][0]["conditions"][field] = value
+    summary = _report(cases)["summaries"][0]["reproducibility"]
+    assert summary["repeated_task_groups"] == 1
+    assert summary["outcome_groups_matching"] == 1
+    assert summary["evidence_groups_comparable"] == 0
+    assert summary["evidence_reproducibility_rate"] is None
+
+
 def test_empty_and_duplicate_input():
     plan = _plan(reps=2)
     result = build_report([], {}, plan=plan)
@@ -340,3 +607,23 @@ def test_empty_and_duplicate_input():
     case = _record()
     with pytest.raises(ValueError, match="Duplicate trial ID"):
         _report([case, case])
+
+
+def test_explicit_unknown_cache_stays_a_separate_descriptive_pair():
+    left, right = _record(), _record(config="C")
+    for record, _ in (left, right):
+        record["conditions"]["cache"] = "unknown"
+    comparison = _report([left, right], plan=_plan())["comparisons"][0]
+    assert comparison["cache"] == "unknown"
+    assert comparison["pair_status_counts"] == {"paired": 1}
+    assert comparison["quality_at_same_budget"]["status"] == "not_established"
+    assert "unverified_stratum" in comparison["quality_at_same_budget"]["reasons"]
+
+
+def test_inferred_task_version_does_not_attest_to_matched_controls():
+    left, right = _record(), _record(config="C")
+    left[0]["reproducibility"]["task_version_evidence"] = "inferred_suite"
+    comparison = _report([left, right], plan=_plan())["comparisons"][0]
+    assert comparison["pair_status_counts"] == {"paired": 1}
+    assert comparison["quality_at_same_budget"]["status"] == "not_established"
+    assert "unverified_task_version" in comparison["quality_at_same_budget"]["reasons"]

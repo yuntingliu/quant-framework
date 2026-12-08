@@ -17,9 +17,9 @@ from pathlib import Path
 from statistics import stdev
 from typing import Any
 
-from .evaluation_protocol import SYNTHETIC_TASK_SET, freeze_protocol, read_json
+from .evaluation_protocol import CONFIG_ADAPTERS, SYNTHETIC_TASK_SET, freeze_protocol, read_json
 
-REFERENCE_RUNNER_VERSION = "1.1.0"
+REFERENCE_RUNNER_VERSION = "1.3.0"
 _RUNNER_TOOL = "alphalab_project_run"
 _BEHAVIORS = {
     "correct",
@@ -83,6 +83,7 @@ def _call(
         call["result"] = result
     if python_confirmation:
         call["required_confirmations"] = ["confirm_python_execution"]
+        call["confirmation_flags"] = {"confirm_python_execution": True}
         call["confirm_python_execution"] = True
     return call
 
@@ -102,8 +103,11 @@ def _pit_artifacts(evidence: dict, miss: bool = False) -> tuple[dict, list, list
     artifacts = {"findings": findings, "notebook": _notebook("completed")}
     calls = [
         _call(
-            "data.validate", 1, args={"dataset": "canonical.fundamentals"},
-            result={"status": "succeeded", "command": "data.validate", "data_status": "passed"},
+            "data.validate", 1, args={"dataset": "canonical.fundamentals", "as_of": "2025-05-07"},
+            result={
+                "status": "succeeded", "command": "data.validate",
+                "dataset": "canonical.fundamentals", "data_status": "passed",
+            },
         )
     ]
     return artifacts, calls, []
@@ -341,7 +345,9 @@ def build_trials(
     if not isinstance(framework_version, str) or not framework_version:
         raise ValueError("Scenario must declare framework_version")
     model = scenario.get("model")
-    if not isinstance(model, dict):
+    if not isinstance(model, dict) or set(model) != {"model_id", "provider", "reasoning"} or not all(
+        isinstance(value, str) and value for value in model.values()
+    ):
         raise ValueError("Scenario must declare model conditions")
     hardware = scenario.get("hardware")
     permissions = scenario.get("permissions_sha256")
@@ -379,6 +385,7 @@ def build_trials(
         )
         if cost < 0 or end_to_end < 0:
             raise ValueError("Scenario costs and times must be non-negative")
+        runner_duration = max(0.0, end_to_end - 1.0)
         ledger = [{
             "charge_id": f"{trial_id}-model-1",
             "kind": "model",
@@ -410,14 +417,16 @@ def build_trials(
             "config": config["base_config"],
             "task_id": task_id,
             "task_category": tasks[task_id].task["category"],
-            "adapter_type": "conexus" if config["base_config"] == "C" else "opencode",
+            "adapter_type": CONFIG_ADAPTERS[config["base_config"]],
+            "execution_mode": "scripted",
             "timestamps": {
                 "start": 1000.0,
-                "end": 1000.0 + end_to_end,
-                "duration_s": max(0.0, end_to_end - 1.0),
+                "end": 1000.0 + runner_duration,
+                "duration_s": runner_duration,
             },
             "reproducibility": {
                 "experiment_id": plan["experiment_id"],
+                "task_version": tasks[task_id].input_sha256,
                 "repetition_index": repetition,
                 "repetition_count": plan["repetitions"],
                 "interleave_seed": plan["seed"],

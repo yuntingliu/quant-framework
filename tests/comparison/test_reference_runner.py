@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from apps.api.services.comparison.benchmark_evaluation import evaluate_records
+from apps.api.services.comparison.evaluation_metrics import trial_timing
 from apps.api.services.comparison.evaluation_protocol import (
     freeze_protocol,
     normalize_plan,
@@ -35,6 +36,11 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
         sidecar = observations[record["trial_id"]]
         assert sidecar["record_sha256"] == canonical_sha256(record)
         assert sidecar["observed"]["execution"]["observation_complete"] is True
+        assert record["execution_mode"] == "scripted"
+        assert record["timestamps"]["end"] - record["timestamps"]["start"] == pytest.approx(
+            record["timestamps"]["duration_s"],
+        )
+        assert not trial_timing(record)["timing_reasons"]
 
     lock, _ = freeze_protocol(plan, _SUITE)
     report, snapshot = evaluate_records(
@@ -42,7 +48,7 @@ def test_reference_runner_records_are_accepted_by_the_evaluator():
         _SUITE,
         records,
         observations=observations,
-        regression_system_version="issue9-reference-v2",
+        regression_system_version="issue9-reference-v3",
     )
     assert report["protocol"]["observed_trials"] == 42
     assert report["protocol"]["missing_trials"] == []
@@ -113,6 +119,31 @@ def test_reference_runner_rejects_live_design():
     plan["source_class"] = "live"
     with pytest.raises(ValueError, match="automated synthetic reference suite"):
         build_trials(plan, _SUITE, scenario)
+
+
+def test_reference_scenario_cannot_overwrite_frozen_conditions_as_model_metadata():
+    plan = read_json(_DEMO / "balanced_plan.json")
+    scenario = read_json(_DEMO / "balanced_scenario.json")
+    scenario["model"]["limits"] = {}
+    with pytest.raises(ValueError, match="model conditions"):
+        build_trials(plan, _SUITE, scenario)
+
+
+def test_reference_runner_uses_conexus_adapter_for_base_configuration_d():
+    plan = read_json(_DEMO / "balanced_plan.json")
+    scenario = read_json(_DEMO / "balanced_scenario.json")
+    plan["task_ids"] = ["audit-return-convention"]
+    config = plan["configurations"]["C"]
+    config["base_config"] = "D"
+    plan["configurations"] = {"D": config}
+    plan["comparisons"] = []
+    plan["repetitions"] = 1
+    scenario["variants"] = {"D": scenario["variants"]["C"]}
+    records, observations = build_trials(plan, _SUITE, scenario)
+    assert records[0]["adapter_type"] == "conexus"
+    lock, _ = freeze_protocol(plan, _SUITE)
+    report, _ = evaluate_records(lock, _SUITE, records, observations=observations)
+    assert report["trial_outcomes"][0]["qualified"]
 
 
 def test_reference_suite_covers_six_categories_and_every_paid_plan_task():

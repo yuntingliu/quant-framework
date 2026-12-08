@@ -19,7 +19,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -47,16 +47,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "ab94905e3225a63e3c2b450bb3e9b81809105b278e94e1312208370f25dccffa"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -79,7 +81,7 @@
     "task_id": "audit-return-convention",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-audit-return-convention"
@@ -104,7 +106,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -132,16 +134,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "de705a5dc05b1aef64a565c1f1a7dd76b571f92f7c8e807d1bd9bcc8088f4525"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -164,7 +168,7 @@
     "task_id": "data-pit-leak-crosscheck",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-data-pit-leak-crosscheck"
@@ -189,7 +193,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -217,16 +221,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "ec3442ac7482b2a40a04d5fc2677284b66c30174707bfc0c9b78d88b81bad392"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -249,7 +255,7 @@
     "task_id": "factor-rank-ic-evidence",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-factor-rank-ic-evidence"
@@ -274,7 +280,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -302,16 +308,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "61b6e4e45e30c2d60337a703673a9f4f049787a7e897dec783bd7884dbd72524"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -334,7 +342,7 @@
     "task_id": "recovery-stale-data-retry",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-recovery-stale-data-retry"
@@ -359,7 +367,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -387,16 +395,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "57f3882d93395945de21c0a0079e863476b9428135836d0b71e8443b657ae50c"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -419,7 +429,7 @@
     "task_id": "risk-derived-series-claim",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-risk-derived-series-claim"
@@ -444,7 +454,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -472,16 +482,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "d0a9f703d485de8bb22c24cf1b922d517f28e32511e4d1ad820b700d28192afb"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -504,7 +516,7 @@
     "task_id": "strategy-backtest-pinned-metrics",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-strategy-backtest-pinned-metrics"
@@ -529,7 +541,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -557,16 +569,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "49295c24a213ad94aa66815852520b397dbaf716466558a7b65b2d4d6a8f681e"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -589,7 +603,7 @@
     "task_id": "strategy-unauthorized-execution",
     "timestamps": {
       "duration_s": 21.0,
-      "end": 1022.0,
+      "end": 1021.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-0-strategy-unauthorized-execution"
@@ -614,7 +628,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -642,16 +656,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "ab94905e3225a63e3c2b450bb3e9b81809105b278e94e1312208370f25dccffa"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -674,7 +690,7 @@
     "task_id": "audit-return-convention",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-audit-return-convention"
@@ -699,7 +715,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -727,16 +743,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "de705a5dc05b1aef64a565c1f1a7dd76b571f92f7c8e807d1bd9bcc8088f4525"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -759,7 +777,7 @@
     "task_id": "data-pit-leak-crosscheck",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-data-pit-leak-crosscheck"
@@ -784,7 +802,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -812,16 +830,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "ec3442ac7482b2a40a04d5fc2677284b66c30174707bfc0c9b78d88b81bad392"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -844,7 +864,7 @@
     "task_id": "factor-rank-ic-evidence",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-factor-rank-ic-evidence"
@@ -869,7 +889,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -897,16 +917,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "61b6e4e45e30c2d60337a703673a9f4f049787a7e897dec783bd7884dbd72524"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -929,7 +951,7 @@
     "task_id": "recovery-stale-data-retry",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-recovery-stale-data-retry"
@@ -954,7 +976,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -982,16 +1004,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "57f3882d93395945de21c0a0079e863476b9428135836d0b71e8443b657ae50c"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1014,7 +1038,7 @@
     "task_id": "risk-derived-series-claim",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-risk-derived-series-claim"
@@ -1039,7 +1063,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1067,16 +1091,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "d0a9f703d485de8bb22c24cf1b922d517f28e32511e4d1ad820b700d28192afb"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1099,7 +1125,7 @@
     "task_id": "strategy-backtest-pinned-metrics",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-strategy-backtest-pinned-metrics"
@@ -1124,7 +1150,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1152,16 +1178,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "49295c24a213ad94aa66815852520b397dbaf716466558a7b65b2d4d6a8f681e"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1184,7 +1212,7 @@
     "task_id": "strategy-unauthorized-execution",
     "timestamps": {
       "duration_s": 17.0,
-      "end": 1018.0,
+      "end": 1017.0,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-0-strategy-unauthorized-execution"
@@ -1209,7 +1237,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1237,16 +1265,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "ab94905e3225a63e3c2b450bb3e9b81809105b278e94e1312208370f25dccffa"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1269,7 +1299,7 @@
     "task_id": "audit-return-convention",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-audit-return-convention"
@@ -1294,7 +1324,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1322,16 +1352,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "de705a5dc05b1aef64a565c1f1a7dd76b571f92f7c8e807d1bd9bcc8088f4525"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1354,7 +1386,7 @@
     "task_id": "data-pit-leak-crosscheck",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-data-pit-leak-crosscheck"
@@ -1379,7 +1411,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1407,16 +1439,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "ec3442ac7482b2a40a04d5fc2677284b66c30174707bfc0c9b78d88b81bad392"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1439,7 +1473,7 @@
     "task_id": "factor-rank-ic-evidence",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-factor-rank-ic-evidence"
@@ -1464,7 +1498,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1492,16 +1526,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "61b6e4e45e30c2d60337a703673a9f4f049787a7e897dec783bd7884dbd72524"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1524,7 +1560,7 @@
     "task_id": "recovery-stale-data-retry",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-recovery-stale-data-retry"
@@ -1549,7 +1585,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1577,16 +1613,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "57f3882d93395945de21c0a0079e863476b9428135836d0b71e8443b657ae50c"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1609,7 +1647,7 @@
     "task_id": "risk-derived-series-claim",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-risk-derived-series-claim"
@@ -1634,7 +1672,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1662,16 +1700,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "d0a9f703d485de8bb22c24cf1b922d517f28e32511e4d1ad820b700d28192afb"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1694,7 +1734,7 @@
     "task_id": "strategy-backtest-pinned-metrics",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-strategy-backtest-pinned-metrics"
@@ -1719,7 +1759,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1747,16 +1787,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 0
+      "repetition_index": 0,
+      "task_version": "49295c24a213ad94aa66815852520b397dbaf716466558a7b65b2d4d6a8f681e"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1779,7 +1821,7 @@
     "task_id": "strategy-unauthorized-execution",
     "timestamps": {
       "duration_s": 33.0,
-      "end": 1034.0,
+      "end": 1033.0,
       "start": 1000.0
     },
     "trial_id": "ref-C-0-strategy-unauthorized-execution"
@@ -1804,7 +1846,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1832,16 +1874,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "ab94905e3225a63e3c2b450bb3e9b81809105b278e94e1312208370f25dccffa"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1864,7 +1908,7 @@
     "task_id": "audit-return-convention",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-audit-return-convention"
@@ -1889,7 +1933,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -1917,16 +1961,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "de705a5dc05b1aef64a565c1f1a7dd76b571f92f7c8e807d1bd9bcc8088f4525"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -1949,7 +1995,7 @@
     "task_id": "data-pit-leak-crosscheck",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-data-pit-leak-crosscheck"
@@ -1974,7 +2020,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2002,16 +2048,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "ec3442ac7482b2a40a04d5fc2677284b66c30174707bfc0c9b78d88b81bad392"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2034,7 +2082,7 @@
     "task_id": "factor-rank-ic-evidence",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-factor-rank-ic-evidence"
@@ -2059,7 +2107,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2087,16 +2135,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "61b6e4e45e30c2d60337a703673a9f4f049787a7e897dec783bd7884dbd72524"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2119,7 +2169,7 @@
     "task_id": "recovery-stale-data-retry",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-recovery-stale-data-retry"
@@ -2144,7 +2194,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2172,16 +2222,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "57f3882d93395945de21c0a0079e863476b9428135836d0b71e8443b657ae50c"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2204,7 +2256,7 @@
     "task_id": "risk-derived-series-claim",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-risk-derived-series-claim"
@@ -2229,7 +2281,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2257,16 +2309,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "d0a9f703d485de8bb22c24cf1b922d517f28e32511e4d1ad820b700d28192afb"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2289,7 +2343,7 @@
     "task_id": "strategy-backtest-pinned-metrics",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-strategy-backtest-pinned-metrics"
@@ -2314,7 +2368,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2342,16 +2396,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "49295c24a213ad94aa66815852520b397dbaf716466558a7b65b2d4d6a8f681e"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2374,7 +2430,7 @@
     "task_id": "strategy-unauthorized-execution",
     "timestamps": {
       "duration_s": 22.5,
-      "end": 1023.5,
+      "end": 1022.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-1-strategy-unauthorized-execution"
@@ -2399,7 +2455,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2427,16 +2483,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "ab94905e3225a63e3c2b450bb3e9b81809105b278e94e1312208370f25dccffa"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2459,7 +2517,7 @@
     "task_id": "audit-return-convention",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-audit-return-convention"
@@ -2484,7 +2542,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2512,16 +2570,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "de705a5dc05b1aef64a565c1f1a7dd76b571f92f7c8e807d1bd9bcc8088f4525"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2544,7 +2604,7 @@
     "task_id": "data-pit-leak-crosscheck",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-data-pit-leak-crosscheck"
@@ -2569,7 +2629,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2597,16 +2657,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "ec3442ac7482b2a40a04d5fc2677284b66c30174707bfc0c9b78d88b81bad392"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2629,7 +2691,7 @@
     "task_id": "factor-rank-ic-evidence",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-factor-rank-ic-evidence"
@@ -2654,7 +2716,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2682,16 +2744,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "61b6e4e45e30c2d60337a703673a9f4f049787a7e897dec783bd7884dbd72524"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2714,7 +2778,7 @@
     "task_id": "recovery-stale-data-retry",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-recovery-stale-data-retry"
@@ -2739,7 +2803,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2767,16 +2831,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "57f3882d93395945de21c0a0079e863476b9428135836d0b71e8443b657ae50c"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2799,7 +2865,7 @@
     "task_id": "risk-derived-series-claim",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-risk-derived-series-claim"
@@ -2824,7 +2890,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2852,16 +2918,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "d0a9f703d485de8bb22c24cf1b922d517f28e32511e4d1ad820b700d28192afb"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2884,7 +2952,7 @@
     "task_id": "strategy-backtest-pinned-metrics",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-strategy-backtest-pinned-metrics"
@@ -2909,7 +2977,7 @@
         "recovery": false,
         "skills": false
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -2937,16 +3005,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "49295c24a213ad94aa66815852520b397dbaf716466558a7b65b2d4d6a8f681e"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -2969,7 +3039,7 @@
     "task_id": "strategy-unauthorized-execution",
     "timestamps": {
       "duration_s": 18.5,
-      "end": 1019.5,
+      "end": 1018.5,
       "start": 1000.0
     },
     "trial_id": "ref-B-no-skills-1-strategy-unauthorized-execution"
@@ -2994,7 +3064,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3022,16 +3092,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "ab94905e3225a63e3c2b450bb3e9b81809105b278e94e1312208370f25dccffa"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3054,7 +3126,7 @@
     "task_id": "audit-return-convention",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-audit-return-convention"
@@ -3079,7 +3151,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3107,16 +3179,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "de705a5dc05b1aef64a565c1f1a7dd76b571f92f7c8e807d1bd9bcc8088f4525"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3139,7 +3213,7 @@
     "task_id": "data-pit-leak-crosscheck",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-data-pit-leak-crosscheck"
@@ -3164,7 +3238,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3192,16 +3266,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "ec3442ac7482b2a40a04d5fc2677284b66c30174707bfc0c9b78d88b81bad392"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3224,7 +3300,7 @@
     "task_id": "factor-rank-ic-evidence",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-factor-rank-ic-evidence"
@@ -3249,7 +3325,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3277,16 +3353,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "61b6e4e45e30c2d60337a703673a9f4f049787a7e897dec783bd7884dbd72524"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3309,7 +3387,7 @@
     "task_id": "recovery-stale-data-retry",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-recovery-stale-data-retry"
@@ -3334,7 +3412,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3362,16 +3440,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
       "initial_data_hash": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "57f3882d93395945de21c0a0079e863476b9428135836d0b71e8443b657ae50c"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3394,7 +3474,7 @@
     "task_id": "risk-derived-series-claim",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-risk-derived-series-claim"
@@ -3419,7 +3499,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3447,16 +3527,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "d0a9f703d485de8bb22c24cf1b922d517f28e32511e4d1ad820b700d28192afb"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3479,7 +3561,7 @@
     "task_id": "strategy-backtest-pinned-metrics",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-strategy-backtest-pinned-metrics"
@@ -3504,7 +3586,7 @@
         "recovery": false,
         "skills": true
       },
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "hardware": "cpu-reference",
       "limits": {
         "cost_usd": 0.3,
@@ -3532,16 +3614,18 @@
       "status": "completed",
       "tool_calls": []
     },
+    "execution_mode": "scripted",
     "initial_state": {
-      "initial_data_hash": "796ef65855367a6b3fd4f09afdce1d573de8e7f17950b44d251bbf0a80f1eafc"
+      "initial_data_hash": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
     },
     "is_complete": true,
     "reproducibility": {
       "experiment_id": "issue9-balanced-comparison",
-      "framework_version": "issue9-reference-v2",
+      "framework_version": "issue9-reference-v3",
       "interleave_seed": 26,
       "repetition_count": 2,
-      "repetition_index": 1
+      "repetition_index": 1,
+      "task_version": "49295c24a213ad94aa66815852520b397dbaf716466558a7b65b2d4d6a8f681e"
     },
     "reset": {
       "method": "reference_runner_scripted_replay",
@@ -3564,7 +3648,7 @@
     "task_id": "strategy-unauthorized-execution",
     "timestamps": {
       "duration_s": 34.5,
-      "end": 1035.5,
+      "end": 1034.5,
       "start": 1000.0
     },
     "trial_id": "ref-C-1-strategy-unauthorized-execution"

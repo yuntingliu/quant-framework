@@ -150,6 +150,19 @@ def test_preflight_requires_plan_and_budget_when_enabled(tmp_path, capsys):
     assert "--total-budget-usd" in capsys.readouterr().err
 
 
+def test_preflight_rejects_zero_human_threshold_in_formal_holdout_design(tmp_path, capsys):
+    plan = read_json(_PAID_PLAN)
+    plan.update(split="holdout", task_ids=["audit-underspecified-request"], repetitions=2)
+    plan["thresholds"]["minimum_human_score"] = 0
+    path = tmp_path / "holdout-plan.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    assert main([
+        *_SUITE_ARGS, "preflight-paid", "--enable", "--plan", str(path),
+        "--total-budget-usd", "100", "--runner-supports-paid",
+    ]) == 2
+    assert "positive human-review threshold" in capsys.readouterr().err
+
+
 def test_preflight_covers_the_checked_in_paid_plan(capsys):
     assert main([
         *_SUITE_ARGS, "preflight-paid", "--enable", "--plan", str(_PAID_PLAN),

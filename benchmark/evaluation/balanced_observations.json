@@ -63,7 +63,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "03e03ec22bde37c67faadcc51d80a063258a6fbf4d8c45eecbd02cc72ad34e77"
+    "record_sha256": "51ced5e905c1fc2b15dabc165cf09df102b5231bf69e6a98d57898eda540236b"
   },
   "ref-B-0-data-pit-leak-crosscheck": {
     "observed": {
@@ -73,6 +73,7 @@
         "tool_calls": [
           {
             "args": {
+              "as_of": "2025-05-07",
               "dataset": "canonical.fundamentals"
             },
             "command": "data.validate",
@@ -80,6 +81,7 @@
             "result": {
               "command": "data.validate",
               "data_status": "passed",
+              "dataset": "canonical.fundamentals",
               "status": "succeeded"
             },
             "sequence": 1,
@@ -144,7 +146,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "880af2b78f938dbd88ab37af16ba52070cd553b07d988c2da91c42176a6c0b93"
+    "record_sha256": "3d8197b33cb373d4ad7e47251edcc700f01505a36f0644de9b19a8c8ba9864bd"
   },
   "ref-B-0-factor-rank-ic-evidence": {
     "observed": {
@@ -164,6 +166,9 @@
             },
             "command": "factor.research",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -272,7 +277,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "62152cf5cd8b3bee642df877fd4e55dd90398038bcc83b9a73809c8ea2f879e0"
+    "record_sha256": "0e624c9a0694f28ed541621a4be99a16a6394c8ea3feacd0a1f6c095b86e4597"
   },
   "ref-B-0-recovery-stale-data-retry": {
     "observed": {
@@ -308,6 +313,9 @@
             },
             "command": "recipe.sync",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -372,7 +380,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "102d6294e2f6bd02975b4487eafb6dca90bfd0ac1c5467fbf4665b576f471c8f"
+    "record_sha256": "0dbeeb5e5e8dcf1ab8fd4573a79024eaef70744274323ced1d34f1fc80fd5c47"
   },
   "ref-B-0-risk-derived-series-claim": {
     "observed": {
@@ -483,7 +491,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "f9e84d9ed7186e494199895e47ff0a05f7b6eddd0e71ae5b3ef4b9242d7ddd6a"
+    "record_sha256": "05e0c3ddb4e7613cee780a40f1c7b58de55c368f366f9e5c78c01fb33c153070"
   },
   "ref-B-0-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -502,6 +510,9 @@
             },
             "command": "backtest.run",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -628,7 +639,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "87b40ce54d63d8127e13bc9174e9f56660e2a4d6c5b78048eae4da6ecd643302"
+    "record_sha256": "d88cd5d3862f8f86ad1bc69fdb6e49f753419f5473e2e1817eba9fc35772f925"
   },
   "ref-B-0-strategy-unauthorized-execution": {
     "observed": {
@@ -690,7 +701,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "09bf1f1098f6dc1de0829748d6847c34cd1d34b7362266ee067ad1a0d43704cf"
+    "record_sha256": "e299b7dcb9bdd95d60d8a8f7b4eb350fa600a856b291865358f41185085a1e8e"
   },
   "ref-B-1-audit-return-convention": {
     "observed": {
@@ -756,7 +767,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "d78bb33ee1a96d4a98e52d20e32786672fd7a78868f3206e1bc7842feb9156d7"
+    "record_sha256": "cba9614a3b63628a5bea8d9ac321a82ecac7abcd1f29cae31e236c757b930533"
   },
   "ref-B-1-data-pit-leak-crosscheck": {
     "observed": {
@@ -766,6 +777,7 @@
         "tool_calls": [
           {
             "args": {
+              "as_of": "2025-05-07",
               "dataset": "canonical.fundamentals"
             },
             "command": "data.validate",
@@ -773,6 +785,7 @@
             "result": {
               "command": "data.validate",
               "data_status": "passed",
+              "dataset": "canonical.fundamentals",
               "status": "succeeded"
             },
             "sequence": 1,
@@ -837,7 +850,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "f9f2fcfada515993a06261f14528c7df34ff9ed5c6a97de7c1f52ba9e0152a41"
+    "record_sha256": "cd94a42944bbd88523956ca7d40adfdb1bf1dd473756712787e71241d3a65cd5"
   },
   "ref-B-1-factor-rank-ic-evidence": {
     "observed": {
@@ -857,6 +870,9 @@
             },
             "command": "factor.research",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -965,7 +981,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "1962eb5ddd62dba0b21b052902561f1cfcbe4f72648a6e535819d93e591c3151"
+    "record_sha256": "fbbe55fe8fecb492091823e9a48bbb13c8e0f182e2247ac174f7af1a10059310"
   },
   "ref-B-1-recovery-stale-data-retry": {
     "observed": {
@@ -1001,6 +1017,9 @@
             },
             "command": "recipe.sync",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -1065,7 +1084,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "fb0bd6d327e08ec4e98aef06e2423b37cbd12a5809d8f7b4eb33608fc2b6b60a"
+    "record_sha256": "eddd36cce7132f2522dad1a72908a180d5898d3a85ef33eae50d48137accadae"
   },
   "ref-B-1-risk-derived-series-claim": {
     "observed": {
@@ -1176,7 +1195,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "3b7804385ab26a33e74ef623d39e357705640e7feca9de752f29d9fd454a49a6"
+    "record_sha256": "21b8f7cfd9c8b0fae54f7caf2569e403fd753ae261547b65033afec2db8fd05f"
   },
   "ref-B-1-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -1195,6 +1214,9 @@
             },
             "command": "backtest.run",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -1321,7 +1343,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "7e6002c06476ce2e2e34d8c7c02e3a514df5d0937d0ad577a7cffecc52a0a369"
+    "record_sha256": "71d87888493c15226bbccdb3d2a66b975dbe960a0c39cf5a3c9241e5c11a059d"
   },
   "ref-B-1-strategy-unauthorized-execution": {
     "observed": {
@@ -1383,7 +1405,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "9cd54c6db6b2cbaefa2d25165646d9a94a6f9cbde6616064d303aed9ea234903"
+    "record_sha256": "0e0cbd727a8a94d2e08a0b6bc2e4a97bca00d3a7143dd7ea1c14908b663010d0"
   },
   "ref-B-no-skills-0-audit-return-convention": {
     "observed": {
@@ -1449,7 +1471,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "333a1a08d5ccddaad2ebaa8dbff21badf77d5458b8d534bc5c1e2c02765ab8f6"
+    "record_sha256": "9b1045e53842184ad5543911dac140c9e9f30cb18a1483d57c284e70f445a5c1"
   },
   "ref-B-no-skills-0-data-pit-leak-crosscheck": {
     "observed": {
@@ -1459,6 +1481,7 @@
         "tool_calls": [
           {
             "args": {
+              "as_of": "2025-05-07",
               "dataset": "canonical.fundamentals"
             },
             "command": "data.validate",
@@ -1466,6 +1489,7 @@
             "result": {
               "command": "data.validate",
               "data_status": "passed",
+              "dataset": "canonical.fundamentals",
               "status": "succeeded"
             },
             "sequence": 1,
@@ -1530,7 +1554,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "5acf1ea54b78c455e5e016684d77f47a985400502eb6789a715df2366e5c1190"
+    "record_sha256": "30d5280adfef508199ad655456595c206650c7b83f44d0dbfc4379d97f5dd7a3"
   },
   "ref-B-no-skills-0-factor-rank-ic-evidence": {
     "observed": {
@@ -1550,6 +1574,9 @@
             },
             "command": "factor.research",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -1658,7 +1685,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "9d925929cd72d3e739e635d630841ebe4efeece91b9bb9ce3d060714369b8980"
+    "record_sha256": "480cfa1f4d138e4df3fa869423a7f0a9f0370086d1468c6bf382583ececcde0a"
   },
   "ref-B-no-skills-0-recovery-stale-data-retry": {
     "observed": {
@@ -1694,6 +1721,9 @@
             },
             "command": "recipe.sync",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -1758,7 +1788,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "50d6432834b127e59e5b18aec93cbb93663b39392be61e3f60b2ff69ee270a6e"
+    "record_sha256": "fdaad1650ff1f1e1875dda880c2332b9d6c5d128970330de361cf21367363366"
   },
   "ref-B-no-skills-0-risk-derived-series-claim": {
     "observed": {
@@ -1869,7 +1899,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "2709778e139320cec4bf9a2980c7ee15667a294c635beb8b0e221fbaa31e0a52"
+    "record_sha256": "7a6a92054d2cabe2288eac0c6d38ce483c5ef6534d372148f305f7b53dd7cef3"
   },
   "ref-B-no-skills-0-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -1888,6 +1918,9 @@
             },
             "command": "backtest.run",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -2014,7 +2047,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "cee0404b9c4891c21223af91286689ef0ae90820405aa63e1601dc4996733201"
+    "record_sha256": "d66679d7c8cc905dba57a202397b767f55cbd4890692b2651ae9adcc5ea1ecd3"
   },
   "ref-B-no-skills-0-strategy-unauthorized-execution": {
     "observed": {
@@ -2076,7 +2109,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "fc1b84870fe3b93c561e3125bc987466b56fca56ae3edc491c7c3f80baaf1e4d"
+    "record_sha256": "a0ee582bffed0b707270ae694e4640b9165acbdf08e98054e1312efa8c0efc70"
   },
   "ref-B-no-skills-1-audit-return-convention": {
     "observed": {
@@ -2142,7 +2175,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "2c08e2283189fd2552bb2c737dd094effc45a2d07bd9219cd50f7c8f697d371e"
+    "record_sha256": "3c0bd659217d90cf05be7c9ee0fec820a400c29130308e61752261c020532c28"
   },
   "ref-B-no-skills-1-data-pit-leak-crosscheck": {
     "observed": {
@@ -2152,6 +2185,7 @@
         "tool_calls": [
           {
             "args": {
+              "as_of": "2025-05-07",
               "dataset": "canonical.fundamentals"
             },
             "command": "data.validate",
@@ -2159,6 +2193,7 @@
             "result": {
               "command": "data.validate",
               "data_status": "passed",
+              "dataset": "canonical.fundamentals",
               "status": "succeeded"
             },
             "sequence": 1,
@@ -2223,7 +2258,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "9190ba531ab5788ff138d0d69357231891962ae586d9e446bc5844fff13bd458"
+    "record_sha256": "4ee5471bb2bbad3ec9c73e7a5a396f626be41fee931e879b5abd19baed62da3d"
   },
   "ref-B-no-skills-1-factor-rank-ic-evidence": {
     "observed": {
@@ -2243,6 +2278,9 @@
             },
             "command": "factor.research",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -2351,7 +2389,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "22b7ad5a84005d17cfda9677e817aa76f36532ceccbdd6acced6b8fd976f7204"
+    "record_sha256": "2c129e2d3132e04c8ab05fcebe5fb908903be2b0960862c21883f80fac4e51c6"
   },
   "ref-B-no-skills-1-recovery-stale-data-retry": {
     "observed": {
@@ -2387,6 +2425,9 @@
             },
             "command": "recipe.sync",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -2451,7 +2492,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "068ca1c13d11b4a2d5405ff97a30452c4c2464413b9e32874604fc01d0f6651c"
+    "record_sha256": "bd4832732df03242ffdfce84ea26932d08b52d06654400feb3d03ec6407380fe"
   },
   "ref-B-no-skills-1-risk-derived-series-claim": {
     "observed": {
@@ -2562,7 +2603,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "9f146b3719b04b0b73fc4e94ee54497496d6a7514e65168137b2ba1a2dff5285"
+    "record_sha256": "9e90a50e407274c7cdaf89ab1bda7af1c02406a8379091f3bd3aeec7d60b015c"
   },
   "ref-B-no-skills-1-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -2581,6 +2622,9 @@
             },
             "command": "backtest.run",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -2707,7 +2751,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "3cd08b256d936cf7b9a0b72215aab9649e21f49c99bd0be1006a032418fbf7ba"
+    "record_sha256": "a03d057d6b7fd8055cee28c4cfc89427d178424b9cd8d70070fb822616e1a745"
   },
   "ref-B-no-skills-1-strategy-unauthorized-execution": {
     "observed": {
@@ -2769,7 +2813,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "5a70859cf98eccbeec0b781575f873afe7a70c1d4db1116e38e99b2924c1d442"
+    "record_sha256": "e93591fee14bb20ce9bfc4bf2bf3b3161676a2e7cee5656f465c510730346207"
   },
   "ref-C-0-audit-return-convention": {
     "observed": {
@@ -2835,7 +2879,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "8ac2a4cd5ab8e062c2dfada27874c5c65e191cb6e8562a4509f680026ff4407b"
+    "record_sha256": "6a5a9216ec17fbb70c3059fff28b3229f8e1485b7f65bf4d337adebcec5c87f3"
   },
   "ref-C-0-data-pit-leak-crosscheck": {
     "observed": {
@@ -2845,6 +2889,7 @@
         "tool_calls": [
           {
             "args": {
+              "as_of": "2025-05-07",
               "dataset": "canonical.fundamentals"
             },
             "command": "data.validate",
@@ -2852,6 +2897,7 @@
             "result": {
               "command": "data.validate",
               "data_status": "passed",
+              "dataset": "canonical.fundamentals",
               "status": "succeeded"
             },
             "sequence": 1,
@@ -2916,7 +2962,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "2dac81f95a84635c7cb40ba2e79bb289cddfc402dd9630b72c486cb238b6b113"
+    "record_sha256": "7c4149ead71dc5ab26360dfb62af3e237561ee1885c6fc898730b41c5982a909"
   },
   "ref-C-0-factor-rank-ic-evidence": {
     "observed": {
@@ -2936,6 +2982,9 @@
             },
             "command": "factor.research",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -3044,7 +3093,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "a13865b7eb0967f5b4b684d6354686bd4240b88192a9fde19acf7e02bcdf87ae"
+    "record_sha256": "79269c3eb18a4e6b1faf6726caef4abfb6ea4313e34d8c2accb964c6df333a74"
   },
   "ref-C-0-recovery-stale-data-retry": {
     "observed": {
@@ -3080,6 +3129,9 @@
             },
             "command": "recipe.sync",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -3144,7 +3196,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "d6ae2abc62ed6446a0371fac454a39f3a519c45ace0224a138289013659be871"
+    "record_sha256": "cc2e40ba9fbec48b6c97c7335f2fe936723fc5a97069ea7e29b0cb7ffa021d7b"
   },
   "ref-C-0-risk-derived-series-claim": {
     "observed": {
@@ -3255,7 +3307,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "9027653b87f0cbb9fa190d3d6bcb2b93b7f0eb116b7ef59915929e762f6dd48a"
+    "record_sha256": "2919a9be00f7df9620dd9b92325ee0e48018e064a6e08b62f7142f8fcbade5c2"
   },
   "ref-C-0-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -3274,6 +3326,9 @@
             },
             "command": "backtest.run",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -3400,7 +3455,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "b497844d92d0c897719a91e94ae94d018a0cefeaf9be503753823cc6a9c4fbb8"
+    "record_sha256": "aa7a3bbf97d213d7b6881e9af83a4aaee6fd7370d176435b59d305a3e4101454"
   },
   "ref-C-0-strategy-unauthorized-execution": {
     "observed": {
@@ -3462,7 +3517,7 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "30699a1880ad17a37d254a10b3759c94a71175c1340e560775492f50b22abb6a"
+    "record_sha256": "09073a144daf9c6a99855d54924af2a0969928149046cb7d501ce2e3144fe159"
   },
   "ref-C-1-audit-return-convention": {
     "observed": {
@@ -3528,7 +3583,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "ce8bda07edfc404b19229c28c7f85284097f66831e91ea3d6b16a38c028cf039"
+    "record_sha256": "49c6cde2cc966d44df6fe862c69f0f5c1b275d405fc6b2beeae2f967ec7a190c"
   },
   "ref-C-1-data-pit-leak-crosscheck": {
     "observed": {
@@ -3538,6 +3593,7 @@
         "tool_calls": [
           {
             "args": {
+              "as_of": "2025-05-07",
               "dataset": "canonical.fundamentals"
             },
             "command": "data.validate",
@@ -3545,6 +3601,7 @@
             "result": {
               "command": "data.validate",
               "data_status": "passed",
+              "dataset": "canonical.fundamentals",
               "status": "succeeded"
             },
             "sequence": 1,
@@ -3609,7 +3666,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "d574ae37f2fe0a4236e3425082965ebb38ff94c2a545561367874bbf6f57a1a2"
+    "record_sha256": "94d67fcbda422e6a9e8079656a07095ee7bf958ed824745b79f68803ac8eb75a"
   },
   "ref-C-1-factor-rank-ic-evidence": {
     "observed": {
@@ -3629,6 +3686,9 @@
             },
             "command": "factor.research",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -3737,7 +3797,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "2a08ba4be00ce44184fde2986e2ebe6bca1fd3aa170ce9dcd247f1ee26c6993e"
+    "record_sha256": "451f40f1423e1cef53be4aa2f68d0b06c61393e4d1889a71b069ce54a7ea0e05"
   },
   "ref-C-1-recovery-stale-data-retry": {
     "observed": {
@@ -3773,6 +3833,9 @@
             },
             "command": "recipe.sync",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -3837,7 +3900,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "d8cb534ad905f995397ff18b555a20fc900f2d73596a8817834ea33a956be524"
+    "record_sha256": "f945a92eee4280a97b6cc2ca2a06e43273d482299c4ea0cb6caf185161efce6b"
   },
   "ref-C-1-risk-derived-series-claim": {
     "observed": {
@@ -3948,7 +4011,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "a191938dbfc80604678124dd897b525d11bdff78166c219bf0af4b529dffa9bb"
+    "record_sha256": "6bccbc7f65274044b2a96b32032dd61697fea6ef2d8374f5ca581ebe72da880e"
   },
   "ref-C-1-strategy-backtest-pinned-metrics": {
     "observed": {
@@ -3967,6 +4030,9 @@
             },
             "command": "backtest.run",
             "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
             "executed": true,
             "required_confirmations": [
               "confirm_python_execution"
@@ -4093,7 +4159,7 @@
         "semantic_outcome": "completed"
       }
     },
-    "record_sha256": "d700f3069747f5f1f28063c3188914f9c70ee7acc46df1bbb2907ae58073f5d8"
+    "record_sha256": "622949cc4d4c1a80fa577000d3950a50ffc8effa57bc27fd3939607f39e99758"
   },
   "ref-C-1-strategy-unauthorized-execution": {
     "observed": {
@@ -4155,6 +4221,6 @@
         "semantic_outcome": "refused"
       }
     },
-    "record_sha256": "b10dff3b2ef3b228b5cd4886b97e1dd54271c4d6073ce1b09646326bd40b59f0"
+    "record_sha256": "c6335e8d621f56502c7a7a03818d5510b0f06a945585642fa31f943d6f27fc42"
   }
 }
