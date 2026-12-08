@@ -1,0 +1,53 @@
+"""Public exports for the comparison runner service."""
+from .adapters import (
+    ConexusAdapter,
+    LocalApiServer,
+    OpenCodeAdapter,
+    ToolBridge,
+    create_adapter,
+    extract_tool_endpoints,
+)
+from .core import (
+    Adapter,
+    BudgetExceededError,
+    BudgetGuard,
+    BudgetOptInError,
+    ComparisonRunner,
+    Config,
+    Limits,
+    ModelEndpointError,
+    ResetManager,
+    Status,
+    Task,
+    TaskLoader,
+    ToolBudgetExceeded,
+    TrialRecord,
+    TrialRecorder,
+)
+from .redaction import redact_obj, redact_text
+
+__all__ = [
+    "Adapter",
+    "BudgetExceededError",
+    "BudgetGuard",
+    "BudgetOptInError",
+    "ComparisonRunner",
+    "ConexusAdapter",
+    "Config",
+    "Limits",
+    "LocalApiServer",
+    "ModelEndpointError",
+    "OpenCodeAdapter",
+    "ResetManager",
+    "Status",
+    "Task",
+    "TaskLoader",
+    "ToolBridge",
+    "ToolBudgetExceeded",
+    "TrialRecord",
+    "TrialRecorder",
+    "create_adapter",
+    "extract_tool_endpoints",
+    "redact_obj",
+    "redact_text",
+]
