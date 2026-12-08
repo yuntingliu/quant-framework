@@ -35,10 +35,21 @@ def _is_loopback(url: str) -> bool:
     return urlsplit(url).hostname in {"localhost", "127.0.0.1", "::1"}
 
 
+
 def _clean_profile(profile: dict) -> dict:
-    clean = {f: str(profile.get(f, "")).strip() for f in _PROFILE_FIELDS}
+    clean = {}
+
+    for field in _PROFILE_FIELDS:
+        value = profile.get(field)
+
+        if not isinstance(value, str):
+            raise ValueError(f"Profile field '{field}' must be a string.")
+
+        clean[field] = value.strip()
+
     clean["base_url"] = clean["base_url"].rstrip("/")
     return clean
+
 
 
 def _validate_bundle(bundle: dict) -> None:
@@ -81,7 +92,16 @@ def _build_plan(bundle: dict) -> tuple[dict, dict]:
     current = models.read_settings()
     existing = {row["id"]: row for row in current["profiles"]}
     rows = dict(existing)
-    report = {"added": [], "changed": [], "unchanged": [], "needs_key": []}
+    report = {
+    "added": [],
+    "changed": [],
+    "unchanged": [],
+    "preserved": [],
+    "needs_key": [],
+    }
+    imported_ids = {
+    profile["id"] for profile in bundle["models"]["profiles"]
+    }
     for raw in bundle["models"]["profiles"]:
         item = _clean_profile(raw)
         old = existing.get(item["id"])
@@ -98,6 +118,11 @@ def _build_plan(bundle: dict) -> tuple[dict, dict]:
             report["needs_key"].append(item["id"])
         rows[item["id"]] = {**item, "api_key": key}
 
+    report["preserved"] = [
+    profile_id
+    for profile_id in existing
+    if profile_id not in imported_ids
+    ]
     active = current["active_id"]
     wanted = bundle["models"].get("active_id")
     if wanted and wanted not in report["needs_key"]:

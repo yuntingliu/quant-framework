@@ -1,4 +1,5 @@
 from __future__ import annotations
+from examples.custom_data_source import CsvDataProvider
 
 import pandas as pd
 import pytest
@@ -61,3 +62,53 @@ def test_custom_python_source_rejects_unversioned_or_incomplete_inputs() -> None
         data_source("Custom Provider", market=provider, instruments=provider)
     with pytest.raises(TypeError, match="market"):
         data_source("custom.bad", market=object(), instruments=provider)
+
+
+from examples.custom_data_source import CsvDataProvider
+
+
+def test_csv_provider_validation_accepts_valid_files(tmp_path) -> None:
+    bars = tmp_path / "bars.csv"
+    instruments = tmp_path / "instruments.csv"
+
+    bars.write_text(
+        "date,symbol,open,high,low,close,volume,amount\n",
+        encoding="utf-8",
+    )
+    instruments.write_text(
+        "symbol,snapshot_date,listed_date,de_listed_date,asset_type\n",
+        encoding="utf-8",
+    )
+
+    provider = CsvDataProvider(bars, instruments)
+
+    assert provider.validate() == {"valid": True, "errors": []}
+
+
+def test_csv_provider_validation_reports_missing_files(tmp_path) -> None:
+    provider = CsvDataProvider(
+        tmp_path / "missing_bars.csv",
+        tmp_path / "missing_instruments.csv",
+    )
+
+    result = provider.validate()
+
+    assert result["valid"] is False
+    assert "bars file does not exist" in result["errors"]
+    assert "instruments file does not exist" in result["errors"]
+
+
+def test_csv_provider_validation_reports_missing_columns(tmp_path) -> None:
+    bars = tmp_path / "bars.csv"
+    instruments = tmp_path / "instruments.csv"
+
+    bars.write_text("date,symbol,close\n", encoding="utf-8")
+    instruments.write_text("symbol,asset_type\n", encoding="utf-8")
+
+    provider = CsvDataProvider(bars, instruments)
+
+    result = provider.validate()
+
+    assert result["valid"] is False
+    assert any("bars file is missing required columns" in e for e in result["errors"])
+    assert any("instruments file is missing required columns" in e for e in result["errors"])

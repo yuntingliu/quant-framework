@@ -106,3 +106,36 @@ def test_search_test_never_echoes_host_or_provider_error_bodies(monkeypatch, tmp
     response = api.post("/api/search-providers/test", json={"provider": "openrouter"})
     assert response.json()["ok"] is False
     assert "fixture-model-key" not in response.text
+
+
+def test_search_test_handles_malformed_result_payload(monkeypatch, tmp_path):
+    api = client(monkeypatch, tmp_path)
+    original = httpx.AsyncClient
+
+    malformed_payloads = [
+        {"result": None},
+        {"result": {"success": True, "results": "not-a-list"}},
+        {"result": {"success": True, "results": [None, "invalid"]}},
+        {"result": {"success": True, "results": [{"url": 123, "title": "Invalid"}]}},
+    ]
+
+    for body in malformed_payloads:
+        monkeypatch.setattr(
+            search_providers.httpx,
+            "AsyncClient",
+            lambda **kwargs: original(
+                transport=httpx.MockTransport(
+                    lambda request, body=body: httpx.Response(200, json=body)
+                ),
+                **kwargs,
+            ),
+        )
+
+        response = api.post(
+            "/api/search-providers/test",
+            json={"provider": "openrouter"},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["ok"] is False
+

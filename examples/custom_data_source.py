@@ -18,6 +18,50 @@ class CsvDataProvider:
         self.bars_path = Path(bars_path)
         self.instruments_path = Path(instruments_path)
 
+
+    def validate(self) -> dict[str, object]:
+        """Check whether the configured CSV files are usable."""
+        required_columns = {
+            "bars": {
+                "date", "symbol", "open", "high", "low",
+                "close", "volume", "amount",
+            },
+            "instruments": {
+                "symbol", "snapshot_date", "listed_date",
+                "de_listed_date", "asset_type",
+            },
+        }
+
+        paths = {
+            "bars": self.bars_path,
+            "instruments": self.instruments_path,
+        }
+
+        errors = []
+
+        for name, path in paths.items():
+            if not path.is_file():
+                errors.append(f"{name} file does not exist")
+                continue
+
+            try:
+                columns = set(pd.read_csv(path, nrows=0).columns)
+            except (OSError, ValueError, pd.errors.ParserError):
+                errors.append(f"{name} file cannot be read")
+                continue
+
+            missing = required_columns[name] - columns
+            if missing:
+                errors.append(
+                    f"{name} file is missing required columns: "
+                    + ", ".join(sorted(missing))
+                )
+
+        return {
+            "valid": not errors,
+            "errors": errors,
+        }
+
     def get_bars(
         self,
         symbols: list[str],
@@ -73,3 +117,16 @@ def create_engine(bars_path: str | Path, instruments_path: str | Path):
 
 
 __all__ = ["CsvDataProvider", "create_engine"]
+
+if __name__ == "__main__":
+    provider = CsvDataProvider(
+        "data/bars.csv",
+        "data/instruments.csv",
+    )
+    result = provider.validate()
+
+    if not result["valid"]:
+        for error in result["errors"]:
+            print(f"Configuration error: {error}")
+    else:
+        print("Custom CSV data source is valid.")

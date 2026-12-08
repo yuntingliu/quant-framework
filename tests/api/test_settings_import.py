@@ -86,6 +86,10 @@ def test_preview_writes_nothing(monkeypatch, tmp_path):
     lambda b: b["models"]["profiles"][0].update(api_key="sk-leak"),
     lambda b: b["models"].update(active_id="does-not-exist"),
     lambda b: b["search"].update(provider="bing"),
+    lambda b: b["models"]["profiles"][0].update(name=None),
+    lambda b: b["models"]["profiles"][0].update(model=123),
+    lambda b: b["models"]["profiles"][0].update(base_url=[]),
+    lambda b: b["models"]["profiles"][0].update(id=True),
 ])
 def test_invalid_import_leaves_settings_untouched(monkeypatch, tmp_path, break_it):
     _install(monkeypatch, tmp_path)
@@ -100,18 +104,62 @@ def test_invalid_import_leaves_settings_untouched(monkeypatch, tmp_path, break_i
     assert (models.settings_path().read_bytes(), search.settings_path().read_bytes()) == before
 
 
+
 def test_failure_midway_rolls_back(monkeypatch, tmp_path):
     _install(monkeypatch, tmp_path)
     _save_sample()
-    before = models.settings_path().read_bytes()
+
+    model_path = models.settings_path()
+    search_path = search.settings_path()
+
+    before_model = model_path.read_bytes()
+    before_search = search_path.read_bytes()
+
     bundle = export.export_settings()
     bundle["models"]["profiles"][0]["name"] = "Renamed"
 
     def boom(_settings):
         raise RuntimeError("disk full")
+
     monkeypatch.setattr(search, "save_settings", boom)
 
     with pytest.raises(RuntimeError):
         export.apply_import(bundle)
 
-    assert models.settings_path().read_bytes() == before    
+    assert model_path.read_bytes() == before_model
+    assert search_path.read_bytes() == before_search
+
+def test_import_preview_reports_existing_profiles_not_in_bundle(
+    monkeypatch, tmp_path
+):
+    _install(monkeypatch, tmp_path)
+
+    _save_sample()
+    models.save_profile(
+    {
+        "id": "p2",
+        "name": "Another model",
+        "base_url": "http://localhost:1234/v1",
+        "model": "local-model",
+        "api_key": "",
+    },
+    activate=False,
+    )
+
+    bundle = export.export_settings()
+
+    # Import only p1, while p2 already exists locally.
+    bundle["models"]["profiles"] = [
+        profile
+        for profile in bundle["models"]["profiles"]
+        if profile["id"] == "p1"
+    ]
+
+    report = export.preview_import(bundle)
+
+    assert report["preserved"] == ["p2"]
+    assert report["unchanged"] == ["p1"]
+
+    # Preview must not remove or modify the existing profile.
+    assert len(models.read_settings()["profiles"]) == 2
+
