@@ -288,12 +288,13 @@ def constrained(context, signal, state):
 
 - Pass `constraints` and `constraint_data` together. Every method enforces the rules; `equal_weight` and `hrp` move to the nearest weights that satisfy them. `diagnostics` records every check, the limits the allocation sits on (`binding_constraints`), and how risk models were estimated.
 - Use `pct_change(fill_method=None)`: the core computes risk budgets the same way, and pandas' default fills a missing price with a zero return.
-- If the rules cannot hold together, `PortfolioOptimizationError` has `code="CONSTRAINTS_INFEASIBLE"`, the conflicting rules, and adjustment options such as "raise `tech_cap` to 35%" or "raise `max_turnover` to 10%". Each option suffices alone; nothing is changed automatically. The preview and the failed backtest show them.
+- If the rules cannot hold together, `PortfolioOptimizationError` has `code="CONSTRAINTS_INFEASIBLE"`, the conflicting rules, and adjustment options such as "raise `tech_cap` to 35%" or "raise `max_turnover` to 10%". An option with `sufficient: true` resolves the conflict alone. One with `sufficient: false` is necessary but may not be enough: with risk budgets active, options cover the linear limits only. Nothing is changed automatically. The preview and the failed backtest show them.
 - The core re-checks every target. A target that breaks a project or strategy rule fails the backtest with the failing checks. At execution, a plan that a price limit or suspension would leave further from a rule, or newly in breach, is not booked; the backtest continues and records it under the "组合约束" tab.
 
 - Groups are the provider's industry codes written as strings. The level-1 code table is in section 14.4 of `docs/02_STRATEGY_SDK_V1_CONTRACT.md`; naming codes with constants keeps rules readable.
 - `context.constraint_data()` is available in `@portfolio`. It returns the classifications and benchmark weights known at the decision date, for every input declared in `DATA_REQUIREMENTS`. The core checks targets against the same data.
 - Benchmark weights are updated at month ends, so `max_staleness_days` should be at least 35.
+- Classifications have no age limit by default. Add `classification_max_staleness_days=35` to a rule to reject any security whose industry code is older than 35 days.
 - Tolerances absorb floating-point error only. A target that breaks a rule is rejected; it is never relaxed or replaced by equal weights.
 
 <!-- alphalab-sdk-topic:data -->

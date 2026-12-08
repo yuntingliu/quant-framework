@@ -352,6 +352,111 @@ def test_validation_rejects_stale_benchmark_weights() -> None:
     validate_constraint_data(_set(constraint), fresh, ["AAA"])
 
 
+def test_classifications_have_no_age_limit_unless_the_rule_sets_one() -> None:
+    old = _classification(effective_date=AS_OF - dt.timedelta(days=1947))
+    data = _data(classification=old)
+    unlimited = GroupWeightConstraint(id="cap", classification="test_scheme:1", upper=0.5)
+    validate_constraint_data(_set(unlimited), data, ["AAA"])
+
+    limited = GroupWeightConstraint(
+        id="cap", classification="test_scheme:1", upper=0.5, classification_max_staleness_days=40
+    )
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        validate_constraint_data(_set(limited), data, ["AAA"])
+    assert (_code(excinfo), excinfo.value.constraint_id, excinfo.value.subject) == (
+        "CONSTRAINT_DATA_STALE",
+        "cap",
+        "AAA",
+    )
+    assert "1947 days old; limit is 40" in str(excinfo.value)
+
+
+def test_classification_age_is_measured_per_symbol() -> None:
+    # A partial sync: AAA's code is from January, the others from June.  The
+    # snapshot's effective date is June, but AAA's group is 150 days old.
+    snapshot = _classification(symbol_dates={"AAA": dt.date(2026, 1, 31), "BBB": AS_OF})
+    assert snapshot.effective_date == AS_OF
+    assert dict(snapshot.symbol_dates) == {"AAA": dt.date(2026, 1, 31)}
+    assert snapshot.date_of("AAA") == dt.date(2026, 1, 31)
+    assert snapshot.date_of("CCC") == AS_OF
+    data = _data(classification=snapshot)
+    rule = GroupWeightConstraint(
+        id="cap", classification="test_scheme:1", upper=0.5, classification_max_staleness_days=40
+    )
+
+    validate_constraint_data(_set(rule), data, ["BBB", "CCC"])
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        validate_constraint_data(_set(rule), data, ["AAA", "CCC"])
+    assert (_code(excinfo), excinfo.value.subject) == ("CONSTRAINT_DATA_STALE", "AAA")
+
+
+def test_classification_age_covers_benchmark_members_and_skips_unclassified() -> None:
+    snapshot = _classification(symbol_dates={"CCC": dt.date(2025, 12, 31)})
+    data = _data(classification=snapshot)
+    deviation = BenchmarkDeviationConstraint(
+        id="dev",
+        benchmark="IDX",
+        classification="test_scheme:1",
+        max_abs_deviation=0.05,
+        max_staleness_days=31,
+        classification_max_staleness_days=40,
+    )
+    # CCC is a benchmark member that the portfolio does not hold.
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        validate_constraint_data(_set(deviation), data, ["AAA"])
+    assert (_code(excinfo), excinfo.value.subject) == ("CONSTRAINT_DATA_STALE", "CCC")
+
+    unclassified = GroupWeightConstraint(
+        id="cap",
+        classification="test_scheme:1",
+        upper=0.5,
+        missing_policy="unclassified_group",
+        classification_max_staleness_days=40,
+    )
+    validate_constraint_data(_set(unclassified), _data(), ["AAA", "ZZZ"])
+
+
+def test_classification_staleness_limit_is_validated_and_kept_out_of_old_hashes() -> None:
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        RiskBudgetConstraint(
+            id="risk",
+            classification=None,
+            upper=0.5,
+            risk_model=RiskModelSpec(lookback=60, minimum_observations=40),
+            classification_max_staleness_days=40,
+        )
+    assert _code(excinfo) == "CONSTRAINT_SPEC_INVALID"
+    with pytest.raises(PortfolioConstraintError):
+        GroupWeightConstraint(
+            id="cap", classification="test_scheme:1", upper=0.5, classification_max_staleness_days=-1
+        )
+
+    plain = GroupWeightConstraint(id="cap", classification="test_scheme:1", upper=0.5)
+    limited = GroupWeightConstraint(
+        id="cap", classification="test_scheme:1", upper=0.5, classification_max_staleness_days=40
+    )
+    assert "classification_max_staleness_days" not in plain.to_dict()
+    assert _set(limited).constraint_set_sha256 != _set(plain).constraint_set_sha256
+    assert PortfolioConstraintSet.from_dict(_set(limited).to_dict()) == _set(limited)
+
+
+def test_symbol_dates_keep_data_version_when_every_symbol_shares_the_date() -> None:
+    plain = _data()
+    dated = _data(classification=_classification(symbol_dates={"AAA": AS_OF, "BBB": AS_OF}))
+    assert dated.data_version == plain.data_version
+
+    older = _data(classification=_classification(symbol_dates={"AAA": dt.date(2026, 5, 31)}))
+    assert older.data_version != plain.data_version
+    assert PortfolioConstraintData.from_dict(older.to_dict()) == older
+
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        _classification(symbol_dates={"AAA": AS_OF + dt.timedelta(days=1)})
+    assert _code(excinfo) == "CONSTRAINT_DATA_INVALID"
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        _classification(symbol_dates={"ZZZ": AS_OF})
+    assert _code(excinfo) == "CONSTRAINT_DATA_INVALID"
+
+
 def test_unclassified_holdings_follow_the_missing_policy() -> None:
     data = _data(classification=_classification(groups={"AAA": "TECH", "BBB": "TECH"}))
     rejecting = GroupWeightConstraint(id="cap", classification="test_scheme:1", upper=0.6)

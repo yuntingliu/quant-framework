@@ -144,6 +144,25 @@ def _integer(value: Any, label: str, constraint_id: str | None, *, minimum: int)
     return int(value)
 
 
+def _classification_staleness(
+    value: Any, classification: str | None, constraint_id: str
+) -> int | None:
+    if value is None:
+        return None
+    if classification is None:
+        raise _spec_error(
+            "classification_max_staleness_days requires a classification", constraint_id
+        )
+    return _integer(value, "classification_max_staleness_days", constraint_id, minimum=0)
+
+
+def _with_classification_staleness(payload: dict[str, Any], limit: int | None) -> dict[str, Any]:
+    # Omitted when unset, so rule sets written before the field keep their hash.
+    if limit is not None:
+        payload["classification_max_staleness_days"] = limit
+    return payload
+
+
 def _classification(value: Any, constraint_id: str, *, optional: bool) -> str | None:
     if value is None and optional:
         return None
@@ -240,6 +259,7 @@ class GroupWeightConstraint:
     lower: float | None = None
     upper: float | None = None
     missing_policy: str = "reject"
+    classification_max_staleness_days: int | None = None
 
     def __post_init__(self) -> None:
         constraint_id = _public_id(self.id, "constraint id")
@@ -261,17 +281,27 @@ class GroupWeightConstraint:
         object.__setattr__(
             self, "missing_policy", _missing_policy(self.missing_policy, constraint_id)
         )
+        object.__setattr__(
+            self,
+            "classification_max_staleness_days",
+            _classification_staleness(
+                self.classification_max_staleness_days, self.classification, constraint_id
+            ),
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "id": self.id,
-            "classification": self.classification,
-            "groups": None if self.groups is None else list(self.groups),
-            "lower": self.lower,
-            "upper": self.upper,
-            "missing_policy": self.missing_policy,
-        }
+        return _with_classification_staleness(
+            {
+                "kind": self.kind,
+                "id": self.id,
+                "classification": self.classification,
+                "groups": None if self.groups is None else list(self.groups),
+                "lower": self.lower,
+                "upper": self.upper,
+                "missing_policy": self.missing_policy,
+            },
+            self.classification_max_staleness_days,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -287,6 +317,7 @@ class BenchmarkDeviationConstraint:
     max_staleness_days: int
     groups: Sequence[str] | None = None
     missing_policy: str = "reject"
+    classification_max_staleness_days: int | None = None
 
     def __post_init__(self) -> None:
         constraint_id = _public_id(self.id, "constraint id")
@@ -312,18 +343,28 @@ class BenchmarkDeviationConstraint:
         object.__setattr__(
             self, "missing_policy", _missing_policy(self.missing_policy, constraint_id)
         )
+        object.__setattr__(
+            self,
+            "classification_max_staleness_days",
+            _classification_staleness(
+                self.classification_max_staleness_days, self.classification, constraint_id
+            ),
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "id": self.id,
-            "benchmark": self.benchmark,
-            "classification": self.classification,
-            "groups": None if self.groups is None else list(self.groups),
-            "max_abs_deviation": self.max_abs_deviation,
-            "max_staleness_days": self.max_staleness_days,
-            "missing_policy": self.missing_policy,
-        }
+        return _with_classification_staleness(
+            {
+                "kind": self.kind,
+                "id": self.id,
+                "benchmark": self.benchmark,
+                "classification": self.classification,
+                "groups": None if self.groups is None else list(self.groups),
+                "max_abs_deviation": self.max_abs_deviation,
+                "max_staleness_days": self.max_staleness_days,
+                "missing_policy": self.missing_policy,
+            },
+            self.classification_max_staleness_days,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -338,6 +379,7 @@ class RiskBudgetConstraint:
     risk_model: RiskModelSpec
     groups: Sequence[str] | None = None
     missing_policy: str = "reject"
+    classification_max_staleness_days: int | None = None
 
     def __post_init__(self) -> None:
         constraint_id = _public_id(self.id, "constraint id")
@@ -353,17 +395,27 @@ class RiskBudgetConstraint:
         object.__setattr__(
             self, "missing_policy", _missing_policy(self.missing_policy, constraint_id)
         )
+        object.__setattr__(
+            self,
+            "classification_max_staleness_days",
+            _classification_staleness(
+                self.classification_max_staleness_days, self.classification, constraint_id
+            ),
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "id": self.id,
-            "classification": self.classification,
-            "groups": None if self.groups is None else list(self.groups),
-            "upper": self.upper,
-            "risk_model": self.risk_model.to_dict(),
-            "missing_policy": self.missing_policy,
-        }
+        return _with_classification_staleness(
+            {
+                "kind": self.kind,
+                "id": self.id,
+                "classification": self.classification,
+                "groups": None if self.groups is None else list(self.groups),
+                "upper": self.upper,
+                "risk_model": self.risk_model.to_dict(),
+                "missing_policy": self.missing_policy,
+            },
+            self.classification_max_staleness_days,
+        )
 
 
 PortfolioConstraint = Union[
@@ -529,12 +581,20 @@ def _unique_symbol_items(items: Any, label: str) -> list[tuple[str, Any]]:
 
 @dataclass(frozen=True, kw_only=True)
 class ClassificationSnapshot:
-    """Point-in-time symbol -> group mapping for one classification scheme."""
+    """Point-in-time symbol -> group mapping for one classification scheme.
+
+    ``effective_date`` is the latest date among the symbols' codes.  A symbol
+    whose code is older carries its own date in ``symbol_dates``; symbols
+    absent from it are dated ``effective_date``.  Entries equal to
+    ``effective_date`` are dropped, so a snapshot whose symbols share one date
+    has the same canonical form, and ``data_version``, as one without the field.
+    """
 
     classification: str
     effective_date: dt.date
     groups: Mapping[str, str]
     source_version: str
+    symbol_dates: Mapping[str, dt.date] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.classification, str) or not _CLASSIFICATION_PATTERN.match(
@@ -560,14 +620,43 @@ class ClassificationSnapshot:
             groups[symbol] = group.strip()
         object.__setattr__(self, "groups", MappingProxyType(groups))
         object.__setattr__(self, "source_version", _source_version(self.source_version, label))
+        older: dict[str, dt.date] = {}
+        for symbol, value in _unique_symbol_items(self.symbol_dates or {}, label):
+            if symbol not in groups:
+                raise PortfolioConstraintError(
+                    "CONSTRAINT_DATA_INVALID",
+                    f"{label} dates {symbol}, which has no group",
+                    subject=symbol,
+                )
+            date = _date(value, f"{label} date of {symbol}")
+            if date > self.effective_date:
+                raise PortfolioConstraintError(
+                    "CONSTRAINT_DATA_INVALID",
+                    f"{label} dates {symbol} {date.isoformat()}, after its effective date "
+                    f"{self.effective_date.isoformat()}",
+                    subject=symbol,
+                )
+            if date < self.effective_date:
+                older[symbol] = date
+        object.__setattr__(self, "symbol_dates", MappingProxyType(older))
+
+    def date_of(self, symbol: str) -> dt.date:
+        """The date of ``symbol``'s group code."""
+
+        return self.symbol_dates.get(symbol, self.effective_date)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "classification": self.classification,
             "effective_date": self.effective_date.isoformat(),
             "groups": dict(sorted(self.groups.items())),
             "source_version": self.source_version,
         }
+        if self.symbol_dates:
+            payload["symbol_dates"] = {
+                symbol: date.isoformat() for symbol, date in sorted(self.symbol_dates.items())
+            }
+        return payload
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -823,12 +912,27 @@ def validate_constraint_data(
                 )
             members.extend(symbol for symbol, weight in snapshot.weights.items() if weight > 0)
         if constraint.classification is not None:
-            data.group_map(
+            groups = data.group_map(
                 constraint.classification,
                 sorted(set(members)),
                 missing_policy=constraint.missing_policy,
                 constraint_id=constraint.id,
             )
+            limit = constraint.classification_max_staleness_days
+            if limit is not None:
+                snapshot = data.classifications[constraint.classification]
+                for symbol, group in groups.items():
+                    if group == UNCLASSIFIED_GROUP:
+                        continue
+                    age = (data.as_of - snapshot.date_of(symbol)).days
+                    if age > limit:
+                        raise PortfolioConstraintError(
+                            "CONSTRAINT_DATA_STALE",
+                            f"{symbol}'s {constraint.classification} group is {age} days old; "
+                            f"limit is {limit}",
+                            constraint_id=constraint.id,
+                            subject=symbol,
+                        )
 
 
 CLASSIFICATION_SOURCE_DATASET = "rq.daily_factors"
@@ -878,6 +982,7 @@ def constraint_data_from_frames(
                     for symbol, value in zip(latest["symbol"], latest["value"])
                 },
                 source_version=CLASSIFICATION_SOURCE_DATASET,
+                symbol_dates=dict(zip(latest["symbol"], latest["date"])),
             )
 
     benchmarks: dict[str, BenchmarkSnapshot] = {}

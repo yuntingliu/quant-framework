@@ -12,7 +12,7 @@ export const FAILURE_LABELS: Record<string, string> = {
   CONSTRAINT_SPEC_INVALID: "约束规则无效",
   CONSTRAINT_DATA_MISSING: "缺少约束所需资料",
   CONSTRAINT_DATA_FUTURE: "约束资料晚于决策日",
-  CONSTRAINT_DATA_STALE: "基准权重已过期",
+  CONSTRAINT_DATA_STALE: "约束资料已过期",
   CONSTRAINT_DATA_DUPLICATE: "约束资料存在重复记录",
   CONSTRAINT_DATA_INVALID: "约束资料不合法",
   CONSTRAINT_DATA_VERSION_INVALID: "约束资料版本不一致",

@@ -896,3 +896,23 @@ def test_linear_options_are_sufficient_without_risk_budgets() -> None:
     assert error.suggestions
     assert all(item["sufficient"] is True for item in error.suggestions)
     assert "each sufficient on its own" in str(error)
+
+
+def test_frames_date_each_classification_code_by_symbol() -> None:
+    # A partial sync: AAA was classified in January only, BBB in February too.
+    from alphalab.sdk.v1.constraints import constraint_data_from_frames
+
+    factors = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2024-01-31", "2024-01-31", "2024-02-29"]),
+            "symbol": ["AAA.SZ", "BBB.SZ", "BBB.SZ"],
+            "field": ["citics_2019:1"] * 3,
+            "value": [40.0, 36.0, 36.0],
+        }
+    )
+    snapshot = constraint_data_from_frames("2024-03-05", daily_factors=factors).classifications[
+        "citics_2019:1"
+    ]
+    assert snapshot.effective_date == dt.date(2024, 2, 29)
+    assert snapshot.date_of("AAA.SZ") == dt.date(2024, 1, 31)
+    assert snapshot.date_of("BBB.SZ") == dt.date(2024, 2, 29)

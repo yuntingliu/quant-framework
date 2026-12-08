@@ -709,6 +709,7 @@ GroupWeightConstraint(
     lower: float | None = None,
     upper: float | None = None,
     missing_policy: str = "reject",   # or "unclassified_group"
+    classification_max_staleness_days: int | None = None,  # None: no age limit
 )
 
 BenchmarkDeviationConstraint(
@@ -717,8 +718,9 @@ BenchmarkDeviationConstraint(
     classification: str | None,       # None: per-security active weight
     groups: Sequence[str] | None,     # None: every group or security
     max_abs_deviation: float,         # |w - b| limit
-    max_staleness_days: int,
+    max_staleness_days: int,          # age limit of the benchmark weights
     missing_policy: str = "reject",
+    classification_max_staleness_days: int | None = None,
 )
 
 RiskBudgetConstraint(
@@ -728,6 +730,7 @@ RiskBudgetConstraint(
     upper: float,                     # share of total variance
     risk_model: RiskModelSpec,
     missing_policy: str = "reject",
+    classification_max_staleness_days: int | None = None,
 )
 
 RiskModelSpec(
@@ -742,6 +745,8 @@ duplicated in the set; bounds that are not finite or lie outside `[0, 1]`
 (deviation limits `(0, 1]`); `lower > upper`; a group constraint with neither
 bound; a duplicated or empty `groups` entry; unknown `missing_policy` or
 `estimator` values; a `classification` not of the form `<source>:<level>`;
+a `classification_max_staleness_days` that is negative or set without a
+`classification`;
 `tolerance` outside `(0, 1e-4]`; an unsupported `schema_version`; and, when
 deserializing, unknown fields or kinds. Booleans are not accepted as numbers.
 Construction never clips or reorders values; integer limits are stored as
@@ -750,7 +755,9 @@ floats so that `1` and `1.0` produce the same hash.
 `schema_version` versions the contract. A set's rule version is
 `constraint_set_sha256`, the SHA-256 of its canonical JSON (sorted keys, no
 insignificant whitespace, floats written with Python `repr`). Two sets with
-the same constraints therefore share a hash wherever they are declared.
+the same constraints therefore share a hash wherever they are declared. An
+unset `classification_max_staleness_days` is omitted from the canonical JSON,
+so sets written before the field existed keep their hash.
 
 ```python
 PortfolioConstraintData(
@@ -766,6 +773,7 @@ ClassificationSnapshot(
     effective_date: date,              # latest provider date <= as_of
     groups: Mapping[str, str],         # symbol -> group code
     source_version: str,
+    symbol_dates: Mapping[str, date] | None = None,  # symbols whose code is older
 )
 
 BenchmarkSnapshot(
@@ -881,7 +889,16 @@ members outside the universe alongside the universe's daily factors.
 `"<source>:<level>"`, for example `"citics_2019:1"`, and its groups are the
 provider's numeric industry codes written as strings (`"62"`). Each symbol takes
 its latest code on or before `as_of`; the snapshot's effective date is the
-latest of those dates. The recipe calls
+latest of those dates, and `symbol_dates` records the date of every symbol
+whose code is older (for example after a partial sync, or for a member that
+has left the index). Entries equal to the effective date are dropped, so a
+snapshot whose symbols share one date keeps the same `data_version` as one
+without the field. Classifications have no age limit by default. A rule with
+`classification_max_staleness_days` fails with `CONSTRAINT_DATA_STALE` when
+the code of any security it groups (held, leaving, or a benchmark member of a
+grouped deviation rule) is older than that many calendar days; securities in
+`__unclassified__` have no code and are not checked. The recipe classifies at
+month ends, so a limit should allow at least 35 days. The recipe calls
 `rq.get_instrument_industry(symbols, source, level, date=snapshot_date)`, which
 returns the classification in force on that date, at each index snapshot date
 (the sync start, each calendar month end, and the sync end). Only `citics_2019`,
@@ -982,7 +999,7 @@ benchmark members with positive weight. The first problem raises
 | `CONSTRAINT_SPEC_INVALID` | The set fails construction-time validation |
 | `CONSTRAINT_DATA_MISSING` | A required classification, benchmark, or return window is absent |
 | `CONSTRAINT_DATA_FUTURE` | Any record has an effective date later than `as_of` |
-| `CONSTRAINT_DATA_STALE` | A benchmark snapshot exceeds `max_staleness_days` |
+| `CONSTRAINT_DATA_STALE` | A benchmark snapshot exceeds `max_staleness_days`, or a security's classification code exceeds `classification_max_staleness_days` |
 | `CONSTRAINT_DATA_DUPLICATE` | A symbol appears twice in one snapshot |
 | `CONSTRAINT_DATA_INVALID` | Malformed symbols or dates, negative or non-finite weights, benchmark weights outside the sum band, or the reserved group assigned by a provider |
 | `CONSTRAINT_DATA_VERSION_INVALID` | `data_version` does not match the snapshot contents |

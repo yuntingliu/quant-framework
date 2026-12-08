@@ -115,8 +115,11 @@ named `<source>:<level>`, for example `citics_2019:1` (code `"62"` is computers)
 The framework ships no code-to-name table; strategies define readable names as
 their own constants. Benchmark weights are `rq.index_weights`, which RQData
 publishes monthly, so a `max_staleness_days` of at least 35 is advisable.
-A sync fails when the provider returns no classification rows for a snapshot
-date.
+Classifications have no age limit unless a rule sets
+`classification_max_staleness_days`; the age is measured per security, from
+the date of the code it actually uses, so a partial sync cannot hide an old
+group behind a newer snapshot date. A sync fails when the provider returns no
+classification rows for a snapshot date.
 The research recipe classifies every index member as of each snapshot date, so
 a backfill keeps the classification of a member that has since left the index.
 
