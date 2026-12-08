@@ -67,6 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
     repair.add_argument("report_id")
     repair.add_argument("--confirm", action="store_true", help="Required to submit sync jobs")
     repair.add_argument("--timeout", type=float, default=600.0)
+    repair.add_argument(
+        "--include-warnings",
+        action="store_true",
+        help="Also repair warning findings, not only blocked gaps",
+    )
     dev = commands.add_parser("dev", help="Inspect the local development runtime")
     dev_commands = dev.add_subparsers(dest="dev_command", required=True)
     dev_commands.add_parser("doctor", help="Report local runtime readiness")
@@ -170,7 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         payload = store.operations.get_readiness(args.report_id)
         if payload is None:
             raise SystemExit(f"Readiness report not found: {args.report_id}")
-        plan = plan_repair(payload)
+        plan = plan_repair(payload, include_warnings=args.include_warnings)
         repair_id = store.operations.create_repair(args.report_id, plan.to_dict())
         outcome = execute_repair(
             plan,

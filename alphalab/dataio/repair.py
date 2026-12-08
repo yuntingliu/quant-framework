@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from alphalab.dataio.errors import DataLoadError
 from alphalab.dataio.readiness import ReadinessReport, ResearchScope, evaluate
 from alphalab.dataio.runtime import RuntimeStore
 
@@ -43,6 +44,7 @@ class RepairStep:
     end: str
     fields: tuple[str, ...]
     reason: str
+    levels: tuple[str, ...] = ("blocked",)
 
     def to_request(self) -> dict[str, Any]:
         request: dict[str, Any] = {
@@ -66,6 +68,7 @@ class RepairStep:
             "end": self.end,
             "fields": list(self.fields),
             "reason": self.reason,
+            "levels": list(self.levels),
         }
 
 
@@ -118,6 +121,7 @@ class RepairPlan:
                     end=str(item["end"]),
                     fields=tuple(item.get("fields") or ()),
                     reason=str(item.get("reason") or ""),
+                    levels=tuple(item.get("levels") or ("blocked",)),
                 )
                 for item in value.get("steps") or ()
             ),
@@ -176,9 +180,15 @@ def _normalize(value: Any) -> str:
 def plan_repair(
     report: ReadinessReport | Mapping[str, Any],
     *,
+    include_warnings: bool = False,
     now: datetime | None = None,
 ) -> RepairPlan:
-    """Build the smallest plan that addresses every repairable finding."""
+    """Build the smallest plan that addresses every blocked finding.
+
+    Warnings describe usable data, so they are not repaired unless the caller
+    opts in: a warning that survives a resync (a suspended day with no bar, for
+    example) would otherwise stop the plan before later blockers are fixed.
+    """
 
     payload = report.to_dict() if isinstance(report, ReadinessReport) else dict(report)
     scope = ResearchScope.from_dict(payload["scope"])
@@ -193,6 +203,17 @@ def plan_repair(
             skipped.append(
                 {"rule": finding.get("rule"), "reason": "condition could not be evaluated"}
             )
+            continue
+        if level == "warning" and not include_warnings:
+            skipped.append(
+                {
+                    "rule": finding.get("rule"),
+                    "reason": "warning only; pass include_warnings to repair it",
+                }
+            )
+            continue
+        if level not in {"blocked", "warning"}:
+            skipped.append({"rule": finding.get("rule"), "reason": f"unknown level {level!r}"})
             continue
         if not remedy:
             skipped.append(
@@ -236,20 +257,32 @@ def plan_repair(
                 "symbols": set(),
                 "fields": set(),
                 "rules": set(),
+                "levels": set(),
                 "reasons": [],
             },
         )
         entry["symbols"].update(symbols)
         entry["fields"].update(fields)
         entry["rules"].add(str(finding.get("rule")))
+        entry["levels"].add(str(level))
         entry["reasons"].append(str(finding.get("message") or ""))
     steps: list[RepairStep] = []
-    for (dataset, start, end), entry in sorted(grouped.items()):
+    ordered = sorted(
+        grouped.items(),
+        key=lambda item: (
+            0 if "blocked" in item[1]["levels"] else 1,
+            item[0][0],
+            item[0][1],
+            item[0][2],
+        ),
+    )
+    for (dataset, start, end), entry in ordered:
         symbols = tuple(sorted(entry["symbols"]))
         fields = tuple(sorted(entry["fields"]))
+        levels = tuple(sorted(entry["levels"]))
         step_id = hashlib.sha256(
             json.dumps(
-                [dataset, start, end, list(symbols), list(fields)],
+                [dataset, start, end, list(symbols), list(fields), list(levels)],
                 ensure_ascii=True,
             ).encode("utf-8")
         ).hexdigest()[:12]
@@ -263,6 +296,7 @@ def plan_repair(
                 end=end,
                 fields=fields,
                 reason="; ".join(dict.fromkeys(entry["reasons"])),
+                levels=levels,
             )
         )
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -278,11 +312,31 @@ def plan_repair(
 
 
 def _default_submit(store: RuntimeStore) -> Callable[[Mapping[str, Any]], Mapping[str, Any]]:
+    """Submit through one lazily built manager, refusing to disturb active work.
+
+    ``SyncJobManager`` requeues every ``queued``/``running`` job it finds when it
+    is constructed, so building one while a job is in flight would execute that
+    job a second time. Refuse instead, and let the caller retry after it ends.
+    """
+
     from alphalab.dataio.sync import SyncJobManager, SyncRequest
 
-    manager = SyncJobManager(store.root)
+    manager: SyncJobManager | None = None
 
     def submit(request: Mapping[str, Any]) -> Mapping[str, Any]:
+        nonlocal manager
+        active = [
+            job
+            for job in store.operations.list_jobs(limit=100)
+            if job["status"] in {"queued", "running"}
+        ]
+        if active:
+            raise DataLoadError(
+                "An RQ sync job is already active: "
+                f"{active[0]['id']}; wait for it to finish before repairing"
+            )
+        if manager is None:
+            manager = SyncJobManager(store.root)
         return manager.submit(SyncRequest(**dict(request)))
 
     return submit
@@ -308,12 +362,11 @@ def _unresolved(report: ReadinessReport, step: RepairStep) -> bool:
     """True when a finding this step was meant to fix is still present."""
 
     rules = set(step.rules)
+    levels = set(step.levels)
     allowed = _DATASETS_BY_SYNC.get(step.dataset, frozenset())
     step_symbols = set(step.symbols)
     for finding in report.findings:
-        if finding.rule not in rules:
-            continue
-        if finding.level == "not_evaluated":
+        if finding.rule not in rules or finding.level not in levels:
             continue
         evidence = finding.evidence or {}
         dataset = evidence.get("dataset")
@@ -386,6 +439,20 @@ def execute_repair(
         job_id = str(job.get("id") or "")
         final = dict(wait(job_id)) if job_id else {"status": "failed"}
         status = str(final.get("status") or "failed")
+        if status == "timeout":
+            outcomes.append(
+                RepairStepOutcome(
+                    step_id=step.id,
+                    status="timeout",
+                    job_id=job_id or None,
+                    message=(
+                        f"Repair job {job_id} is still running; the data was not verified. "
+                        "Wait for it to finish and re-run the readiness report."
+                    ),
+                )
+            )
+            stopped = True
+            continue
         if status != "succeeded":
             outcomes.append(
                 RepairStepOutcome(
@@ -419,7 +486,8 @@ def execute_repair(
             )
         )
     failed = any(item.status == "failed" for item in outcomes)
-    status = "failed" if failed else ("stopped" if stopped else "succeeded")
+    timed_out = any(item.status == "timeout" for item in outcomes)
+    status = "timeout" if timed_out and not failed else "failed" if failed else "succeeded"
     return RepairOutcome(
         status=status,
         stopped=stopped,
@@ -429,6 +497,8 @@ def execute_repair(
         message=(
             "Repair verified; re-run the readiness report"
             if status == "succeeded"
+            else "Repair timed out; the submitted job is still running"
+            if status == "timeout"
             else "Repair stopped; the remaining gaps need manual attention"
         ),
         report_after=report_after.to_dict() if report_after is not None else None,

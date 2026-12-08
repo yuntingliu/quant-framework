@@ -16,7 +16,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -24,6 +24,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from alphalab.dataio.catalog import DATASETS
+from alphalab.dataio.fundamentals import DISCLOSURE_LAG_DAYS
 from alphalab.dataio.runtime import RuntimeStore
 
 Level = Literal["blocked", "warning", "not_evaluated"]
@@ -604,7 +605,7 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                 )
             )
             continue
-        if start > ctx.start + pd.Timedelta(days=_DATE_TOLERANCE_DAYS):
+        if start > ctx.start + timedelta(days=_DATE_TOLERANCE_DAYS):
             findings.append(
                 Finding(
                     "coverage.dates",
@@ -614,7 +615,7 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                     _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
                 )
             )
-        if end < ctx.end - pd.Timedelta(days=_DATE_TOLERANCE_DAYS):
+        if end < ctx.end - timedelta(days=_DATE_TOLERANCE_DAYS):
             findings.append(
                 Finding(
                     "coverage.dates",
@@ -768,7 +769,7 @@ def _rule_pit_available_date(ctx: _Context) -> list[Finding] | None:
                 },
             )
         )
-    later = comparable.loc[comparable["available_date"].gt(comparable["original_date"] + pd.Timedelta(days=31))]
+    later = comparable.loc[comparable["available_date"].gt(comparable["original_date"] + timedelta(days=31))]
     if not later.empty:
         findings.append(
             Finding(
@@ -789,7 +790,9 @@ def _rule_pit_first_disclosure(ctx: _Context) -> list[Finding] | None:
         return []
     comparable = merged.dropna(subset=["available_date", "original_date"])
     lag_one_day = comparable.loc[
-        comparable["available_date"].gt(comparable["original_date"] + pd.Timedelta(days=2))
+        comparable["available_date"].gt(
+            comparable["original_date"] + timedelta(days=DISCLOSURE_LAG_DAYS + 1)
+        )
     ]
     if lag_one_day.empty:
         return []
@@ -887,8 +890,8 @@ def _rule_universe_future_constituent(ctx: _Context) -> list[Finding] | None:
     frame = ctx.collect(
         "rq.index_components",
         ("date", "index_symbol", "symbol"),
-        start=ctx.as_of - pd.Timedelta(days=800),
-        end=ctx.as_of + pd.Timedelta(days=800),
+        start=ctx.as_of - timedelta(days=800),
+        end=ctx.as_of + timedelta(days=800),
     )
     for index in ctx.scope.indexes:
         scoped = frame.loc[frame["index_symbol"].astype(str).str.upper().eq(index)]
@@ -1103,3 +1106,4 @@ __all__ = [
     "ScanBudget",
     "evaluate",
 ]
+

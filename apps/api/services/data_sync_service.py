@@ -551,14 +551,15 @@ def readiness_reports(project_id: str | None = None, limit: int = 20) -> list[di
     return RuntimeStore().operations.list_readiness(project_id, limit)
 
 
-def start_repair(report_id: str) -> dict:
+def start_repair(report_id: str, *, include_warnings: bool = False) -> dict:
     """Plan the smallest repair for a stored report and run it in the background."""
 
     store = RuntimeStore()
     payload = store.operations.get_readiness(report_id)
     if payload is None:
         raise KeyError(report_id)
-    plan = plan_repair(payload)
+    store.operations.mark_interrupted_repairs()
+    plan = plan_repair(payload, include_warnings=include_warnings)
     repair_id = store.operations.create_repair(report_id, plan.to_dict())
     _REPAIR_EXECUTOR.submit(_run_repair, repair_id, plan)
     return store.operations.get_repair(repair_id) or {}
@@ -574,8 +575,13 @@ def repair_runs(report_id: str | None = None, limit: int = 20) -> list[dict]:
 
 def _run_repair(repair_id: str, plan) -> None:
     store = RuntimeStore()
+    manager = get_job_manager()
     try:
-        outcome = execute_repair(plan, store=store)
+        outcome = execute_repair(
+            plan,
+            store=store,
+            submit=lambda request: manager.submit(SyncRequest(**dict(request))),
+        )
         store.operations.update_repair(
             repair_id,
             status=outcome.status,

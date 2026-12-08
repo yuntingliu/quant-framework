@@ -14,6 +14,10 @@ CANONICAL_FIELDS = (
     "profit_growth",
     "revenue_growth",
 )
+
+# A date-only disclosure becomes usable on the next calendar day. The readiness
+# audit derives its timing tolerance from this constant so both stay aligned.
+DISCLOSURE_LAG_DAYS = 1
 INCOME_FIELDS = (
     "revenue",
     "operating_revenue",
@@ -57,7 +61,7 @@ def build_canonical_fundamentals(
     bars: pd.DataFrame,
     *,
     asof_date: str | None = None,
-    disclosure_lag_days: int = 1,
+    disclosure_lag_days: int = DISCLOSURE_LAG_DAYS,
 ) -> pd.DataFrame:
     """Build PIT fields using exact reporting quarters and available dependencies.
 

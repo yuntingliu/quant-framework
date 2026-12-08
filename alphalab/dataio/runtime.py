@@ -565,6 +565,17 @@ class OperationsStore:
                 (*values.values(), str(repair_id)),
             )
 
+    def mark_interrupted_repairs(self) -> int:
+        """Mark repair runs left active by a restart as interrupted."""
+
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """UPDATE repair_runs SET status='interrupted', finished_at=?
+                   WHERE status='running'""",
+                (_now(),),
+            )
+            return int(cursor.rowcount)
+
     def get_repair(self, repair_id: str) -> dict | None:
         with self._connect() as connection:
             row = connection.execute(

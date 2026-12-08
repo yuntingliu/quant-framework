@@ -8,6 +8,7 @@ import pytest
 
 from alphalab.dataio.readiness import Finding, ReadinessReport
 from alphalab.dataio.repair import execute_repair, plan_repair
+from alphalab.dataio.runtime import RuntimeStore
 
 SCOPE = {
     "project_id": "repair-tests",
@@ -48,6 +49,21 @@ def _field_finding(symbols: list[str], fields: list[str]) -> Finding:
             "start": "2023-01-01",
             "end": "2024-04-21",
             "fields": fields,
+        },
+    )
+
+
+def _warning_finding() -> Finding:
+    return Finding(
+        rule="coverage.fields",
+        level="warning",
+        message="bar volume covers 96% of scoped keys",
+        evidence={"dataset": "rq.bars"},
+        remedy={
+            "dataset": "bars",
+            "symbols": ["000001.SZ"],
+            "start": "2023-01-01",
+            "end": "2024-04-21",
         },
     )
 
@@ -232,6 +248,96 @@ def test_a_step_is_verified_against_its_own_dataset() -> None:
 
     assert outcome.steps[0].status == "succeeded"
     assert outcome.steps[0].resolved is True
+
+
+def test_warnings_are_not_repaired_by_default() -> None:
+    report = _report([_warning_finding(), _field_finding(["600000.SH"], ["roe"])])
+
+    plan = plan_repair(report)
+
+    assert [step.dataset for step in plan.steps] == ["daily-factors"]
+    assert any(
+        item["rule"] == "coverage.fields" and "include_warnings" in item["reason"]
+        for item in plan.skipped
+    )
+
+
+def test_include_warnings_plans_them_after_blocked_steps() -> None:
+    report = _report([_warning_finding(), _field_finding(["600000.SH"], ["roe"])])
+
+    plan = plan_repair(report, include_warnings=True)
+
+    assert [step.dataset for step in plan.steps] == ["daily-factors", "bars"]
+    assert plan.steps[0].levels == ("blocked",)
+    assert plan.steps[1].levels == ("warning",)
+
+
+def test_persistent_warning_does_not_stop_a_blocked_step() -> None:
+    warning = _warning_finding()
+    report = _report([warning, _field_finding(["600000.SH"], ["roe"])])
+    plan = plan_repair(report)
+    recorder = _Recorder(requests=[], statuses=["succeeded"])
+
+    outcome = execute_repair(
+        plan,
+        store=object(),
+        submit=recorder.submit,
+        wait=recorder.wait,
+        recheck=lambda scope: _report([warning], status="warning"),
+    )
+
+    assert outcome.status == "succeeded"
+    assert outcome.steps[0].resolved is True
+    assert len(recorder.requests) == 1
+
+
+def test_repair_refuses_to_requeue_an_active_sync_job(tmp_path) -> None:
+    store = RuntimeStore(tmp_path)
+    job_id = store.operations.create_job({"source": "rq", "datasets": ["bars"]})
+    store.operations.update_job(job_id, status="running", message="API manager is syncing")
+    plan = plan_repair(_report([_field_finding(["000001.SZ"], ["roe"])]))
+
+    outcome = execute_repair(
+        plan,
+        store=store,
+        wait=lambda job: {"status": "succeeded"},
+    )
+
+    assert outcome.status == "failed"
+    assert "already active" in outcome.steps[0].message
+    job = store.operations.get_job(job_id)
+    assert job is not None
+    assert job["status"] == "running"
+    assert job["message"] == "API manager is syncing"
+
+
+def test_timeout_reports_the_job_as_still_running() -> None:
+    plan = plan_repair(_report([_field_finding(["000001.SZ"], ["roe"])]))
+
+    outcome = execute_repair(
+        plan,
+        store=object(),
+        submit=lambda request: {"id": "job-1"},
+        wait=lambda job_id: {"id": job_id, "status": "timeout"},
+        recheck=lambda scope: _report([], status="ready"),
+    )
+
+    assert outcome.status == "timeout"
+    assert outcome.steps[0].status == "timeout"
+    assert "still running" in outcome.steps[0].message
+    assert outcome.steps[0].job_id == "job-1"
+
+
+def test_interrupted_repairs_are_marked(tmp_path) -> None:
+    store = RuntimeStore(tmp_path)
+    repair_id = store.operations.create_repair("report-1", {"steps": []}, status="running")
+
+    assert store.operations.mark_interrupted_repairs() == 1
+
+    record = store.operations.get_repair(repair_id)
+    assert record is not None
+    assert record["status"] == "interrupted"
+    assert record["finished_at"]
 
 
 def test_plan_rejects_symbols_outside_scope() -> None:

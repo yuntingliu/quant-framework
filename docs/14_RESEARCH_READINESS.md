@@ -99,7 +99,10 @@ whole rule.
 `plan_repair(report)` groups repairable findings by `(dataset, start, end)`,
 merges symbols and fields, and clamps every request to the original scope.
 Out-of-scope symbols are dropped with a warning. Findings without a remedy, and
-`not_evaluated` conditions, are listed as skipped.
+`not_evaluated` conditions, are listed as skipped. Plans cover `blocked`
+findings by default; `include_warnings=True` also plans `warning` findings.
+Warnings describe usable data, and a warning that survives a resync would
+otherwise stop the plan before later blockers. Blocked steps always run first.
 
 `execute_repair(plan)` submits one `SyncRequest` per step with `force=true`,
 waits for the terminal status, and then re-runs the same scope. A step is
@@ -111,9 +114,16 @@ The rules are:
 - A successful job is not evidence. The report after repair is.
 - The first failure stops the plan and marks the remaining steps `skipped`.
 - Repair never deletes rows and never removes a symbol to make a report pass.
+- A job that is still running when the wait times out is reported as `timeout`
+  with its job id, not as a failure; the data was never verified.
+- The API submits through its single sync manager. The CLI path refuses to start
+  while a queued or running sync job exists, because a new manager would requeue
+  and execute that job a second time.
 
 Repair runs are stored in `repair_runs` with the plan, per-step job ids, and the
-resulting report, so a repaired result can be audited later.
+resulting report, so a repaired result can be audited later. A run left
+`running` by a restart is marked `interrupted` when the API starts or when the
+next repair is requested.
 
 ## Bounds
 

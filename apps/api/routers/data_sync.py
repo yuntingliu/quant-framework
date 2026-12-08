@@ -302,10 +302,16 @@ def readiness_report(report_id: str) -> dict:
 
 
 @router.post("/readiness/{report_id}/repair", status_code=status.HTTP_202_ACCEPTED)
-def repair_readiness(report_id: str, confirm_repair: bool = Query(default=False)) -> dict:
+def repair_readiness(
+    report_id: str,
+    confirm_repair: bool = Query(default=False),
+    include_warnings: bool = Query(default=False),
+) -> dict:
     _confirmed(confirm_repair, "Running a data repair requires confirmation")
     try:
-        return data_sync_service.start_repair(report_id)
+        return data_sync_service.start_repair(
+            report_id, include_warnings=include_warnings
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="readiness report not found") from exc
 
