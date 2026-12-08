@@ -317,6 +317,7 @@ def _translate_error(exc: Exception) -> HTTPException:
                 "event": exc.event,
                 "as_of": exc.as_of,
                 "committed": exc.committed,
+                "details": exc.details,
             },
         )
     return HTTPException(status_code=422, detail=_safe_error_message(exc))

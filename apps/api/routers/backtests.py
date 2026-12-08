@@ -159,15 +159,17 @@ def backtest_summary(backtest_id: str) -> dict:
 @router.get("/{backtest_id}/events")
 def backtest_events(
     backtest_id: str,
-    kind: Literal["executions", "events"] = "events",
+    kind: Literal["executions", "events", "constraints"] = "events",
     offset: int = 0,
     limit: int = 50,
+    order: Literal["asc", "desc"] = "asc",
 ) -> dict:
     item = get_backtest_event_page(
         backtest_id,
         kind=kind,
         offset=max(0, offset),
         limit=max(1, min(limit, 100)),
+        order=order,
     )
     if item is None:
         raise HTTPException(status_code=404, detail="backtest not found")

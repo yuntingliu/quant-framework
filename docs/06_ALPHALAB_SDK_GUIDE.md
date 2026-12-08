@@ -145,7 +145,7 @@ The SDK also provides explicit portfolio optimization:
 
 ```python
 history = context.history("close", window=121, symbols=signal.selected)
-returns = history.pct_change().dropna()
+returns = history.pct_change(fill_method=None).dropna()
 optimized = optimize_portfolio(
     returns,
     method="risk_parity",  # equal_weight / minimum_variance / hrp / max_sharpe
@@ -231,6 +231,72 @@ weight = min(max_weight, 1.0 / len(selected)) if selected else 0.0
 
 For eight equal-weight symbols with no target cash, set the cap to `0.125`, apply settings, and preview again. This is a parameter example: changing selection count does not automatically change the cap. Actual cash also reflects fees, suspensions, price limits, and fill capacity.
 
+### Portfolio constraints
+
+Portfolio constraints are hard limits on industry weights, active weights against a benchmark, and shares of portfolio risk. A rule set is plain data built from the SDK constraint types; strategy code cannot define a new kind of constraint.
+
+Declare the dated inputs the rules need. Industry classifications are `daily_factors` fields named `"<source>:<level>"`, and benchmark weights come with `index_components`. Both must first be synchronized by the data recipe (see the Data Recipe SDK).
+
+```python
+DATA_REQUIREMENTS = {
+    "bars": ["open", "high", "low", "close", "volume", "amount"],
+    "daily_factors": ["citics_2019:1"],
+    "index_components": ["000300.SH"],
+}
+
+COMPUTERS, ELECTRONICS = "62", "60"  # citics_2019 level-1 industry codes
+
+RULES = PortfolioConstraintSet(
+    constraints=(
+        GroupWeightConstraint(
+            id="tech_cap",
+            classification="citics_2019:1",
+            groups=(COMPUTERS, ELECTRONICS),
+            upper=0.30,
+        ),
+        BenchmarkDeviationConstraint(
+            id="industry_active",
+            benchmark="000300.SH",
+            classification="citics_2019:1",
+            max_abs_deviation=0.05,
+            max_staleness_days=35,
+        ),
+    )
+)
+
+
+@portfolio(id="constrained")
+def constrained(context, signal, state):
+    data = context.constraint_data()
+    history = context.history("close", window=121, symbols=signal.selected)
+    returns = history.pct_change(fill_method=None).iloc[1:]  # keep missing prices missing
+    optimized = optimize_portfolio(
+        returns,
+        method="minimum_variance",
+        max_weight=0.10,
+        constraints=RULES,
+        constraint_data=data,
+    )
+    return PortfolioDecision(
+        target_weights=optimized.weights,
+        constraints=RULES,
+        constraint_data_version=data.data_version,
+        diagnostics=dict(optimized.diagnostics),
+        state=state,
+    )
+```
+
+- Pass `constraints` and `constraint_data` together. Every method enforces the rules; `equal_weight` and `hrp` move to the nearest weights that satisfy them. `diagnostics` records every check, the limits the allocation sits on (`binding_constraints`), and how risk models were estimated.
+- Use `pct_change(fill_method=None)`: the core computes risk budgets the same way, and pandas' default fills a missing price with a zero return.
+- If the rules cannot hold together, `PortfolioOptimizationError` has `code="CONSTRAINTS_INFEASIBLE"`, the conflicting rules, and adjustment options such as "raise `tech_cap` to 35%" or "raise `max_turnover` to 10%". An option with `sufficient: true` resolves the conflict alone. One with `sufficient: false` is necessary but may not be enough: with risk budgets active, options cover the linear limits only. Nothing is changed automatically. The preview and the failed backtest show them.
+- The core re-checks every target. A target that breaks a project or strategy rule fails the backtest with the failing checks. At execution, a plan that a price limit or suspension would leave further from a rule, or newly in breach, is not booked; the backtest continues and records it under the "组合约束" tab.
+
+- Groups are the provider's industry codes written as strings. The level-1 code table is in section 14.4 of `docs/02_STRATEGY_SDK_V1_CONTRACT.md`; naming codes with constants keeps rules readable.
+- `context.constraint_data()` is available in `@portfolio`. It returns the classifications and benchmark weights known at the decision date, for every input declared in `DATA_REQUIREMENTS`. The core checks targets against the same data.
+- Benchmark weights are updated at month ends, so `max_staleness_days` should be at least 35.
+- Classifications have no age limit by default. Add `classification_max_staleness_days=35` to a rule to reject any security whose industry code is older than 35 days.
+- Tolerances absorb floating-point error only. A target that breaks a rule is rejected; it is never relaxed or replaced by equal weights.
+
 <!-- alphalab-sdk-topic:data -->
 ## Data Recipe SDK
 
@@ -273,6 +339,19 @@ Switching a built-in template replaces editor source. Save modifications as a cu
 ### Dates and local coverage
 
 The synchronization end date can be today to extend beyond the last local date. Saved recipes retain their end date until edited. The connection test reports the provider's latest session but downloads no bars. Date changes update `recipe.py`; Run and Sync extends local coverage. Factor checks and backtests remain bounded by synchronized data.
+
+### Portfolio-constraint data
+
+The research template can also synchronize the inputs that portfolio constraints need. Both options are off by default:
+
+```python
+CONSTRAINT_CLASSIFICATIONS = ("citics_2019:1",)  # dated industry codes
+INDEX_WEIGHTS = True                             # official month-end index weights
+```
+
+- Classifications are written to `rq.daily_factors` under a field of the same name, at each index snapshot date, for the synchronized stocks and for every member of `INDEX_SYMBOLS`, so industry-level benchmark deviation works when only part of the market is synchronized. RQData keeps dated history for `citics_2019`, `citics`, and `gildata`; `citics_2019` values before December 2019 are assigned retroactively by the provider.
+- Index weights are added as a `weight` column on month-end `rq.index_components` snapshots for `INDEX_SYMBOLS`. Every member must have a weight, and the weights must sum to 1 within 0.001.
+- Turning on `INDEX_WEIGHTS` does not add weights to dates that were already synchronized. Run one synchronization with `FORCE = True` for those dates.
 
 <!-- alphalab-sdk-topic:validation -->
 ## Validation SDK

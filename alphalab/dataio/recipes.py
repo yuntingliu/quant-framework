@@ -49,6 +49,8 @@ _LEGACY_VISIBLE_NORMALIZED_HASHES = {
         "9946e7ccfa1ddf4a9b61c848bd5f8a41e15c6d27c58a0786a8c85aee98cbab8f",
         # The mixed stock/ETF release before non-stock suspension discovery.
         "ac1ff39ebfc9093b9fb598fe25bfcc5ce746b2a84b0f35ae3b2c172c39bc0b1c",
+        # The release before optional portfolio-constraint classifications and index weights.
+        "020eca9d8575792ac407a56e0f1bdd321677b0f2d92f7443dcce23643efc4296",
     },
 }
 _LEGACY_NORMALIZED_PARAMETERS = {
@@ -132,6 +134,7 @@ def _render_builtin_recipe_base(
         "    normalize_rq_daily_factor,\n"
         "    normalize_rq_financials,\n"
         "    normalize_rq_index_components,\n"
+        "    normalize_rq_instrument_industry,\n"
         "    normalize_rq_yield_curve,\n"
         if research
         else ""
@@ -141,9 +144,23 @@ def _render_builtin_recipe_base(
         context.expect("rq.financials.balance", "rq.get_pit_financials_ex")
         context.expect("rq.daily_factors", "rq.get_factor", fields=DAILY_FACTORS)
         context.expect("rq.index_components", "rq.index_components", indexes=INDEX_SYMBOLS)
+        if INDEX_WEIGHTS:
+            context.expect("rq.index_components", "rq.index_weights", indexes=INDEX_SYMBOLS)
+        if CONSTRAINT_CLASSIFICATIONS:
+            context.expect(
+                "rq.daily_factors",
+                "rq.get_instrument_industry",
+                fields=CONSTRAINT_CLASSIFICATIONS,
+            )
         context.expect("canonical.fundamentals", "build_canonical_fundamentals")
         context.expect("runtime.factor_returns", "rq.get_yield_curve + build_factor_returns")
 """
+        if research
+        else ""
+    )
+    research_constants = (
+        "CONSTRAINT_CLASSIFICATIONS = ()\n"
+        "INDEX_WEIGHTS = False\n"
         if research
         else ""
     )
@@ -186,6 +203,9 @@ def _quarter(value):
             if not daily_factor.empty:
                 context.publish("rq.daily_factors", daily_factor)
 
+    # Industry-level benchmark deviation needs the group of every benchmark
+    # member, not only of the synchronized stocks, as of each snapshot date.
+    members_by_date = {}
     for index_symbol in INDEX_SYMBOLS:
         component_start = start if FORCE else (
             context.watermark(
@@ -197,13 +217,76 @@ def _quarter(value):
                 rq_order_book_ids([index_symbol])[0],
                 date=snapshot_date,
             )
+            raw_weights = None
+            if INDEX_WEIGHTS and pd.Timestamp(snapshot_date).is_month_end:
+                raw_weights = rq.index_weights(
+                    rq_order_book_ids([index_symbol])[0],
+                    date=snapshot_date,
+                )
             components = normalize_rq_index_components(
                 raw_components,
                 index_symbol=index_symbol,
                 snapshot_date=snapshot_date,
+                weights=raw_weights,
             )
             if not components.empty:
+                members_by_date.setdefault(snapshot_date, set()).update(components["symbol"])
                 context.publish("rq.index_components", components)
+
+    def index_members_on(snapshot_date):
+        # A backfill date before this run's component sync asks RQData for
+        # the membership of that date, not today's members.
+        if snapshot_date not in members_by_date:
+            members = set()
+            for index_symbol in INDEX_SYMBOLS:
+                raw_components = rq.index_components(
+                    rq_order_book_ids([index_symbol])[0],
+                    date=snapshot_date,
+                )
+                components = normalize_rq_index_components(
+                    raw_components,
+                    index_symbol=index_symbol,
+                    snapshot_date=snapshot_date,
+                )
+                members.update(components["symbol"])
+            members_by_date[snapshot_date] = members
+        return members_by_date[snapshot_date]
+
+    for classification in CONSTRAINT_CLASSIFICATIONS:
+        industry_source, _, industry_level = classification.partition(":")
+        industry_start = start if FORCE else (
+            context.watermark("rq.daily_factors", dimension=("field", classification))
+            or start
+        )
+        for snapshot_date in _component_dates(industry_start, end):
+            members = index_members_on(snapshot_date)
+            classified_order_book_ids = sorted(
+                set(stock_order_book_ids)
+                | set(rq_order_book_ids(sorted(members)) if members else ())
+            )
+            classified_rows = 0
+            for batch in _batches(classified_order_book_ids, 1000):
+                raw_industry = rq.get_instrument_industry(
+                    batch,
+                    source=industry_source,
+                    level=int(industry_level),
+                    date=snapshot_date,
+                    market=MARKET,
+                )
+                industry = normalize_rq_instrument_industry(
+                    raw_industry,
+                    classification=classification,
+                    snapshot_date=snapshot_date,
+                )
+                if not industry.empty:
+                    classified_rows += len(industry)
+                    context.publish("rq.daily_factors", industry)
+            # Classification rows are exempt from the daily gap check, so an
+            # empty snapshot is caught here rather than in the first run.
+            if classified_rows == 0:
+                raise ValueError(
+                    f"RQData returned no {classification} classification for {snapshot_date}"
+                )
 
     start_quarter = _quarter(start)
     end_quarter = _quarter(end)
@@ -289,7 +372,7 @@ FORCE = False
 DAILY_FACTORS = ("market_cap", "roe")
 RQ_FACTOR_NAMES = {{"roe": "return_on_equity"}}
 INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH")
-INCLUDE_ST = {"CS" in template.instrument_types!r}
+{research_constants}INCLUDE_ST = {"CS" in template.instrument_types!r}
 
 
 def _batches(values, size):
@@ -592,6 +675,23 @@ def _add_builtin_recipe_comments(source: str) -> str:
             '    context.require_coverage(\n        "rq.bars"',
             "    # 完成前严格检查日线和市场状态覆盖，避免把数据缺口误当成可交易。\n"
             '    context.require_coverage(\n        "rq.bars"',
+        ),
+        (
+            "CONSTRAINT_CLASSIFICATIONS = ()\n",
+            "# 组合约束（可选）：按指数快照日期同步历史行业分类，例如 (\"citics_2019:1\",)。\n"
+            "# 写入 rq.daily_factors，字段名即分类名，值为行业代码；默认不同步。\n"
+            "CONSTRAINT_CLASSIFICATIONS = ()\n",
+        ),
+        (
+            "INDEX_WEIGHTS = False\n",
+            "# 组合约束（可选）：在月末指数成分快照中同时写入官方指数权重（小数）。\n"
+            "# 开启前已同步的日期不会自动补权重，需要设 FORCE = True 重新同步一次。\n"
+            "INDEX_WEIGHTS = False\n",
+        ),
+        (
+            "    for classification in CONSTRAINT_CLASSIFICATIONS:\n",
+            "    # 组合约束用的历史行业分类：按查询日期返回当时的分类，避免使用未来信息。\n"
+            "    for classification in CONSTRAINT_CLASSIFICATIONS:\n",
         ),
         (
             "    start_quarter = _quarter(start)\n",

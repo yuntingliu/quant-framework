@@ -90,17 +90,25 @@ User modules MUST import supported objects from one versioned facade:
 
 ```python
 from alphalab.sdk.v1 import (
+    BenchmarkDeviationConstraint,
+    ConstraintCheck,
     Daily,
     Event,
     ExecutionContext,
     ExecutionPolicy,
     FactorContext,
+    GroupWeightConstraint,
     Monthly,
     Parameter,
+    PortfolioConstraintData,
+    PortfolioConstraintError,
+    PortfolioConstraintSet,
     PortfolioOptimizationError,
     PortfolioOptimizationResult,
     PortfolioContext,
     PortfolioDecision,
+    RiskBudgetConstraint,
+    RiskModelSpec,
     SignalContext,
     SignalResult,
     State,
@@ -140,7 +148,7 @@ A module MAY declare literal capability requirements:
 DATA_REQUIREMENTS = {
     "bars": ["open", "high", "low", "close", "volume", "amount"],
     "fundamentals": ["roe", "market_cap"],
-    "daily_factors": ["roe"],
+    "daily_factors": ["roe", "citics_2019:1"],  # a field "<source>:<level>" is an industry classification
     "index_components": ["000300.SH"],
 }
 
@@ -584,8 +592,19 @@ PortfolioDecision(
     state: JsonObject | None = None,
     reason: str | None = None,
     diagnostics: JsonObject | None = None,
+    constraints: PortfolioConstraintSet | None = None,
+    constraint_data_version: str | None = None,
 )
 ```
+
+`constraints` carries the strategy-layer rule set into core verification; it
+does not carry classification, benchmark, or return data supplied by strategy
+code. The decision exposes the set's computed `constraint_set_sha256`, and the
+runtime checks that hash when restoring a serialized decision. An optional
+`constraint_data_version` is SHA-256 evidence from the optimizer, not proof that
+the core's independently loaded data agrees. The serialized rule set and
+diagnostics share the 64,000-byte portfolio evidence limit. Decisions without
+these fields keep the prior behavior.
 
 The strategy may choose weights, cash, and declared defensive assets. The core
 MUST revalidate:
@@ -613,6 +632,666 @@ core MUST repeat all hard membership and exposure checks.
 `neutralize_factor_scores(...)` is the public point-in-time cross-sectional
 residualization helper. Missing rows are excluded rather than imputed and its
 result records fitted coefficients, sample size, exclusions, and fit quality.
+
+### 14.1 Portfolio Constraints
+
+> Status: implemented. Sections 14.1 to 14.8 define the constraint objects,
+> input data, and calculation semantics; section 14.9 the optimizer interface;
+> section 14.10 the core verification and result contract. Module ownership,
+> data flow, and current limits are described in
+> [Portfolio constraints architecture](13_PORTFOLIO_CONSTRAINTS.md).
+
+Portfolio constraints extend the single-name, gross, cash, and turnover limits
+above with three constraint kinds:
+
+| Kind | Restricts | Example |
+| --- | --- | --- |
+| `group_weight` | Total weight of the securities in a group | Technology weight <= 30% |
+| `benchmark_deviation` | Portfolio weight minus benchmark weight, per group or per security | Technology active weight within +/-5 percentage points |
+| `risk_budget` | Share of total portfolio variance contributed by a group or security | Technology risk contribution <= 40% |
+
+The following decisions apply to every kind:
+
+- **Closed kind set.** A constraint is plain data: one of the three kinds above
+  and its parameters. Strategy code chooses which constraints apply and their
+  limits; it cannot register a constraint implemented in Python. Every
+  constraint therefore has a known mathematical form for the optimizer and can
+  be recomputed independently by the core.
+- **Two layers, one type.** Constraints come from the project settings layer
+  and the strategy layer (section 14.2). Both layers use `PortfolioConstraintSet`.
+- **Hard constraints only.** Every constraint must hold within its numerical
+  tolerance. SDK v1 has no soft constraints, penalties, or priority-ordered
+  relaxation (section 14.6).
+- **Core-sourced data.** Classification and benchmark data are loaded through
+  the core data boundary at the decision date. A strategy never supplies the
+  data that its own constraints are checked against.
+- **Version evidence.** Every check records the constraint set hash and the
+  data version it used.
+
+### 14.2 Constraint Layers
+
+| Layer | Declared in | Purpose | Checked by the core |
+| --- | --- | --- | --- |
+| `project` | `project.settings["portfolio_constraints"]`, frozen with the Run settings | Risk limits that strategy code cannot change | Always, whether or not the strategy declares any constraint |
+| `strategy` | The `constraints=` argument of `optimize_portfolio(...)` inside `@portfolio`, recorded with the returned decision | Research intent, for example an industry-neutral variant of a signal | Yes, recomputed with core data |
+
+The core checks the union of both layers. When both layers restrict the same
+quantity, both checks run, so the effective limit is the stricter one. A
+strategy-layer constraint cannot loosen a project-layer constraint. Constraint
+IDs are unique within a layer, and checks report the pair `(layer, id)`.
+
+The core MUST NOT accept a reported `passed` value from strategy output. The
+decision records which strategy-layer set was used, by content hash; the
+core loads its own data for the same decision date and recomputes every check.
+
+### 14.3 Constraint Objects
+
+`PortfolioConstraintSet`, `PortfolioConstraintData`, and `ConstraintCheck` are
+exported from `alphalab.sdk.v1` and defined in `alphalab/sdk/v1/constraints.py`.
+All three are frozen dataclasses whose canonical form is JSON. The field lists
+below are normative; helper methods are not.
+
+```python
+PortfolioConstraintSet(
+    constraints: Sequence[
+        GroupWeightConstraint
+        | BenchmarkDeviationConstraint
+        | RiskBudgetConstraint
+    ],
+    schema_version: int = 1,
+    tolerance: float = 1e-6,
+)
+
+GroupWeightConstraint(
+    id: str,
+    classification: str,              # for example "citics_2019:1"
+    groups: Sequence[str] | None,     # None: each group separately
+    lower: float | None = None,
+    upper: float | None = None,
+    missing_policy: str = "reject",   # or "unclassified_group"
+    classification_max_staleness_days: int | None = None,  # None: no age limit
+)
+
+BenchmarkDeviationConstraint(
+    id: str,
+    benchmark: str,                   # framework index symbol, for example "000300.SH"
+    classification: str | None,       # None: per-security active weight
+    groups: Sequence[str] | None,     # None: every group or security
+    max_abs_deviation: float,         # |w - b| limit
+    max_staleness_days: int,          # age limit of the benchmark weights
+    missing_policy: str = "reject",
+    classification_max_staleness_days: int | None = None,
+)
+
+RiskBudgetConstraint(
+    id: str,
+    classification: str | None,       # None: per-security contribution
+    groups: Sequence[str] | None,
+    upper: float,                     # share of total variance
+    risk_model: RiskModelSpec,
+    missing_policy: str = "reject",
+    classification_max_staleness_days: int | None = None,
+)
+
+RiskModelSpec(
+    lookback: int,                    # sessions of returns ending at returns_through
+    minimum_observations: int,
+    estimator: str = "sample",        # SDK v1 supports only "sample"
+)
+```
+
+Construction validates and fails on: IDs that are empty, start with `_`, or are
+duplicated in the set; bounds that are not finite or lie outside `[0, 1]`
+(deviation limits `(0, 1]`); `lower > upper`; a group constraint with neither
+bound; a duplicated or empty `groups` entry; unknown `missing_policy` or
+`estimator` values; a `classification` not of the form `<source>:<level>`;
+a `classification_max_staleness_days` that is negative or set without a
+`classification`;
+`tolerance` outside `(0, 1e-4]`; an unsupported `schema_version`; and, when
+deserializing, unknown fields or kinds. Booleans are not accepted as numbers.
+Construction never clips or reorders values; integer limits are stored as
+floats so that `1` and `1.0` produce the same hash.
+
+`schema_version` versions the contract. A set's rule version is
+`constraint_set_sha256`, the SHA-256 of its canonical JSON (sorted keys, no
+insignificant whitespace, floats written with Python `repr`). Two sets with
+the same constraints therefore share a hash wherever they are declared. An
+unset `classification_max_staleness_days` is omitted from the canonical JSON,
+so sets written before the field existed keep their hash.
+
+```python
+PortfolioConstraintData(
+    as_of: date,                       # decision date
+    classifications: Mapping[str, ClassificationSnapshot],
+    benchmarks: Mapping[str, BenchmarkSnapshot],
+    data_version: str | None = None,   # computed; a supplied value must match
+    returns_through: date | None = None,  # last date with known returns; default as_of
+)
+
+ClassificationSnapshot(
+    classification: str,
+    effective_date: date,              # latest provider date <= as_of
+    groups: Mapping[str, str],         # symbol -> group code
+    source_version: str,
+    symbol_dates: Mapping[str, date] | None = None,  # symbols whose code is older
+)
+
+BenchmarkSnapshot(
+    benchmark: str,
+    effective_date: date,              # latest weight date <= as_of
+    weights: Mapping[str, float],      # symbol -> weight, fractions
+    source_version: str,
+)
+```
+
+`returns_through` is the last date whose returns are known when the decision
+is made: `as_of` for a decision at the close, the previous day for a decision
+at the open and for `FILL`/`REJECTION` handlers after an open execution, whose
+same-day close is not yet known. It must not be later than `as_of`. Risk-budget
+windows in the optimizer and in both core checks end on it. It describes the
+decision time rather than the snapshots, so it is not part of `data_version`.
+
+`ClassificationSnapshot` and `BenchmarkSnapshot` are constructed only by data
+adapters, so they are importable from `alphalab.sdk.v1.constraints` but are not
+part of the `alphalab.sdk.v1` facade, whose names are injected into every
+strategy module.
+
+The decision date belongs to `PortfolioConstraintData`, not to
+`PortfolioConstraintSet`. A rule set is date-independent, so one project-layer
+set applies to every rebalance and keeps one hash.
+
+```python
+ConstraintCheck(
+    layer: str,                        # "project" | "strategy"
+    constraint_id: str,
+    kind: str,
+    stage: str,                        # "optimizer" | "target" | "planned"
+    subject: str,                      # group code or symbol
+    actual: float | None,
+    reference: float | None,           # pre-trade value, used by "improved"
+    lower: float | None,
+    upper: float | None,
+    tolerance: float,
+    slack: float | None,
+    status: str,                       # "pass" | "fail" | "improved" | "not_evaluated"
+    reason_code: str | None,
+    message: str | None,
+    constraint_set_sha256: str,
+    data_version: str | None,
+)
+```
+
+There is one `ConstraintCheck` per `(layer, constraint_id, subject, stage)`.
+Slack is the distance to the nearest bound:
+`slack = min(actual - lower, upper - actual)`, with a missing bound omitted.
+A check passes when `slack >= -tolerance`. Status `improved` is assigned only by
+the planned-weight rule in section 14.6. Status `not_evaluated` requires a
+`reason_code`.
+
+Serialized checks for one decision MUST fit the 64,000-byte bound used for
+portfolio diagnostics. When per-security subjects would exceed it, the record
+keeps every failing check plus the five smallest-slack passing checks for each
+constraint, and records the count of omitted passing checks.
+
+`constraint_check_record(checks)` in `alphalab/sdk/v1/constraints.py` produces
+that record, and every component that stores checks uses it:
+
+```python
+{
+    "checks": [...],                  # ConstraintCheck.to_dict() records, in input order
+    "truncated": bool,
+    "omitted_passing_checks": int,
+    "omitted_by_constraint": [         # one entry per constraint with omissions
+        {"layer": str, "constraint_id": str, "stage": str, "omitted": int},
+    ],
+}
+```
+
+Size is measured as the UTF-8 length of `json.dumps(record, sort_keys=True,
+ensure_ascii=False)`, the same measure as portfolio diagnostics. Every check
+whose status is not `pass` is kept; "for each constraint" means each
+`(layer, constraint_id, stage)`, and ties in slack are broken by subject. If the
+checks that must be kept exceed the bound by themselves, the function raises
+`ValueError` instead of dropping evidence of a failure.
+
+### 14.4 Input Data and Point-in-Time Rules
+
+Constraint inputs reuse two existing runtime datasets and the existing
+`DATA_REQUIREMENTS` keys; there is no separate constraint dataset.
+
+| Input | Stored in | Declared with | Synced by the research recipe when |
+| --- | --- | --- | --- |
+| Industry classification | `rq.daily_factors`, field `"<source>:<level>"`, value = numeric group code | `DATA_REQUIREMENTS["daily_factors"]` | `CONSTRAINT_CLASSIFICATIONS` lists the identifier |
+| Benchmark weights | `rq.index_components`, column `weight` | `DATA_REQUIREMENTS["index_components"]` | `INDEX_WEIGHTS = True` |
+| Returns for risk budgets | `rq.bars` (adjusted close) | `DATA_REQUIREMENTS["bars"]` | always |
+
+`constraint_data_from_frames(as_of, daily_factors=..., index_components=...)`
+in `alphalab/sdk/v1/constraints.py` builds `PortfolioConstraintData` from those
+loaded frames. It includes every loaded classification and every benchmark with
+synced weights, not only those a particular rule set needs. Strategy code
+obtains the result from `PortfolioContext.constraint_data()`; the target and
+planned checks call the same function on the same frames. Equal frames and an
+equal date therefore give equal data and an equal `data_version`. Project-layer
+rules are declared outside strategy code, so the core adds the classifications
+and benchmarks they name (`PortfolioConstraintSet.classifications` and
+`.benchmarks`) to the data it loads.
+
+Industry-level benchmark deviation needs the group of every benchmark member,
+not only of the securities in the run's universe. The research recipe therefore
+syncs classifications for the synced stocks and every member of
+`INDEX_SYMBOLS` on each snapshot date. A classification backfill uses the
+membership of the date it fills: for a date before the run's component sync,
+the recipe requests that date's members from RQData, so a member that has
+since left the index keeps its classification. The core loads the classification fields of benchmark
+members outside the universe alongside the universe's daily factors.
+
+**Industry classification.** A classification is identified as
+`"<source>:<level>"`, for example `"citics_2019:1"`, and its groups are the
+provider's numeric industry codes written as strings (`"62"`). Each symbol takes
+its latest code on or before `as_of`; the snapshot's effective date is the
+latest of those dates, and `symbol_dates` records the date of every symbol
+whose code is older (for example after a partial sync, or for a member that
+has left the index). Entries equal to the effective date are dropped, so a
+snapshot whose symbols share one date keeps the same `data_version` as one
+without the field. Classifications have no age limit by default. A rule with
+`classification_max_staleness_days` fails with `CONSTRAINT_DATA_STALE` when
+the code of any security it groups (held, leaving, or a benchmark member of a
+grouped deviation rule) is older than that many calendar days; securities in
+`__unclassified__` have no code and are not checked. The recipe classifies at
+month ends, so a limit should allow at least 35 days. The recipe calls
+`rq.get_instrument_industry(symbols, source, level, date=snapshot_date)`, which
+returns the classification in force on that date, at each index snapshot date
+(the sync start, each calendar month end, and the sync end). Only `citics_2019`,
+`citics`, and `gildata` are dated in RQData; Shenwan has only a current mapping.
+`citics_2019` was published in December 2019, and its earlier values are
+assigned retroactively by the provider. Classification rows are snapshots, so
+the daily-factor gap check does not apply to them; instead, the sync fails
+when the provider returns no row of a classification for a snapshot date.
+
+The RQ instrument reference rows that carry an `industry` column are retrieved
+at sync time and stamped with that retrieval date as `snapshot_date`. They
+describe the present, not history, and MUST NOT serve as historical
+classification data. In `illustrative` runs only, a current snapshot MAY be
+used if every resulting check carries the reason code
+`CURRENT_CLASSIFICATION_SNAPSHOT` and the Run records the warning; SDK v1 does
+not implement this fallback yet.
+
+Strategy code may name groups through its own constants. The `citics_2019`
+level-1 codes are:
+
+| Code | Industry | Code | Industry | Code | Industry |
+| --- | --- | --- | --- | --- | --- |
+| `10` | 石油石化 | `27` | 电力设备及新能源 | `40` | 银行 |
+| `11` | 煤炭 | `28` | 国防军工 | `41` | 非银行金融 |
+| `12` | 有色金属 | `30` | 汽车 | `42` | 房地产 |
+| `20` | 电力及公用事业 | `31` | 商贸零售 | `43` | 综合金融 |
+| `21` | 钢铁 | `32` | 消费者服务 | `50` | 交通运输 |
+| `22` | 基础化工 | `33` | 家电 | `60` | 电子 |
+| `23` | 建筑 | `34` | 纺织服装 | `61` | 通信 |
+| `24` | 建材 | `35` | 医药 | `62` | 计算机 |
+| `25` | 轻工制造 | `36` | 食品饮料 | `63` | 传媒 |
+| `26` | 机械 | `37` | 农林牧渔 | `70` | 综合 |
+
+For example:
+
+```python
+COMPUTERS, ELECTRONICS = "62", "60"  # citics_2019 level 1
+
+TECH_CAP = GroupWeightConstraint(
+    id="tech_cap",
+    classification="citics_2019:1",
+    groups=(COMPUTERS, ELECTRONICS),
+    upper=0.30,
+)
+```
+
+Level-2 and level-3 codes come from `rq.get_industry_mapping("citics_2019")`.
+
+**Benchmark weights.** Benchmarks use the framework index symbol, for example
+`"000300.SH"`. The recipe stores the official monthly weights from
+`rq.index_weights(index, date=month_end)` on calendar month-end snapshots;
+other snapshot dates carry membership only. The provider returns fractions,
+which are stored unchanged. A benchmark's snapshot is the latest weighted
+snapshot on or before `as_of`: the latest date on which any member has a
+weight. Membership-only dates are skipped. So the weights used mid-month are those of the
+previous month end, and around the June and December index reviews they can
+list the previous members for a few weeks. A snapshot older than
+`max_staleness_days` calendar days fails; with monthly weights, rules should
+allow at least 35 days. Weights MUST be finite and non-negative and sum to
+`1 +/- 1e-3`. Every member of the chosen snapshot MUST have a weight; a
+missing one fails with `CONSTRAINT_DATA_INVALID` naming the member, and the
+adapter never renormalizes. Benchmark members outside the strategy
+universe keep their benchmark weight, so they contribute negative active
+weight. Turning on `INDEX_WEIGHTS` does not add weights to dates synced
+earlier; those dates need one sync with `FORCE = True`.
+
+**Returns for risk budgets.** The core derives adjusted daily returns from the
+loaded bars with `returns_from_bars(bars)`: simple returns of the adjusted
+close, with a missing price leaving a missing return rather than a padded zero
+(strategy code gets the same values from
+`context.history("close", ...).pct_change(fill_method=None)`).
+`estimate_risk_model(returns, symbols, risk_model, as_of=...)` returns the
+covariance together with its diagnostics (window dates, complete and dropped
+sessions, and whether a repair was applied); `risk_model_covariance(...)`
+returns the covariance alone. The window is the last `lookback` sessions on or before
+`as_of` (the constraint data's `returns_through` in the optimizer and the core
+checks), chosen by date regardless of row order. Timestamps are reduced to
+their date first, and returns MUST have one row per session date: two rows on
+one date (09:30 and 15:00, say) fail with `CONSTRAINT_DATA_INVALID`. Within
+that window, sessions
+missing a return for any required symbol are dropped and are not replaced by
+older sessions; fewer than `minimum_observations` complete sessions raise
+`CONSTRAINT_DATA_MISSING`. The sample covariance is annualized and, when it is
+not positive definite, its eigenvalues are raised to
+`max(1e-10 * largest eigenvalue, 1e-12)`. The specification is part of the
+constraint, so the optimizer and the core build the same covariance with this
+function without reading each other's internals.
+
+**Validation errors.** Snapshot construction rejects malformed, duplicated,
+and future records. `validate_constraint_data(constraint_set, data, symbols)`
+then checks that the data can evaluate every constraint for the securities
+with non-zero weight. For grouped deviation constraints, it also checks the
+benchmark members with positive weight. The first problem raises
+`PortfolioConstraintError`, whose `code` is one of:
+
+| Code | Condition |
+| --- | --- |
+| `CONSTRAINT_SPEC_INVALID` | The set fails construction-time validation |
+| `CONSTRAINT_DATA_MISSING` | A required classification, benchmark, or return window is absent |
+| `CONSTRAINT_DATA_FUTURE` | Any record has an effective date later than `as_of` |
+| `CONSTRAINT_DATA_STALE` | A benchmark snapshot exceeds `max_staleness_days`, or a security's classification code exceeds `classification_max_staleness_days` |
+| `CONSTRAINT_DATA_DUPLICATE` | A symbol appears twice in one snapshot |
+| `CONSTRAINT_DATA_INVALID` | Malformed symbols or dates, negative or non-finite weights, benchmark weights outside the sum band, or the reserved group assigned by a provider |
+| `CONSTRAINT_DATA_VERSION_INVALID` | `data_version` does not match the snapshot contents |
+| `UNCLASSIFIED_SECURITY` | A security with non-zero weight has no group and `missing_policy="reject"` |
+
+Under `missing_policy="unclassified_group"`, securities without a group are
+placed in the reserved group `__unclassified__`. A constraint can bound it
+explicitly by naming it in `groups`, with both bounds. With `groups=None`
+("every group"), the group is evaluated whenever a security is placed in it
+(a held security in the core checks, a candidate in the optimizer), with the
+upper bound only: a lower bound on every industry would otherwise force the
+purchase of securities without a classification. A symbol belongs to
+exactly one group within one classification snapshot.
+
+### 14.5 Calculation Semantics
+
+All quantities use the full weight vector being checked. The vector includes
+current holdings that are leaving the portfolio and excludes cash. Let $w_i$ be
+the portfolio weight, $b_i$ the benchmark weight, $G$ a group, and $\Sigma$
+the covariance matrix.
+
+| Kind | Quantity |
+| --- | --- |
+| `group_weight` | $W_G = \sum_{i \in G} w_i$ |
+| `benchmark_deviation` | $D_G = \sum_{i \in G} w_i - \sum_{i \in G} b_i$, or $w_i - b_i$ per security |
+| `risk_budget` | $RC_G = \dfrac{\sum_{i \in G} w_i (\Sigma w)_i}{w^\top \Sigma w}$ |
+
+Benchmark deviation uses raw weights. Cash is not rescaled into the risky
+portfolio, so holding cash counts as an underweight against a fully invested
+benchmark. A deviation constraint is checked as
+$-\text{max\_abs\_deviation} \le D \le \text{max\_abs\_deviation}$.
+
+Risk contributions match the existing `risk_contributions` output of
+`optimize_portfolio(...)`. They sum to one over risky holdings, and a single
+contribution can be negative when it hedges the rest of the portfolio. When
+$w^\top \Sigma w \le 10^{-20}$, risk-budget checks are `not_evaluated` with
+`RISK_UNDEFINED`, and they fail. A book with no risky holdings (every weight
+zero, all cash) needs no covariance: its risk-budget checks are
+`not_evaluated` with `NO_RISKY_HOLDINGS` and do not fail the target or block a
+plan, because with no risk there is no share to exceed. A security-level
+budget then has no subject and produces no check. SDK v1 supports only upper risk budgets because lower bounds
+on risk contributions make the feasible set non-convex.
+
+**Worked example.** Three securities: `AAA` and `BBB` are in group `TECH`, and
+`CCC` is in `FIN`. Annual volatilities are 30%, 25%, and 15%. Correlations are
+0.6 (`AAA`, `BBB`), 0.2 (`AAA`, `CCC`), and 0.3 (`BBB`, `CCC`).
+
+| Symbol | Group | Weight $w$ | Benchmark $b$ |
+| --- | --- | --- | --- |
+| `AAA` | `TECH` | 0.40 | 0.20 |
+| `BBB` | `TECH` | 0.30 | 0.30 |
+| `CCC` | `FIN` | 0.25 | 0.50 |
+| cash | | 0.05 | |
+
+- Group weight: $W_{TECH} = 0.70$. Under `upper=0.60`, slack is $-0.10$ and
+  the check fails.
+- Benchmark deviation: $D_{TECH} = 0.70 - 0.50 = +0.20$ and
+  $D_{FIN} = 0.25 - 0.50 = -0.25$. Five percentage points of the FIN
+  underweight come from cash.
+- Risk budget: portfolio volatility is 18.90%. Contributions are 0.5795,
+  0.3323, and 0.0882, so $RC_{TECH} = 0.9118$. Under `upper=0.40`, the check
+  fails with slack $-0.5118$.
+
+The shared three-security test fixture MUST encode this example, and the
+constraint data, optimizer, and core verification tests MUST assert these
+values.
+
+### 14.6 Hard Constraints, Tolerance, and Infeasibility
+
+`tolerance` absorbs solver and floating-point error only. It is not a business
+band. A solution 0.5 percentage points over a 30% cap fails.
+
+**Priorities.** SDK v1 defines priority as follows, and has no relaxation order:
+
+- Every declared constraint is hard. None may be dropped or loosened to make an
+  allocation feasible, and the optimizer never switches method.
+- The project layer takes precedence over the strategy layer: both are always
+  checked, so a strategy-layer rule can only tighten a project-layer rule.
+- When the limits conflict, the adjustment options reported to the user
+  (section 14.9) are ordered by the smallest change, measured in each limit's
+  own units. They are advice; nothing is applied without the user changing the
+  rules.
+
+When no weight vector satisfies every hard constraint together with the gross,
+single-name, cash, and turnover limits, optimization fails and reports the
+conflicting constraints. It never drops a constraint silently. For example, a
+current 40% technology weight, a 30% technology cap, and `max_turnover=0.05`
+cannot all hold, because the cap needs at least 10 percentage points of
+selling: the options are a 35% cap or a 10% turnover limit.
+
+Execution can leave planned weights in violation even when the target weights
+pass. Section 14.10 defines the full planned-weight rule. The agreed principle:
+a planned vector passes when it satisfies every constraint, or when every
+violated check is closer to feasibility than the pre-trade portfolio. For
+example, the target cuts technology from 40% to 30%. A limit-down technology
+stock allows only 4 percentage points of selling, so the plan reaches 36%. That
+check gets status `improved` with `reference=0.40`. The plan executes rather
+than leaving the portfolio at 40%. A planned vector that worsens any violated
+check, or creates a new violation, is blocked.
+
+Constraints are checked when the decision is made and when the execution plan
+is formed. Weight drift between rebalances is not checked and is not a
+violation.
+
+### 14.7 Compatibility
+
+`constraints` and `constraint_data` are optional keyword arguments of
+`optimize_portfolio(...)`. Calls without them behave exactly as before, and the
+existing `max_weight`, `target_gross`, and `max_turnover` arguments keep their
+meaning. A project without `portfolio_constraints` settings has no
+project-layer checks. Frozen historical Runs are never re-evaluated against
+constraints.
+
+### 14.8 Deferred Features
+
+The following features are outside SDK v1 and require a new contract revision:
+
+- user-defined groups, either a static `symbol -> group` mapping declared in
+  source or groups computed at run time;
+- soft constraints, penalties, and priority-ordered relaxation;
+- lower bounds on risk contributions;
+- intraperiod checks of weight drift.
+
+### 14.9 Optimizer Interface
+
+`optimize_portfolio(..., constraints=None, constraint_data=None)` accepts a
+strategy-layer `PortfolioConstraintSet` and the `PortfolioConstraintData` from
+`context.constraint_data()`, always together. Without them it behaves exactly
+as before (section 14.7).
+
+**Enforcement.** Every constraint becomes an inequality of the SLSQP problem:
+
+| Method | How constraints apply |
+| --- | --- |
+| `minimum_variance`, `risk_parity`, `max_sharpe` | Added to the method's own objective |
+| `equal_weight`, `hrp` | The unconstrained weights are computed first, then projected: the feasible weights closest to them in squared distance |
+
+The existing single-name, gross, cash, and turnover limits, current holdings,
+and exiting positions keep their meaning. Risk budgets use the covariance of
+`estimate_risk_model` (section 14.4) over the dated returns passed in, before
+any row is dropped. Returns passed for constraint-aware optimization must be
+indexed by session date; rows after the constraint data's `returns_through`
+are ignored, so at the open a strategy may pass history that includes the
+current session and the optimizer still matches the core. Request one more
+session of history than `lookback` if the window should stay full. Compute them as
+`context.history(field, ...).pct_change(fill_method=None)` so they match the
+core's `returns_from_bars`.
+
+**Recheck.** The returned weights are checked with `evaluate_constraints`
+exactly as the core will check them: the same weights, the same data, and risk
+models estimated over the securities they hold. A failing check is never
+returned as a result.
+
+**Diagnostics.** On success, `diagnostics` adds:
+
+| Key | Content |
+| --- | --- |
+| `constraint_checks` | `constraint_check_record(...)` of the checks, bounded to 32,000 bytes so the whole diagnostics fit a `PortfolioDecision` |
+| `binding_constraints` | Passing checks within `BINDING_SLACK` (1e-4) of a bound: the limits that shape the allocation |
+| `risk_models` | `estimate_risk_model` diagnostics: window, dropped sessions, covariance repair |
+| `unclassified_symbols` | Securities placed in `__unclassified__`, by classification |
+
+**Errors.** `PortfolioOptimizationError` is a `ValueError` with these fields;
+`to_dict()` returns them as JSON:
+
+| Field | Content |
+| --- | --- |
+| `code` | `INVALID_INPUT`, `INSUFFICIENT_HISTORY`, `COVARIANCE_INVALID`, `CONSTRAINTS_INFEASIBLE`, `SOLVER_FAILED`, or `SOLUTION_VIOLATES` |
+| `conflicting_constraints` | Constraint ids, plus `max_weight`, `max_turnover`, or `target_gross` when those limits take part |
+| `checks` | The failing checks, when the solution was checked |
+| `solver` | SLSQP `status`, `message`, and `iterations` |
+| `suggestions` | Adjustment options (below) |
+
+Missing or invalid constraint data raises `PortfolioConstraintError` instead,
+so data errors stay distinct from optimization errors.
+
+**Infeasibility diagnosis.** When the solver fails or its solution fails a
+check, a linear program gives each linear limit (single-name cap, group
+weights, benchmark deviations, turnover) an elastic that lets it be exceeded,
+and minimizes the total, in each limit's own units. A zero total means the
+linear limits can hold together: the error is `SOLVER_FAILED`, naming any risk
+budgets as possible conflicts because they are nonlinear and outside the test.
+Otherwise the error is `CONSTRAINTS_INFEASIBLE`. Option 1 is the smallest
+combined relaxation; each further option is the smallest relaxation that leaves
+one limit of option 1 unchanged. Each suggestion records `option`,
+`constraint_id`, `subject`, `bound`, `current`, `suggested` (rounded outward to
+0.01 percentage point), `change`, and `sufficient`. None is applied.
+Without risk budgets, every option suffices on its own (`sufficient: true`).
+With risk budgets active, the options resolve the conflict among the linear
+limits only: `sufficient` is false, and the message names the risk budgets that
+were not checked.
+
+**Risk-budget capacity.** Risk contributions sum to one. When a risk budget's
+subjects cover every candidate, at most $n$ of them (those holding a
+candidate) share that total, so an upper limit below $1/n$ cannot hold for any
+weights. Before solving, the optimizer reports such a budget as
+`CONSTRAINTS_INFEASIBLE` with a suggestion to raise its upper to at least $1/n$
+(`sufficient: false`: necessary, but the other rules may still conflict). Two
+stocks with each contribution capped at 45% fail here, since $2 \times 0.45 < 1$.
+
+### 14.10 Core Verification and Results
+
+For each new target decision, the core runs `verify_portfolio_constraints(...)`
+against the project-layer set and the decision's strategy-layer set. It uses
+classification and benchmark snapshots supplied by the core for that decision
+date, plus a separately keyed covariance for each required `RiskModelSpec`. The
+strategy's claimed diagnostics never establish that a check passed. Each
+evaluation produces `ConstraintCheck` records with `stage="target"` and the
+applicable layer, rule hash, and core data version. Every declared constraint
+must produce a check, and every check must pass. Missing inputs, a mismatched
+decision date or data version, undefined risk, and any failed check reject the
+target before the decision is accepted. A cash-only target passes its risk
+budgets (section 14.5, `NO_RISKY_HOLDINGS`).
+
+**Inputs.** Before a run, the core adds the classifications and benchmarks of
+the project-layer set to the data it loads and locks, so project rules work
+even when strategy code declares nothing. The strategy worker and the event
+engine each build a `ConstraintInputs` over the same loaded frames; both checks
+use `constraint_data_from_frames` and `estimate_risk_models` through it, and
+`PortfolioContext.constraint_data()` returns the same data the target check
+uses, including `returns_through`, which the engine sets for each event. Risk
+models cover the securities with non-zero weight in the vector being checked.
+
+**Target check failure.** A failing target check, or missing or invalid
+constraint data, fails the run. Continuing with another portfolio would
+present a result that the strategy did not choose. The error carries
+`details`: the violation record (`code`, `stage`, `as_of`, and the bounded
+checks) or the `PortfolioConstraintError`/`PortfolioOptimizationError`
+fields. The job keeps them as `error_code` and `error_details`, and preview
+returns them in the HTTP error detail.
+
+**Planned-weight rule.** After liquidity, cash, and transaction-cost
+adjustments, the core checks the executable holdings against the pre-trade
+book on the execution date's data. Executable holdings are fractions of the
+pre-trade NAV that sized the orders. Costs shape those quantities; the later
+charge to cash scales every weight alike, like price drift, and is not itself
+a violation. Otherwise a plan whose target sits on a bound would be blocked by
+its own commission. Risk windows end on the last return known when the orders
+execute: the previous session for an open execution, the execution date for a
+close execution. Both books report the same subjects: groups come from every
+security held before or after the trades, so a sector, or `__unclassified__`,
+that only one book holds is checked at zero weight in the other.
+
+| Planned check | Result |
+| --- | --- |
+| Every check passes | Booked |
+| A check still fails but is strictly closer to feasibility than before the trades (beyond `tolerance`) | Booked; the check has status `improved` and `reference` set to the pre-trade value |
+| Any check is worse, unchanged while failing, or newly failing | The plan is not booked: holdings, cash, and entry prices stay at their pre-trade state, every attempted trade is recorded with rejection reason `portfolio_constraint`, and the run continues with warning `PORTFOLIO_CONSTRAINT_BLOCKS` |
+
+Blocking uses the engine's ordinary rejection path; there is no separate
+ledger. Missing execution-date data fails the run. When both books are cash
+(an account that starts in cash and cannot trade), the plan is checked like any
+other: its risk-budget checks are `NO_RISKY_HOLDINGS`, nothing is blocked, and
+the unfilled orders take the ordinary rejection path.
+
+**Recording.** Each accepted decision's event carries `portfolio_constraints`.
+Session events and the `fill` and `rejection` events that follow an execution
+are all recorded, so a target returned by a fill or rejection handler keeps
+its evidence. The record holds
+`stage`, `as_of`, `data_version`, `returns_through`, `constraint_set_sha256` for both layers,
+benchmark snapshot dates, the bounded checks, `binding`,
+`unclassified_symbols`, and `risk_models`. Each execution audit row carries the
+planned evidence and `plan_blocked`; a blocked plan keeps the full evidence
+of the check that blocked it (data version, `returns_through`, rule hashes,
+risk models) together with the failure. For every distinct `data_version`, the
+engine rebuilds the data from its own frames and compares versions; a different
+rebuilt version is listed in `data_version_mismatches` with warning
+`PORTFOLIO_CONSTRAINT_DATA_MISMATCH`. `run_diagnostics.portfolio_constraints`
+summarizes the rule hashes, check counts by status, planned plans passed,
+improved, and blocked, blocked plan dates, binding limits, unclassified
+securities, covariance repairs, and the number of data versions verified.
+
+A Run records data versions, not copies of the data. Anyone can rebuild the
+data for a check's `as_of` from the same runtime store with
+`constraint_data_from_frames`, confirm the `data_version`, and re-run the check.
+After the store is updated, a rebuilt version that differs is detected, not
+substituted. Keeping the original data restorable across store updates is the
+job of the research data snapshots and manifests in issue #15, which share
+unchanged data between runs; a Run does not store its own copy.
+
+**API and workbench.** The backtest summary includes the run summary and
+`portfolio_constraint_rejection_count`. `GET /backtests/{id}/events?kind=constraints`
+pages the decision evidence and planned checks in the order they happened: by
+date, and within a date the open execution, the handlers that follow it, the
+open decision, then the same for the close. `order=desc` pages newest first;
+the validation workbench uses it to show the most recent evidence of both
+stages. Rule and data
+fingerprints are returned unredacted as public audit identifiers. The strategy
+workbench preview shows the target evidence, or the failure with its
+adjustment options; the validation workbench shows the run summary, recent
+evidence, and, for a failed job, the structured failure. A risk service can
+read the same JSON from these endpoints.
 
 ## 15. Event and Stateful Policy Contract
 

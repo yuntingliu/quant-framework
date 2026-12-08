@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+from typing import Any, Mapping
 
 import pandas as pd
 
@@ -24,6 +25,19 @@ _EXECUTION_COUNTER_FIELDS = (
     "limit_down_rejection_count",
     "capacity_rejection_count",
     "cash_rejection_count",
+    "portfolio_constraint_rejection_count",
+)
+# Portfolio-constraint fingerprints are public audit identifiers (contract 14.3):
+# they let a reader re-check a frozen Run, so they are not redacted as internal ids.
+_PUBLIC_FINGERPRINT_KEYS = frozenset(
+    {
+        "data_version",
+        "constraint_set_sha256",
+        "project_constraint_set_sha256",
+        "strategy_constraint_set_sha256",
+        "recorded",
+        "rebuilt",
+    }
 )
 
 
@@ -145,7 +159,11 @@ def _execution_sample(row: dict) -> dict:
     }
 
 
-def _public_event_value(value: object) -> object:
+def _public_event_value(value: object, *, fingerprint: bool = False) -> object:
+    if fingerprint and isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value):
+        return value
+    if fingerprint and isinstance(value, list):
+        return [_public_event_value(item, fingerprint=True) for item in value]
     if isinstance(value, str):
         text = value.splitlines()[0]
         text = re.sub(r"[A-Za-z]:\\[^\s\"']+", "<internal-path>", text)
@@ -160,7 +178,11 @@ def _public_event_value(value: object) -> object:
         return [_public_event_value(item) for item in value]
     if isinstance(value, dict):
         return {
-            key: _public_event_value(item)
+            key: _public_event_value(
+                item,
+                fingerprint=key in _PUBLIC_FINGERPRINT_KEYS
+                or (fingerprint and isinstance(item, (str, list))),
+            )
             for key, item in value.items()
             if key
             not in {
@@ -342,6 +364,7 @@ def build_backtest_summary(record: dict) -> dict:
             "execution_invalid_reasons", diagnostics.get("execution_invalid_reasons")
         ) or []),
         "execution_fidelity": _public_event_value(execution_fidelity),
+        "portfolio_constraints": _public_event_value(diagnostics.get("portfolio_constraints")),
         **execution_summary,
     }
 
@@ -351,23 +374,71 @@ def get_backtest_summary(backtest_id: str) -> dict | None:
     return build_backtest_summary(record) if record is not None else None
 
 
+def _constraint_row_order(item: Mapping[str, Any]) -> tuple[str, int]:
+    """Sort key for constraint evidence: date, then the moment within the session.
+
+    An open execution's planned check comes first, then handlers reacting to
+    it, then the open decision; the close follows in the same order.  Open
+    evidence ends its risk window before the date (``returns_through``).
+    """
+
+    date = str(item.get("date") or "")
+    if item.get("kind") == "planned_constraint_check":
+        return date, 0 if item.get("activation") == "next_session_open" else 3
+    evidence = item.get("portfolio_constraints") or {}
+    through = str(evidence.get("returns_through") or date)
+    at_open = item.get("event") == "session_open" or through < date
+    if item.get("event") in {"session_open", "session_close"}:
+        return date, 2 if at_open else 5
+    return date, 1 if at_open else 4
+
+
 def get_backtest_event_page(
     backtest_id: str,
     *,
     kind: str,
     offset: int,
     limit: int,
+    order: str = "asc",
 ) -> dict | None:
+    """One page of a stored run's rows; ``order="desc"`` pages newest first."""
+
+    if order not in {"asc", "desc"}:
+        raise ValueError("order must be asc or desc")
     record = get_backtest(backtest_id)
     if record is None:
         return None
+    events = list(record.get("events") or [])
+    executions = list(record.get("executions") or [])
     collections = {
-        "executions": list(record.get("executions") or []),
-        "events": list(record.get("events") or []),
+        "executions": executions,
+        "events": events,
+        # Constraint evidence: target checks on decision events and planned
+        # checks on executions, in the order they happened across both stages.
+        "constraints": sorted(
+            [
+                *(item for item in events if item.get("portfolio_constraints")),
+                *(
+                    {
+                        "kind": "planned_constraint_check",
+                        "date": item.get("entry_date"),
+                        "activation": item.get("activation"),
+                        "decision_date": item.get("decision_date"),
+                        "plan_blocked": bool(item.get("plan_blocked")),
+                        "portfolio_constraints": item["portfolio_constraints"],
+                    }
+                    for item in executions
+                    if item.get("portfolio_constraints")
+                ),
+            ],
+            key=_constraint_row_order,
+        ),
     }
     if kind not in collections:
-        raise ValueError("kind must be executions or events")
+        raise ValueError("kind must be executions, events, or constraints")
     rows = collections[kind]
+    if order == "desc":
+        rows = rows[::-1]
     start = max(0, int(offset))
     size = max(1, min(int(limit), 100))
     page = [_public_event_value(item) for item in rows[start : start + size]]
@@ -377,6 +448,7 @@ def get_backtest_event_page(
         "kind": kind,
         "offset": start,
         "limit": size,
+        "order": order,
         "total": len(rows),
         "next_offset": start + len(page) if start + len(page) < len(rows) else None,
         "rows": page,
