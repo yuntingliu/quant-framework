@@ -536,6 +536,12 @@ def _summary(trials: list[_Trial]) -> dict[str, Any]:
     qualified = sum(row["qualified"] for row in rows)
     costs = [row["cost_usd"] for row in rows if row["cost_usd"] is not None]
     total = math.fsum(costs) if n and len(costs) == n else None
+    elapsed_sources = Counter(row["elapsed_source"] for row in rows)
+    measured_sources = {source for source in elapsed_sources if source != "unrecorded"}
+    mixed_clocks = len(measured_sources) > 1
+    elapsed = _describe(row["elapsed_seconds"] for row in rows)
+    if mixed_clocks:
+        elapsed = {**elapsed, "median": None, "p90": None}
     return {
         "trial_count": n,
         "attempt_count": sum(row["recorded_attempt_count"] for row in rows),
@@ -564,7 +570,13 @@ def _summary(trials: list[_Trial]) -> dict[str, Any]:
             if not qualified
             else "incomplete_cost_capture" if total is None else "defined"
         ),
-        "elapsed_seconds": _describe(row["elapsed_seconds"] for row in rows),
+        "elapsed_seconds": elapsed,
+        "elapsed_source_counts": dict(sorted(elapsed_sources.items())),
+        "elapsed_seconds_status": (
+            "mixed_latency_clocks"
+            if mixed_clocks
+            else "single_clock" if measured_sources else "unrecorded"
+        ),
         "end_to_end_seconds": _describe(row["end_to_end_seconds"] for row in rows),
         "runner_window_seconds": _describe(row["runner_window_seconds"] for row in rows),
         "human_intervention_count": _describe(row["human_intervention_count"] for row in rows),
@@ -1033,7 +1045,7 @@ def build_report(
             "qualification_denominator": "all_recorded_trials_in_stratum",
             "cost_per_qualified_denominator": "qualified_trials_in_stratum",
             "cost_per_qualified_numerator": "all_observed_costs_including_failed_attempts_and_retries",
-            "elapsed_time_population": "all_recorded_trials_with_measured_runner_or_end_to_end_elapsed_time",
+            "elapsed_time_population": "all_recorded_trials_with_measured_time_pooled_only_within_one_clock_source",
             "paired_estimate": "equally_weighted_task_means_of_right_minus_left_repetition_differences",
             "paired_interval": "task_cluster_bootstrap_with_conservative_bounds_for_constant_qualification_differences",
             **settings,

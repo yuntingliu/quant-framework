@@ -334,6 +334,39 @@ def test_runner_timing_checks_numeric_and_timezone_aware_datetimes(start, end):
     assert timing["timing_reasons"] == ["runner_duration_mismatch"]
 
 
+def test_summary_does_not_pool_mixed_latency_clocks():
+    runner_only = _record("risk-1", "B", 0, elapsed=5.0)
+    observer = _record("risk-1", "B", 1, elapsed=5.0)
+    observer[0]["resources"]["end_to_end_seconds"] = 10.0
+    summary = _report([runner_only, observer])["summaries"][0]
+    assert summary["elapsed_source_counts"] == {
+        "observer_end_to_end": 1,
+        "runner_window": 1,
+    }
+    assert summary["elapsed_seconds_status"] == "mixed_latency_clocks"
+    assert summary["elapsed_seconds"] == {"observations": 2, "median": None, "p90": None}
+    assert summary["end_to_end_seconds"] == {"observations": 1, "median": 10.0, "p90": 10.0}
+    assert summary["runner_window_seconds"] == {"observations": 2, "median": 5.0, "p90": 5.0}
+
+
+def test_summary_pools_a_single_latency_clock():
+    first = _record("risk-1", "B", 0, elapsed=20.0)
+    second = _record("risk-1", "B", 1, elapsed=28.0)
+    summary = _report([first, second])["summaries"][0]
+    assert summary["elapsed_source_counts"] == {"runner_window": 2}
+    assert summary["elapsed_seconds_status"] == "single_clock"
+    assert summary["elapsed_seconds"] == {"observations": 2, "median": 24.0, "p90": 27.2}
+
+
+def test_summary_marks_unrecorded_latency():
+    record = _record("risk-1", "B", 0)
+    record[0]["timestamps"] = {}
+    summary = _report([record])["summaries"][0]
+    assert summary["elapsed_source_counts"] == {"unrecorded": 1}
+    assert summary["elapsed_seconds_status"] == "unrecorded"
+    assert summary["elapsed_seconds"] == {"observations": 0, "median": None, "p90": None}
+
+
 @pytest.mark.parametrize("start,end", [
     ("2026-12-08T00:00:10Z", "2026-12-08T00:00:00Z"),
     ("2026-12-08T00:00:00", "2026-12-08T00:00:10"),
