@@ -397,7 +397,7 @@ CREATE TABLE IF NOT EXISTS risk_analyses (
     input_hash TEXT PRIMARY KEY,
     account_id TEXT NOT NULL,
     price_date TEXT,
-    method TEXT NOT NULL DEFAULT 'holdings_risk_v1',
+    method TEXT NOT NULL DEFAULT 'holdings_risk_v2',
     inputs_json TEXT NOT NULL,
     result_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))

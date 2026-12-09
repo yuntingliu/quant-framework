@@ -64,7 +64,7 @@ def test_the_result_is_reproducible_and_carries_its_hash():
     second = analyse(inputs)
     assert first == second
     assert first["input_hash"] == input_hash(inputs)
-    assert first["method"] == "holdings_risk_v1"
+    assert first["method"] == "holdings_risk_v2"
     assert first["disclaimer"] == DISCLAIMER
     assert "frequency" in first["assumptions"]
 
@@ -243,3 +243,42 @@ def test_volatility_is_annualized_from_daily_returns():
     assert volatility is not None and math.isfinite(volatility)
     assert 0.0 < volatility < 2.0, "daily equity series should annualize into a plausible band"
     assert result["portfolio"]["observations"] > 100
+
+
+def test_tail_risk_is_evaluated_with_a_positive_loss():
+    result = analyse(make_inputs())
+    tail = result["tail"]
+    assert tail["evaluated"] is True
+    assert tail["method"] == "historical simulation"
+    assert tail["observations"] >= 60
+    assert 0.0 <= tail["value_at_risk"] < 0.25
+    assert tail["expected_shortfall"] >= tail["value_at_risk"] - 1e-12
+
+
+def test_a_stricter_confidence_cannot_lower_the_loss():
+    loose = analyse(make_inputs(parameters=HoldingsRiskParameters(confidence=0.95)))["tail"]
+    strict = analyse(make_inputs(parameters=HoldingsRiskParameters(confidence=0.99)))["tail"]
+    assert strict["value_at_risk"] >= loose["value_at_risk"] - 1e-12
+    assert strict["expected_shortfall"] >= loose["expected_shortfall"] - 1e-12
+
+
+def test_diversification_ratio_and_correlation_are_reported():
+    result = analyse(make_inputs())
+    portfolio = result["portfolio"]
+    ratio = portfolio["diversification_ratio"]
+    assert ratio is not None and ratio >= 1.0 - 1e-9, "spreading cannot increase volatility"
+    assert portfolio["weighted_average_volatility"] >= portfolio["annualized_volatility"]
+    correlation = portfolio["average_pairwise_correlation"]
+    assert correlation is not None and -1.0 <= correlation <= 1.0
+
+
+def test_tail_risk_reports_gaps_instead_of_zeros():
+    inputs = make_inputs(
+        days=90, parameters=HoldingsRiskParameters(minimum_observations=120)
+    )
+    tail = analyse(inputs)["tail"]
+    assert tail["evaluated"] is False
+    assert tail["value_at_risk"] is None
+    assert tail["expected_shortfall"] is None
+    assert tail["observations"] == 0
+    assert "minimum" in tail["note"] or "enough price history" in tail["note"]

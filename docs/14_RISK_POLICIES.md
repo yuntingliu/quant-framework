@@ -47,10 +47,19 @@ force at that moment, and the old rows stay readable.
 | `max_turnover` | Largest turnover of one pass, as share of equity | 2.0 |
 | `max_participation` | Largest order as share of average daily volume (`null` disables) | 0.10 |
 | `volume_lookback_days` | Trading days behind the volume average | 20 |
+| `max_price_age_days` | Largest accepted age of the price date (`null` disables) | null |
 
 `min_cash_weight` and `max_gross_exposure` are independent bounds, not shares of
 one budget: an 80% invested / 20% cash portfolio satisfies both a 10% cash floor
 and a 100% exposure cap. Each bound is checked on its own.
+
+`max_price_age_days` is the data-quality rule: when set, an order is refused if
+the snapshot's price date is older than the limit, with a message naming the age
+and the date. A missing, unreadable or future-dated price date is a **warning**
+(`price_date_unknown`) instead of a guessed age. The rule is off by default, so
+enabling it is a recorded policy change rather than a silent one: the bundled
+sample ends before the current date, and turning it on would (correctly) stop
+trading on stale data.
 
 The baseline is deliberately non-binding for the limits that did not exist
 before, so deploying the policy does not silently refuse portfolios that used to
@@ -214,6 +223,12 @@ holds, from daily closes:
   weights, replayed on the supplied history;
 * **parameter shocks** — every price down 10%, volatility × 1.5, and every
   pairwise correlation shifted by +0.2;
+* **tail risk** — historical Value-at-Risk at the configured confidence and the
+  expected shortfall beyond it, reported as positive losses (a 95% VaR of 2.1%
+  means the worst 5% of the supplied days lost at least 2.1%);
+* **diversification** — the weighted average of the positions' volatilities, the
+  diversification ratio against the portfolio volatility, and the average
+  pairwise correlation;
 * **assumptions and gaps** — frequency, window, source, and an explicit
   `unevaluated` block for positions without enough history.
 
@@ -245,8 +260,9 @@ co-movement of those holdings; they are not a forecast and not a guarantee.
 | `POST /api/paper/risk/resume` | Clears a pause explicitly, recording why |
 
 The Risk Console (`apps/desktop/src/widgets/execution/RiskConsole.tsx`) shows the
-active rulebook, separates blocking checks from warnings and research notes, and
-exposes the holdings analysis.
+active rulebook, the account's compliance with it (breached limits and any active
+transition window), separates blocking checks from warnings and research notes,
+and exposes the holdings analysis, including tail risk and diversification.
 
 ### Where it lives in the workbench
 
@@ -270,8 +286,9 @@ the dry run and the compliance snapshot — is `python scripts/check_paper_risk.
 | --- | --- |
 | `tests/execution/test_risk_policy.py` | Validation, versioning, immutability, activation precedence |
 | `tests/execution/test_risk_guard.py` | Thresholds, cash, non-finite values, missing prices, existing positions, pause and resume, fingerprints, severity |
+| `tests/execution/test_price_freshness.py` | The optional price-age rule: fresh, stale, boundary, disabled, unknown dates, validation |
 | `tests/execution/test_risk_transition.py` | Pre-existing breaches, transition window, expiry, per-symbol concentration, flow limits staying hard, publish impact |
-| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, unevaluated gaps, reproducibility |
+| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, tail risk, diversification, unevaluated gaps, reproducibility |
 | `tests/execution/test_paper_risk_service.py` | The five acceptance criteria end to end at the service layer |
 | `tests/api/test_paper_risk_api.py` | The same guarantees through HTTP, including a direct call that bypasses the UI |
 

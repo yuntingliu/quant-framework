@@ -247,6 +247,35 @@ export function RiskConsoleWidget() {
               <strong>effective positions</strong>
               <span>{fixed(analysis.concentration?.effective_positions)}</span>
             </div>
+            <div className="risk-row">
+              <CheckCircle2 size={16} className="ok" />
+              <strong>
+                value at risk ({Math.round((analysis.tail?.confidence ?? 0.95) * 100)}%)
+              </strong>
+              <span>{percent(analysis.tail?.value_at_risk)}</span>
+            </div>
+            <div className="risk-row">
+              <CheckCircle2 size={16} className="ok" />
+              <strong>expected shortfall</strong>
+              <span>{percent(analysis.tail?.expected_shortfall)}</span>
+            </div>
+            <div className="risk-row">
+              <CheckCircle2 size={16} className="ok" />
+              <strong>diversification ratio</strong>
+              <span>{fixed(analysis.portfolio?.diversification_ratio)}</span>
+            </div>
+            <div className="risk-row">
+              <CheckCircle2 size={16} className="ok" />
+              <strong>average correlation</strong>
+              <span>{fixed(analysis.portfolio?.average_pairwise_correlation)}</span>
+            </div>
+            {analysis.tail?.evaluated === false && (
+              <div className="risk-row">
+                <AlertTriangle size={16} className="warn" />
+                <strong>tail risk not evaluated</strong>
+                <span>{analysis.tail.note}</span>
+              </div>
+            )}
             {(analysis.scenarios?.items ?? []).map((scenario) => (
               <div className="risk-row" key={`scenario-${scenario.start}`}>
                 <AlertTriangle size={16} className="warn" />

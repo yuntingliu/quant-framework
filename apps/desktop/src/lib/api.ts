@@ -647,6 +647,18 @@ export interface PaperRiskAnalysis {
   }
   portfolio: {
     annualized_volatility: number | null
+    weighted_average_volatility: number | null
+    diversification_ratio: number | null
+    average_pairwise_correlation: number | null
+    observations: number
+    evaluated: boolean
+    note: string
+  }
+  tail: {
+    method: string
+    confidence: number
+    value_at_risk: number | null
+    expected_shortfall: number | null
     observations: number
     evaluated: boolean
     note: string

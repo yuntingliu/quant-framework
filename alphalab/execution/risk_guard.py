@@ -22,7 +22,7 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Iterable, Mapping
 
 from alphalab.execution.risk_policy import (
@@ -571,19 +571,89 @@ def _transition_permits(
     return False
 
 
+def _check_price_freshness(
+    report: _Report,
+    policy: RiskPolicy,
+    snapshot: AccountSnapshot,
+    today: date,
+) -> None:
+    """Refuse to trade on prices older than the policy allows.
+
+    A missing or unreadable price date is a warning, never a silent pass and never
+    a guessed date: the limit cannot be enforced without knowing the age.
+    """
+    limit = policy.limits.max_price_age_days
+    if limit is None:
+        report.rule("price_freshness", True, "disabled")
+        return
+    raw = str(snapshot.price_date or "").strip()
+    if not raw:
+        report.rule(
+            "price_date_unknown",
+            False,
+            "no price date recorded",
+            severity=SEVERITY_WARNING,
+            message=(
+                "No price date is recorded, so price freshness could not be evaluated "
+                f"against the {limit}-day limit."
+            ),
+        )
+        return
+    try:
+        priced = date.fromisoformat(raw[:10])
+    except ValueError:
+        report.rule(
+            "price_date_unknown",
+            False,
+            f"{raw!r} is not a readable date",
+            severity=SEVERITY_WARNING,
+            message=(
+                f"The price date {raw!r} is not readable as YYYY-MM-DD, so freshness "
+                f"could not be evaluated against the {limit}-day limit."
+            ),
+        )
+        return
+    age = (today - priced).days
+    if age < 0:
+        report.rule(
+            "price_date_unknown",
+            False,
+            f"{raw!r} is in the future",
+            severity=SEVERITY_WARNING,
+            message=f"The price date {raw!r} is in the future, so freshness cannot be judged.",
+        )
+        return
+    report.rule(
+        "price_freshness",
+        age <= limit,
+        f"{age} day(s) old / limit {limit}",
+        message=(
+            f"Prices are {age} day(s) old ({raw}); the rulebook allows at most {limit}."
+        ),
+        observed=float(age),
+        limit=float(limit),
+    )
+
+
 def evaluate(
     policy: RiskPolicy,
     snapshot: AccountSnapshot,
     orders: Iterable[Mapping[str, Any]],
     *,
     door: str = "unknown",
+    today: date | None = None,
 ) -> RiskVerdict:
-    """Judge proposed orders against one policy version and one account snapshot."""
+    """Judge proposed orders against one policy version and one account snapshot.
+
+    ``today`` exists so the price-freshness rule and the transition window can be
+    judged against an explicit day; production callers leave it out.
+    """
     report = _Report()
     normalized = _normalize_orders(orders)
     metrics = account_risk_metrics(snapshot)
     current_values = _state_values(snapshot)
     current_breaches = _state_breaches(policy, current_values)
+    reference_day = today or datetime.now(timezone.utc).date()
 
     report.rule(
         "policy",
@@ -619,6 +689,7 @@ def evaluate(
                 f"the resume condition is met ({policy.pause.describe()})."
             ),
         )
+    _check_price_freshness(report, policy, snapshot, reference_day)
 
     if not normalized:
         report.rule(
@@ -721,7 +792,15 @@ def evaluate(
     )
 
     if not usable:
-        return _finish(report, snapshot, policy, ProjectedAccount(applied=False), door, metrics)
+        return _finish(
+            report,
+            snapshot,
+            policy,
+            ProjectedAccount(applied=False),
+            door,
+            metrics,
+            today=reference_day,
+        )
 
     projected = _project(snapshot, usable, prices)
 
@@ -906,7 +985,7 @@ def evaluate(
             check=True,
         )
 
-    return _finish(report, snapshot, policy, projected, door, metrics)
+    return _finish(report, snapshot, policy, projected, door, metrics, today=reference_day)
 
 
 def _finish(
@@ -916,11 +995,12 @@ def _finish(
     projected: ProjectedAccount,
     door: str,
     metrics: AccountRiskMetrics,
+    today: date | None = None,
 ) -> RiskVerdict:
     current_values = _state_values(snapshot)
     current_breaches = _state_breaches(policy, current_values)
     breached_positions = _breached_position_weights(policy, snapshot)
-    transition_active = policy.transition.active_at()
+    transition_active = policy.transition.active_at(today)
     findings: list[RiskFinding] = []
     downgraded: list[str] = []
     for item in report.findings:

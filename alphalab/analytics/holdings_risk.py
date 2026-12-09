@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 TRADING_DAYS = 252
-METHOD = "holdings_risk_v1"
+METHOD = "holdings_risk_v2"
 DISCLAIMER = (
     "Risk metrics describe past co-movement of these holdings; they are not a "
     "forecast and not a guarantee of future returns."
@@ -108,6 +108,7 @@ def frozen_inputs(
         for symbol, values in sorted(series.items())
     }
     return {
+        "method": METHOD,
         "holdings": frozen_holdings,
         "series": frozen_series,
         "price_date": price_date,
@@ -138,6 +139,9 @@ def _empty_concentration() -> dict[str, Any]:
 def _empty_portfolio() -> dict[str, Any]:
     return {
         "annualized_volatility": None,
+        "weighted_average_volatility": None,
+        "diversification_ratio": None,
+        "average_pairwise_correlation": None,
         "observations": 0,
         "symbols": [],
         "evaluated": False,
@@ -145,6 +149,19 @@ def _empty_portfolio() -> dict[str, Any]:
             "Not evaluated: the analysis needs valued positions and enough price history "
             "before it can estimate a portfolio volatility."
         ),
+    }
+
+
+def _empty_tail(confidence: float, reason: str) -> dict[str, Any]:
+    """The stable shape of an unevaluated tail block: nulls, never zeros."""
+    return {
+        "method": "historical simulation",
+        "confidence": confidence,
+        "value_at_risk": None,
+        "expected_shortfall": None,
+        "observations": 0,
+        "evaluated": False,
+        "note": reason,
     }
 
 
@@ -221,6 +238,7 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         "concentration": _empty_concentration(),
         "contributions": [],
         "portfolio": _empty_portfolio(),
+        "tail": _empty_tail(parameters.confidence, "no valued holdings"),
         "scenarios": {
             "method": "worst historical windows for these weights",
             "window_days": parameters.scenario_window,
@@ -284,6 +302,10 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         warnings.append("No position had enough price history for a risk evaluation.")
         result["concentration"] = _concentration(result["holdings"], weights, evaluated)
         result["portfolio"] = _empty_portfolio()
+        result["tail"] = _empty_tail(
+            parameters.confidence,
+            "Not evaluated: no position had enough price history for a tail estimate.",
+        )
         result["shocks"] = _empty_shocks(
             "no position had enough price history to estimate volatility"
         )
@@ -296,6 +318,10 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
     weight_sum = float(sum(usable_weights.values()))
     if weight_sum <= 0:
         warnings.append("Evaluated positions carry no value, so weights cannot be formed.")
+        result["tail"] = _empty_tail(
+            parameters.confidence,
+            "Not evaluated: the evaluated positions carry no weight in the account.",
+        )
         return result
     normalized = {symbol: weight / weight_sum for symbol, weight in usable_weights.items()}
 
@@ -351,6 +377,8 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         volatility=volatility,
         observations=int(returns.dropna(how="any").shape[0]),
         symbols=list(covariance.columns),
+        annualized=annualized,
+        weights=vector,
     )
 
     scenario_frame = returns[list(normalized)].dropna(how="any")
@@ -364,6 +392,12 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         symbols=list(covariance.columns),
         total_value=total_value,
         parameters=parameters,
+    )
+    result["tail"] = _tail_block(
+        returns[list(normalized)],
+        normalized,
+        parameters.confidence,
+        parameters.minimum_observations,
     )
     result["as_of"] = str(returns.index.max().date()) if len(returns.index) else None
     return result
@@ -420,16 +454,81 @@ def _concentration(
 
 
 def _portfolio_block(
-    *, volatility: float | None, observations: int, symbols: Sequence[str]
+    *,
+    volatility: float | None,
+    observations: int,
+    symbols: Sequence[str],
+    annualized: Any | None = None,
+    weights: Any | None = None,
 ) -> dict[str, Any]:
+    weighted_volatility = None
+    diversification = None
+    average_correlation = None
+    if annualized is not None and weights is not None and np.isfinite(annualized).all():
+        deviations = np.sqrt(np.diag(annualized))
+        weighted_volatility = float(np.dot(weights, deviations))
+        if volatility is not None and volatility > 0:
+            diversification = weighted_volatility / volatility
+        if len(deviations) >= 2 and np.all(deviations > 0):
+            correlation = annualized / np.outer(deviations, deviations)
+            off_diagonal = ~np.eye(len(deviations), dtype=bool)
+            average_correlation = float(np.clip(correlation[off_diagonal].mean(), -1.0, 1.0))
     return {
         "annualized_volatility": volatility,
+        "weighted_average_volatility": weighted_volatility,
+        "diversification_ratio": diversification,
+        "average_pairwise_correlation": average_correlation,
         "observations": observations,
         "symbols": list(symbols),
         "evaluated": volatility is not None,
         "note": (
             "Annualized with 252 trading days from daily simple returns of the evaluated "
-            "positions only."
+            "positions only. The diversification ratio is the weighted average of the "
+            "positions' volatilities divided by the portfolio volatility; 1.0 means no "
+            "diversification benefit."
+        ),
+    }
+
+
+def _tail_block(
+    returns: pd.DataFrame,
+    weights: Mapping[str, float],
+    confidence: float,
+    minimum_observations: int,
+) -> dict[str, Any]:
+    """Historical Value-at-Risk and expected shortfall of these exact weights.
+
+    A loss is reported as a positive share of the portfolio. The numbers are a
+    description of the supplied history, never a forecast.
+    """
+    empty = _empty_tail(
+        confidence,
+        f"Not evaluated: historical tail risk needs at least {minimum_observations} "
+        "complete observations for every evaluated position.",
+    )
+    if returns.empty:
+        return empty
+    aligned = returns.dropna(how="any")
+    if len(aligned) < minimum_observations:
+        return empty
+    vector = np.array([weights[symbol] for symbol in aligned.columns], dtype=float)
+    daily = pd.Series(aligned.to_numpy(dtype=float) @ vector)
+    quantile = float(daily.quantile(1.0 - confidence))
+    tail = daily[daily <= quantile]
+    if tail.empty:
+        return empty
+    value_at_risk = max(0.0, -quantile)
+    expected_shortfall = max(0.0, -float(tail.mean()))
+    return {
+        "method": "historical simulation",
+        "confidence": confidence,
+        "value_at_risk": value_at_risk,
+        "expected_shortfall": expected_shortfall,
+        "observations": int(len(daily)),
+        "evaluated": True,
+        "note": (
+            "Losses are positive shares of the evaluated portfolio. Historical simulation "
+            "replays the supplied daily returns; it is not a forecast."
         ),
     }
 

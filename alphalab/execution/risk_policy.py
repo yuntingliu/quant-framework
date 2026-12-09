@@ -102,6 +102,8 @@ class RiskLimits:
     max_participation: float | None = 0.10
     #: How many trading days of volume history the participation cap looks back on.
     volume_lookback_days: int = 20
+    #: Largest accepted age of the price date, in days. ``None`` disables the check.
+    max_price_age_days: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -134,6 +136,13 @@ class RiskLimits:
             raise RiskPolicyError(
                 f"volume_lookback_days must be a positive whole number, got {lookback!r}"
             )
+        price_age = self.max_price_age_days
+        if price_age is not None:
+            if isinstance(price_age, bool) or not isinstance(price_age, int) or price_age < 0:
+                raise RiskPolicyError(
+                    "max_price_age_days must be zero or a positive whole number, "
+                    f"or null to disable it, got {price_age!r}"
+                )
         # ``min_cash_weight`` and ``max_gross_exposure`` are bounds, not shares of a
         # budget: an 80% invested / 20% cash portfolio satisfies both a 10% cash floor
         # and a 100% exposure cap. Their sum therefore carries no meaning, and the
