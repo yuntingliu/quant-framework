@@ -125,6 +125,43 @@ def test_index_weights_accept_the_range_response_frame() -> None:
     assert rows["weight"].tolist() == pytest.approx([0.6, 0.4])
 
 
+@pytest.mark.parametrize("weights", [None, pd.Series(dtype=float), pd.Series([np.nan], index=["000001.XSHE"])])
+def test_requested_weights_cannot_be_missing(weights) -> None:
+    with pytest.raises(DataValidationError, match="weights missing or incomplete"):
+        normalize_rq_index_components(
+            ["000001.XSHE"], index_symbol="000300.XSHG", snapshot_date="2024-06-30",
+            weights=weights, require_weights=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("dates", "valid"),
+    [
+        (["2024-06-28", "2024-06-28"], True),
+        (["2024-06-30", "2024-06-30"], True),
+        (["2024-07-01", "2024-07-01"], False),
+        (["2024-06-27", "2024-06-28"], False),
+        (["2024-06-28", None], False),
+    ],
+)
+@pytest.mark.parametrize("as_series", [False, True])
+def test_index_weight_effective_dates(dates, valid, as_series) -> None:
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(dates), "order_book_id": ["000001.XSHE", "600519.XSHG"],
+        "weight": [0.6, 0.4],
+    }).set_index(["date", "order_book_id"])
+    arguments = dict(
+        index_symbol="000300.XSHG", snapshot_date="2024-06-30",
+        weights=frame["weight"] if as_series else frame, require_weights=True,
+    )
+    if valid:
+        rows = normalize_rq_index_components(["000001.XSHE", "600519.XSHG"], **arguments)
+        assert rows["weight"].tolist() == pytest.approx([0.6, 0.4])
+    else:
+        with pytest.raises(DataValidationError, match="effective date"):
+            normalize_rq_index_components(["000001.XSHE", "600519.XSHG"], **arguments)
+
+
 def test_duplicate_index_weights_are_rejected() -> None:
     weights = pd.Series([0.5, 0.5], index=["000001.XSHE", "000001.XSHE"], name="weight")
 
@@ -491,4 +528,19 @@ def test_an_empty_classification_snapshot_fails_the_sync(tmp_path, monkeypatch) 
     # The sync stops at the empty snapshot instead of reaching the next step,
     # so the gap surfaces here rather than as CONSTRAINT_DATA_MISSING in a run.
     with pytest.raises(ValueError, match="no citics_2019:1 classification for 2024-01-31"):
+        probe_data_recipe(source, mode="run", root=tmp_path)
+
+
+@pytest.mark.parametrize("missing_weights", [None, pd.Series(dtype=float)])
+def test_recipe_rejects_empty_requested_month_end_weights(tmp_path, monkeypatch, missing_weights) -> None:
+    from alphalab.data_sdk.v1.recipe import RQDataAPI
+
+    fake = _ConstraintSyncRQ()
+    monkeypatch.setattr(fake, "index_weights", lambda *args, **kwargs: missing_weights)
+    monkeypatch.setattr(RQDataAPI, "_module", lambda _self: fake)
+    source = render_builtin_recipe(
+        "rq.a_share_research", start="2024-01-29", end="2024-01-31", symbols=["000001.SZ"]
+    )
+    source = source.replace("INDEX_WEIGHTS = False\n", "INDEX_WEIGHTS = True\n")
+    with pytest.raises(DataValidationError, match="weights missing or incomplete"):
         probe_data_recipe(source, mode="run", root=tmp_path)

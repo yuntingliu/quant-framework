@@ -218,7 +218,8 @@ def _quarter(value):
                 date=snapshot_date,
             )
             raw_weights = None
-            if INDEX_WEIGHTS and pd.Timestamp(snapshot_date).is_month_end:
+            require_weights = INDEX_WEIGHTS and pd.Timestamp(snapshot_date).is_month_end
+            if require_weights:
                 raw_weights = rq.index_weights(
                     rq_order_book_ids([index_symbol])[0],
                     date=snapshot_date,
@@ -228,6 +229,7 @@ def _quarter(value):
                 index_symbol=index_symbol,
                 snapshot_date=snapshot_date,
                 weights=raw_weights,
+                require_weights=require_weights,
             )
             if not components.empty:
                 members_by_date.setdefault(snapshot_date, set()).update(components["symbol"])

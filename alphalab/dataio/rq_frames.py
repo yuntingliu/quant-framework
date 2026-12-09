@@ -202,12 +202,16 @@ def normalize_rq_index_components(
     index_symbol: str,
     snapshot_date: str,
     weights: Any = None,
+    require_weights: bool = False,
 ) -> pd.DataFrame:
     """Normalize one dated ``rq.index_components`` response.
 
     ``weights`` is an optional ``rq.index_weights`` response for the same date.
     When supplied, the output gains a ``weight`` column of fractions; members
     without a provider weight keep a missing value rather than an invented one.
+    When require_weights is true, a missing or incomplete weighted snapshot
+    fails before publication. Dated responses must have one effective date
+    no later than the requested snapshot.
     """
 
     if raw is None:
@@ -233,14 +237,35 @@ def normalize_rq_index_components(
         }
     ).drop_duplicates(["date", "index_symbol", "symbol"])
     if weights is not None:
-        output["weight"] = output["symbol"].map(_index_weight_map(weights)).astype(float)
+        output["weight"] = output["symbol"].map(
+            _index_weight_map(weights, snapshot_date=date)
+        ).astype(float)
+    if require_weights and (
+        output.empty or "weight" not in output or output["weight"].isna().any()
+    ):
+        raise DataValidationError(
+            f"RQ index weights missing or incomplete for {index} on {date.date()}"
+        )
     return output
 
 
-def _index_weight_map(raw: Any) -> dict[str, float]:
+def _index_weight_map(raw: Any, *, snapshot_date: pd.Timestamp) -> dict[str, float]:
+    if isinstance(raw, pd.Series) and isinstance(raw.index, pd.MultiIndex):
+        raw = raw.rename("weight").to_frame()
     if isinstance(raw, pd.DataFrame):
         frame = _reset(raw)
         columns = _columns(frame)
+        date_column = columns.get("date") or columns.get("datetime") or columns.get("trading_date")
+        if date_column is not None and not frame.empty:
+            dates = pd.to_datetime(frame[date_column], errors="coerce")
+            if dates.isna().any():
+                raise DataValidationError("RQ index weights contain invalid effective dates")
+            effective_dates = dates.dt.date.unique()
+            if len(effective_dates) != 1 or effective_dates[0] > snapshot_date.date():
+                raise DataValidationError(
+                    "RQ index weights must have one effective date no later than "
+                    f"the snapshot date {snapshot_date.date()}"
+                )
         symbol_column = columns.get("order_book_id") or columns.get("symbol")
         weight_column = columns.get("weight")
         if symbol_column is None or weight_column is None:
