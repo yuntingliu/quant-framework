@@ -1502,7 +1502,7 @@ class ResultStore:
                     input_hash,
                     str(record["account_id"]),
                     record.get("price_date"),
-                    str(record.get("method") or "holdings_risk_v3"),
+                    str(record.get("method") or "holdings_risk_v4"),
                     json.dumps(record.get("inputs", {}), sort_keys=True),
                     json.dumps(record.get("result", {}), sort_keys=True),
                     record.get("created_at"),

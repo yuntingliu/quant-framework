@@ -39,6 +39,7 @@ def make_inputs(
     days: int = 400,
     parameters: HoldingsRiskParameters | None = None,
     volumes: dict[str, float] | None = None,
+    benchmark: dict | None = None,
 ) -> dict:
     series = make_series(days)
     holdings = []
@@ -57,10 +58,27 @@ def make_inputs(
         holdings=holdings,
         series=series,
         volumes=volumes,
+        benchmark=benchmark,
         price_date="2026-07-10",
         parameters=parameters or HoldingsRiskParameters(),
         source="demo",
     )
+
+
+def make_benchmark(days: int = 400, seed: int = 11) -> dict:
+    """The common factor the synthetic prices share, as a labelled proxy."""
+    rng = np.random.default_rng(seed)
+    factors = rng.normal(0.0, 0.01, size=days)
+    calendar = pd.date_range("2024-01-01", periods=days, freq="D")
+    prices = 100.0 * np.cumprod(1.0 + factors)
+    return {
+        "symbol": "PROXY",
+        "kind": "test",
+        "series": [
+            [str(calendar[day].date()), round(float(value), 6)]
+            for day, value in enumerate(prices)
+        ],
+    }
 
 
 def test_the_result_is_reproducible_and_carries_its_hash():
@@ -69,7 +87,7 @@ def test_the_result_is_reproducible_and_carries_its_hash():
     second = analyse(inputs)
     assert first == second
     assert first["input_hash"] == input_hash(inputs)
-    assert first["method"] == "holdings_risk_v3"
+    assert first["method"] == "holdings_risk_v4"
     assert first["disclaimer"] == DISCLAIMER
     assert "frequency" in first["assumptions"]
 
@@ -364,3 +382,92 @@ def test_an_empty_account_has_the_same_liquidity_shape():
     assert liquidity["evaluated"] is False
     assert liquidity["positions"] == []
     assert liquidity["max_days_to_liquidate"] is None
+
+
+def test_exposure_advice_scales_to_the_volatility_target():
+    parameters = HoldingsRiskParameters(target_annualized_volatility=0.10)
+    result = analyse(make_inputs(parameters=parameters))
+    exposure = result["hedge"]["exposure"]
+    volatility = result["portfolio"]["annualized_volatility"]
+
+    assert exposure["evaluated"] is True
+    assert exposure["exposure_needed"] == pytest.approx(min(1.0, 0.10 / volatility))
+    assert exposure["cash_weight_needed"] == pytest.approx(1.0 - exposure["exposure_needed"])
+    assert exposure["projected_annualized_volatility"] == pytest.approx(
+        volatility * exposure["exposure_needed"]
+    )
+    assert exposure["projected_expected_shortfall"] == pytest.approx(
+        result["tail"]["expected_shortfall"] * exposure["exposure_needed"]
+    )
+
+
+def test_a_target_above_the_current_volatility_needs_no_derisking():
+    parameters = HoldingsRiskParameters(target_annualized_volatility=0.90)
+    exposure = analyse(make_inputs(parameters=parameters))["hedge"]["exposure"]
+
+    assert exposure["evaluated"] is True
+    assert exposure["exposure_needed"] == pytest.approx(1.0)
+    assert exposure["cash_weight_needed"] == pytest.approx(0.0)
+    assert "already meets" in exposure["note"]
+
+
+def test_beta_hedge_uses_the_supplied_benchmark():
+    result = analyse(make_inputs(benchmark=make_benchmark()))
+    hedge = result["hedge"]["benchmark"]
+    total_value = sum(item["market_value"] for item in result["holdings"])
+
+    assert hedge["evaluated"] is True
+    assert hedge["symbol"] == "PROXY"
+    assert hedge["kind"] == "test"
+    assert hedge["observations"] >= 60
+    assert hedge["beta"] == pytest.approx(1.0, rel=0.05)
+    assert 0.0 < hedge["r_squared"] <= 1.0
+    assert hedge["hedge_effectiveness"] == pytest.approx(hedge["r_squared"])
+    assert hedge["short_notional"] == pytest.approx(hedge["beta"] * total_value)
+    assert 0.0 <= hedge["residual_annualized_volatility"] <= (
+        result["portfolio"]["annualized_volatility"] + 1e-9
+    )
+
+
+def test_without_a_benchmark_the_beta_hedge_is_unevaluated():
+    hedge = analyse(make_inputs())["hedge"]["benchmark"]
+
+    assert hedge["evaluated"] is False
+    assert hedge["beta"] is None
+    assert hedge["short_notional"] is None
+    assert "no benchmark" in hedge["note"].lower()
+
+
+def test_a_benchmark_with_too_little_overlap_is_unevaluated():
+    benchmark = make_benchmark()
+    benchmark["series"] = benchmark["series"][-10:]
+    hedge = analyse(make_inputs(benchmark=benchmark))["hedge"]["benchmark"]
+
+    assert hedge["evaluated"] is False
+    assert hedge["observations"] < 60
+    assert "overlapping" in hedge["note"]
+
+
+def test_the_benchmark_changes_the_input_hash():
+    assert input_hash(make_inputs()) != input_hash(make_inputs(benchmark=make_benchmark()))
+
+
+def test_hedge_parameters_reject_unusable_values():
+    with pytest.raises(ValueError, match="target_annualized_volatility"):
+        HoldingsRiskParameters(target_annualized_volatility=0.0)
+    with pytest.raises(ValueError, match="target_annualized_volatility"):
+        HoldingsRiskParameters(target_annualized_volatility=float("nan"))
+
+
+def test_an_empty_account_has_the_same_hedge_shape():
+    inputs = frozen_inputs(
+        holdings=[],
+        series={},
+        price_date=None,
+        parameters=HoldingsRiskParameters(),
+    )
+    hedge = analyse(inputs)["hedge"]
+    assert hedge["evaluated"] is False
+    assert hedge["exposure"]["evaluated"] is False
+    assert hedge["benchmark"]["evaluated"] is False
+    assert hedge["exposure"]["exposure_needed"] is None

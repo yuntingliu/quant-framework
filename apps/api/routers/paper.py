@@ -218,6 +218,7 @@ def risk_analysis(request: PaperRiskAnalysisRequest) -> dict:
             account_id=request.account_id,
             profile=request.profile,
             parameters=request.parameters,
+            benchmark=request.benchmark,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

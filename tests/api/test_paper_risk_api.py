@@ -196,6 +196,12 @@ def test_holdings_risk_and_the_audit_are_exposed(client):
     assert body["portfolio"]["evaluated"] is True
     assert body["disclaimer"]
     assert body["assumptions"]["lookback_days"] >= 60
+    hedge = body["hedge"]
+    assert hedge["exposure"]["evaluated"] is True
+    assert hedge["benchmark"]["evaluated"] is True
+    assert hedge["benchmark"]["symbol"] == "EQUAL_WEIGHT_UNIVERSE"
+    assert hedge["benchmark"]["kind"] == "proxy"
+    assert hedge["benchmark"]["short_notional"] is not None
 
     audit = client.api.get("/api/paper/risk/evaluations", params={"account_id": "paper"})
     assert audit.status_code == 200
@@ -366,3 +372,31 @@ def test_a_comparison_without_a_change_is_refused(client):
     )
     assert response.status_code == 422, response.text
     assert "changes nothing" in response.text
+
+
+def test_analysis_can_be_requested_without_a_benchmark(client):
+    preview = client.api.post(
+        "/api/paper/rebalance/preview",
+        json={"signal_id": client.signal_id, "profile": "demo", "account_id": "paper"},
+    ).json()
+    client.api.post(
+        "/api/paper/rebalance/execute",
+        json={
+            "signal_id": client.signal_id,
+            "profile": "demo",
+            "account_id": "paper",
+            "confirm": True,
+            "preview_id": preview["preview_id"],
+        },
+    )
+
+    analysis = client.api.post(
+        "/api/paper/risk/analysis",
+        json={"account_id": "paper", "profile": "demo", "benchmark": "none"},
+    )
+    assert analysis.status_code == 200, analysis.text
+    body = analysis.json()
+    assert body["hedge"]["exposure"]["evaluated"] is True
+    assert body["hedge"]["benchmark"]["evaluated"] is False
+    assert body["hedge"]["benchmark"]["beta"] is None
+    assert "no benchmark" in body["hedge"]["benchmark"]["note"].lower()

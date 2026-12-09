@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 TRADING_DAYS = 252
-METHOD = "holdings_risk_v3"
+METHOD = "holdings_risk_v4"
 DISCLAIMER = (
     "Risk metrics describe past co-movement of these holdings; they are not a "
     "forecast and not a guarantee of future returns."
@@ -51,6 +51,8 @@ class HoldingsRiskParameters:
     slow_liquidation_days: float = 3.0
     #: Trading days behind the volume average used for the liquidation estimate.
     volume_lookback_days: int = 20
+    #: Annualized volatility the exposure advice aims for (0.15 = 15%).
+    target_annualized_volatility: float = 0.15
 
     def __post_init__(self) -> None:
         for name in (
@@ -81,6 +83,11 @@ class HoldingsRiskParameters:
             raise ValueError("liquidation_participation must be between 0 (exclusive) and 1")
         if not math.isfinite(float(self.slow_liquidation_days)) or self.slow_liquidation_days <= 0:
             raise ValueError("slow_liquidation_days must be a positive number")
+        if (
+            not math.isfinite(float(self.target_annualized_volatility))
+            or self.target_annualized_volatility <= 0
+        ):
+            raise ValueError("target_annualized_volatility must be a positive number")
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -102,6 +109,7 @@ def frozen_inputs(
     parameters: HoldingsRiskParameters,
     source: str = "demo",
     volumes: Mapping[str, Any] | None = None,
+    benchmark: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The exact inputs of one analysis, in a JSON-safe canonical shape."""
     frozen_holdings = sorted(
@@ -129,11 +137,28 @@ def frozen_inputs(
         number = _finite(value)
         if number is not None and number > 0:
             frozen_volumes[str(symbol).upper()] = number
+    frozen_benchmark = None
+    if benchmark:
+        benchmark_series = []
+        for point in benchmark.get("series") or []:
+            if not isinstance(point, (list, tuple)) or len(point) < 2:
+                continue
+            close = _finite(point[1])
+            if close is None or close <= 0:
+                continue
+            benchmark_series.append([str(point[0]), close])
+        if benchmark_series:
+            frozen_benchmark = {
+                "symbol": str(benchmark.get("symbol") or "benchmark"),
+                "kind": str(benchmark.get("kind") or "series"),
+                "series": benchmark_series,
+            }
     return {
         "method": METHOD,
         "holdings": frozen_holdings,
         "series": frozen_series,
         "volumes": frozen_volumes,
+        "benchmark": frozen_benchmark,
         "price_date": price_date,
         "parameters": parameters.as_dict(),
         "source": source,
@@ -261,6 +286,171 @@ def _liquidity_block(
     }
 
 
+def _empty_hedge(target: float, reason: str) -> dict[str, Any]:
+    """Stable shape when no hedge advice can be computed."""
+    return {
+        "method": "exposure scaling and minimum-variance hedge",
+        "target_annualized_volatility": float(target),
+        "exposure": {
+            "current_annualized_volatility": None,
+            "exposure_needed": None,
+            "cash_weight_needed": None,
+            "projected_annualized_volatility": None,
+            "projected_expected_shortfall": None,
+            "evaluated": False,
+            "note": reason,
+        },
+        "benchmark": {
+            "symbol": None,
+            "kind": None,
+            "observations": 0,
+            "beta": None,
+            "correlation": None,
+            "r_squared": None,
+            "hedge_ratio": None,
+            "short_notional": None,
+            "short_notional_share": None,
+            "residual_annualized_volatility": None,
+            "hedge_effectiveness": None,
+            "evaluated": False,
+            "note": reason,
+        },
+        "evaluated": False,
+        "note": reason,
+    }
+
+
+def _hedge_block(
+    *,
+    volatility: float | None,
+    target: float,
+    returns: pd.DataFrame,
+    weights: Mapping[str, float],
+    total_value: float,
+    tail: Mapping[str, Any],
+    benchmark: Mapping[str, Any] | None,
+    minimum_observations: int,
+) -> dict[str, Any]:
+    """Advice, not orders: how much exposure to cut, and what an index hedge leaves.
+
+    Tier 1 scales the exposure so the annualized volatility falls to the target;
+    Tier 2 runs a minimum-variance regression against the supplied benchmark and
+    reports the beta, the notional to short and the risk that remains. A proxy is
+    labelled as a proxy, and a missing benchmark is unevaluated, never zero.
+    """
+    target = float(target)
+    exposure: dict[str, Any] = {
+        "current_annualized_volatility": volatility,
+        "exposure_needed": None,
+        "cash_weight_needed": None,
+        "projected_annualized_volatility": None,
+        "projected_expected_shortfall": None,
+        "evaluated": False,
+        "note": "Not evaluated: the portfolio volatility is not available.",
+    }
+    if volatility is not None and volatility > 0:
+        needed = min(1.0, target / volatility)
+        shortfall = tail.get("expected_shortfall")
+        exposure.update(
+            {
+                "exposure_needed": needed,
+                "cash_weight_needed": 1.0 - needed,
+                "projected_annualized_volatility": volatility * needed,
+                "projected_expected_shortfall": (
+                    float(shortfall) * needed if shortfall is not None else None
+                ),
+                "evaluated": True,
+                "note": (
+                    "Exposure is capped at 100%: the advice never levers a paper account."
+                    if needed < 1.0
+                    else "The portfolio already meets the target; no de-risking is required."
+                ),
+            }
+        )
+
+    benchmark_block: dict[str, Any] = {
+        "symbol": None,
+        "kind": None,
+        "observations": 0,
+        "beta": None,
+        "correlation": None,
+        "r_squared": None,
+        "hedge_ratio": None,
+        "short_notional": None,
+        "short_notional_share": None,
+        "residual_annualized_volatility": None,
+        "hedge_effectiveness": None,
+        "evaluated": False,
+        "note": "Not evaluated: no benchmark series was supplied.",
+    }
+    if benchmark and benchmark.get("series"):
+        benchmark_block["symbol"] = str(benchmark.get("symbol") or "benchmark")
+        benchmark_block["kind"] = str(benchmark.get("kind") or "series")
+        benchmark_returns = _returns_frame(
+            {benchmark_block["symbol"]: benchmark["series"]}
+        )
+        usable = returns.dropna(how="any")
+        if not usable.empty and not benchmark_returns.empty:
+            portfolio = usable.mul(pd.Series(weights), axis=1).sum(axis=1)
+            aligned = pd.concat(
+                [portfolio.rename("portfolio"), benchmark_returns.iloc[:, 0].rename("benchmark")],
+                axis=1,
+                join="inner",
+            ).dropna()
+            observations = int(len(aligned))
+            benchmark_block["observations"] = observations
+            if observations < minimum_observations:
+                benchmark_block["note"] = (
+                    f"Not evaluated: only {observations} overlapping observations, "
+                    f"{minimum_observations} required."
+                )
+            else:
+                portfolio_series = aligned["portfolio"]
+                benchmark_series = aligned["benchmark"]
+                variance = float(benchmark_series.var(ddof=1))
+                if variance <= 0:
+                    benchmark_block["note"] = (
+                        "Not evaluated: the benchmark has no variance in the overlapping window."
+                    )
+                else:
+                    beta = float(portfolio_series.cov(benchmark_series) / variance)
+                    correlation = float(portfolio_series.corr(benchmark_series))
+                    r_squared = max(0.0, min(1.0, correlation * correlation))
+                    residual = portfolio_series - beta * benchmark_series
+                    residual_volatility = float(
+                        residual.std(ddof=1) * math.sqrt(TRADING_DAYS)
+                    )
+                    benchmark_block.update(
+                        {
+                            "beta": beta,
+                            "correlation": correlation,
+                            "r_squared": r_squared,
+                            "hedge_ratio": beta,
+                            "short_notional": beta * float(total_value),
+                            "short_notional_share": beta,
+                            "residual_annualized_volatility": residual_volatility,
+                            "hedge_effectiveness": r_squared,
+                            "evaluated": True,
+                            "note": (
+                                "Minimum-variance hedge against the supplied benchmark. A proxy "
+                                "is not an investable index; the notional is advisory and no "
+                                "futures order exists."
+                            ),
+                        }
+                    )
+    return {
+        "method": "exposure scaling and minimum-variance hedge",
+        "target_annualized_volatility": target,
+        "exposure": exposure,
+        "benchmark": benchmark_block,
+        "evaluated": exposure["evaluated"],
+        "note": (
+            "Advice only: no derivative, future or option order is created. A hedge reduces "
+            "expected return and leaves basis and specific risk behind."
+        ),
+    }
+
+
 def _empty_shocks(reason: str) -> dict[str, Any]:
     """Every shock reports itself as unevaluated rather than as a zero loss."""
     return {
@@ -299,6 +489,7 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
     holdings = list(inputs.get("holdings") or [])
     series = dict(inputs.get("series") or {})
     volumes = dict(inputs.get("volumes") or {})
+    benchmark = inputs.get("benchmark")
     price_date = inputs.get("price_date")
     source = str(inputs.get("source") or "unknown")
     digest = input_hash(inputs)
@@ -319,6 +510,7 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
             "scenario_window_days": parameters.scenario_window,
             "scenario_count": parameters.scenario_count,
             "confidence": parameters.confidence,
+            "target_annualized_volatility": parameters.target_annualized_volatility,
             "shocks": {
                 "price_shock": parameters.price_shock,
                 "volatility_multiplier": parameters.volatility_multiplier,
@@ -340,6 +532,9 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
             parameters.liquidation_participation,
             parameters.slow_liquidation_days,
             "no valued holdings",
+        ),
+        "hedge": _empty_hedge(
+            parameters.target_annualized_volatility, "no valued holdings"
         ),
         "scenarios": {
             "method": "worst historical windows for these weights",
@@ -416,6 +611,10 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
             parameters.confidence,
             "Not evaluated: no position had enough price history for a tail estimate.",
         )
+        result["hedge"] = _empty_hedge(
+            parameters.target_annualized_volatility,
+            "Not evaluated: no position had enough price history for a hedge estimate.",
+        )
         result["shocks"] = _empty_shocks(
             "no position had enough price history to estimate volatility"
         )
@@ -430,6 +629,10 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         warnings.append("Evaluated positions carry no value, so weights cannot be formed.")
         result["tail"] = _empty_tail(
             parameters.confidence,
+            "Not evaluated: the evaluated positions carry no weight in the account.",
+        )
+        result["hedge"] = _empty_hedge(
+            parameters.target_annualized_volatility,
             "Not evaluated: the evaluated positions carry no weight in the account.",
         )
         return result
@@ -508,6 +711,16 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         normalized,
         parameters.confidence,
         parameters.minimum_observations,
+    )
+    result["hedge"] = _hedge_block(
+        volatility=volatility,
+        target=parameters.target_annualized_volatility,
+        returns=returns[list(normalized)],
+        weights=normalized,
+        total_value=total_value,
+        tail=result["tail"],
+        benchmark=benchmark,
+        minimum_observations=parameters.minimum_observations,
     )
     result["as_of"] = str(returns.index.max().date()) if len(returns.index) else None
     return result

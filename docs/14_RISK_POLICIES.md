@@ -264,6 +264,9 @@ holds, from daily closes:
   `slow` flag against the configured limit. The estimate needs volume history, not
   price history, so it is reported even when the covariance inputs are too short;
   a symbol without volumes is `evaluated: false` with a reason;
+* **hedge advice** — two tiers, both advisory: the exposure needed to bring the
+  annualized volatility down to a target, and a minimum-variance beta hedge
+  against a supplied benchmark (see below);
 * **assumptions and gaps** — frequency, window, source, and an explicit
   `unevaluated` block for positions without enough history.
 
@@ -279,6 +282,35 @@ The analysis is a pure function of frozen inputs (`frozen_inputs` →
 result instead of recomputing a different number. Risk metrics describe past
 co-movement of those holdings; they are not a forecast and not a guarantee.
 
+### Hedge advice
+
+Hedging here is advice, never an order: there is no broker, no future and no
+option in this project.
+
+**Tier 1 — exposure.** The analysis scales the invested exposure so the
+annualized volatility falls to `target_annualized_volatility` (default 15%):
+`exposure = min(1, target / volatility)`, and the cash weight is its complement.
+The projected volatility and expected shortfall are the current numbers times that
+exposure. The exposure is capped at 1.0: the advice never levers a paper account,
+and a target above the current volatility says "no de-risking required".
+
+**Tier 2 — beta hedge.** When a benchmark series is supplied, the analysis runs a
+minimum-variance regression of the portfolio's daily returns on the benchmark's:
+beta, correlation, `R²` (the hedge effectiveness), the notional to short
+(`beta × portfolio value`) and the residual annualized volatility. The notional
+is advisory; negative beta is reported as a signed number rather than hidden.
+
+The service can supply an **equal-weighted proxy of the bundled universe**
+(`benchmark: "universe"`, the default; `"none"` disables it). The proxy is
+labelled `kind: "proxy"` and never presented as an investable index: it exists to
+show the calculation with the bundled data, and basis risk is part of the answer.
+
+Three limits are part of the response, not a footnote: a hedge reduces expected
+return and leaves basis risk; it removes market risk only, so a concentrated book
+keeps its specific risk; and correlations rise in a crisis, exactly when the
+hedge is needed. Without a benchmark, or with too little overlap, the beta block
+is `evaluated: false` with a reason.
+
 ## API
 
 | Method and path | Purpose |
@@ -292,7 +324,7 @@ co-movement of those holdings; they are not a forecast and not a guarantee.
 | `POST /api/paper/risk/policy/compare` | Judges the current proposal under the active rulebook and the proposed one, and lists what would flip |
 | `GET /api/paper/risk/compliance` | Point-in-time state of the account against its rulebook, including the transition window |
 | `GET /api/paper/risk/evaluations` | The audit trail, newest first |
-| `POST /api/paper/risk/analysis` | Holdings risk for the current account, replayed from frozen inputs |
+| `POST /api/paper/risk/analysis` | Holdings risk for the current account, replayed from frozen inputs; `benchmark: "universe" | "none"` controls the optional beta hedge |
 | `POST /api/paper/risk/resume` | Clears a pause explicitly, recording why |
 
 The Risk Console (`apps/desktop/src/widgets/execution/RiskConsole.tsx`) shows the
@@ -324,7 +356,7 @@ the dry run and the compliance snapshot — is `python scripts/check_paper_risk.
 | `tests/execution/test_risk_guard.py` | Thresholds, cash, non-finite values, missing prices, existing positions, pause and resume, fingerprints, severity |
 | `tests/execution/test_price_freshness.py` | The optional price-age rule: fresh, stale, boundary, disabled, unknown dates, validation |
 | `tests/execution/test_risk_transition.py` | Pre-existing breaches, transition window, expiry, per-symbol concentration, flow limits staying hard, publish impact |
-| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, tail risk, diversification, liquidity, unevaluated gaps, reproducibility |
+| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, tail risk, diversification, liquidity, hedge advice, unevaluated gaps, reproducibility |
 | `tests/execution/test_risk_audit_pruning.py` | Dry-run counts, protected evaluations, orphan snapshots, the `--apply` path |
 | `tests/execution/test_paper_risk_service.py` | The five acceptance criteria end to end at the service layer |
 | `tests/api/test_paper_risk_api.py` | The same guarantees through HTTP, including a direct call that bypasses the UI |

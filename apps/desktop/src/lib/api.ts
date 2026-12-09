@@ -683,6 +683,36 @@ export interface PaperRiskAnalysis {
     evaluated: boolean
     note: string
   }
+  hedge: {
+    method: string
+    target_annualized_volatility: number
+    exposure: {
+      current_annualized_volatility: number | null
+      exposure_needed: number | null
+      cash_weight_needed: number | null
+      projected_annualized_volatility: number | null
+      projected_expected_shortfall: number | null
+      evaluated: boolean
+      note: string
+    }
+    benchmark: {
+      symbol: string | null
+      kind: string | null
+      observations: number
+      beta: number | null
+      correlation: number | null
+      r_squared: number | null
+      hedge_ratio: number | null
+      short_notional: number | null
+      short_notional_share: number | null
+      residual_annualized_volatility: number | null
+      hedge_effectiveness: number | null
+      evaluated: boolean
+      note: string
+    }
+    evaluated: boolean
+    note: string
+  }
   contributions: Array<{
     symbol: string
     weight: number

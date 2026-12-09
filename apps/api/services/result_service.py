@@ -1613,13 +1613,51 @@ def _price_history(
     return series
 
 
+def _equal_weight_benchmark(
+    profile: str, price_date: str | None, lookback_days: int
+) -> dict | None:
+    """A labelled proxy for the market: the equal-weighted bundled universe.
+
+    This is not an investable index. It exists so the beta hedge can be shown with
+    the bundled data, and every response that uses it says so.
+    """
+    if not price_date:
+        return None
+    engine = _engine(profile)
+    symbols = engine.get_symbols()
+    series = _price_history(profile, symbols, price_date, lookback_days)
+    if not series:
+        return None
+    frame = pd.DataFrame(
+        {
+            symbol: pd.Series({pd.Timestamp(day): close for day, close in values})
+            for symbol, values in series.items()
+        }
+    ).sort_index()
+    returns = frame.pct_change(fill_method=None)
+    equal = returns.mean(axis=1, skipna=True).dropna()
+    if equal.empty:
+        return None
+    level = (1.0 + equal).cumprod() * 100.0
+    return {
+        "symbol": "EQUAL_WEIGHT_UNIVERSE",
+        "kind": "proxy",
+        "series": [
+            [str(timestamp.date()), float(value)] for timestamp, value in level.items()
+        ],
+    }
+
+
 def paper_risk_analysis(
     *,
     account_id: str = "paper",
     profile: str = "demo",
     parameters: dict | None = None,
+    benchmark: str = "universe",
 ) -> dict:
     """Holdings risk for the account as it stands, replayed from frozen inputs."""
+    if benchmark not in {"none", "universe"}:
+        raise ValueError("benchmark must be 'universe' or 'none'")
     parameters = HoldingsRiskParameters(**(parameters or {}))
     store = ResultStore()
     try:
@@ -1660,10 +1698,16 @@ def paper_risk_analysis(
         parameters.volume_lookback_days,
     )
     series = _price_history(profile, [item["symbol"] for item in holdings], price_date, parameters.lookback_days)
+    benchmark_input = (
+        _equal_weight_benchmark(profile, price_date, parameters.lookback_days)
+        if benchmark == "universe"
+        else None
+    )
     inputs = frozen_inputs(
         holdings=holdings,
         series=series,
         volumes=volumes,
+        benchmark=benchmark_input,
         price_date=price_date,
         parameters=parameters,
         source=profile,

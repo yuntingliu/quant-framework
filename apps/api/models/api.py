@@ -102,6 +102,7 @@ class PaperRiskAnalysisRequest(BaseModel):
     account_id: str = "paper"
     profile: Literal["demo", "runtime"] = "runtime"
     parameters: dict | None = None
+    benchmark: Literal["none", "universe"] = "universe"
 
 
 class PaperResumeRequest(BaseModel):

@@ -288,6 +288,38 @@ export function RiskConsoleWidget() {
                 <span>{analysis.liquidity.note}</span>
               </div>
             )}
+            <div className="risk-row">
+              <CheckCircle2 size={16} className="ok" />
+              <strong>hedge: exposure needed</strong>
+              <span>
+                {percent(analysis.hedge?.exposure?.exposure_needed)} · cash{" "}
+                {percent(analysis.hedge?.exposure?.cash_weight_needed)}
+              </span>
+            </div>
+            <div className="risk-row">
+              {analysis.hedge?.benchmark?.evaluated ? (
+                <AlertTriangle size={16} className="warn" />
+              ) : (
+                <CheckCircle2 size={16} className="ok" />
+              )}
+              <strong>beta hedge notional</strong>
+              <span>
+                {fixed(analysis.hedge?.benchmark?.short_notional, 0)} ·{" "}
+                {analysis.hedge?.benchmark?.symbol ?? "no benchmark"}
+              </span>
+            </div>
+            <div className="risk-row">
+              <CheckCircle2 size={16} className="ok" />
+              <strong>residual volatility after hedge</strong>
+              <span>{percent(analysis.hedge?.benchmark?.residual_annualized_volatility)}</span>
+            </div>
+            {analysis.hedge?.benchmark?.evaluated === false && (
+              <div className="risk-row">
+                <AlertTriangle size={16} className="warn" />
+                <strong>hedge not evaluated</strong>
+                <span>{analysis.hedge.benchmark.note}</span>
+              </div>
+            )}
             {analysis.tail?.evaluated === false && (
               <div className="risk-row">
                 <AlertTriangle size={16} className="warn" />
