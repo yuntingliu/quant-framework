@@ -1,0 +1,24 @@
+{
+  "expression": "MKT - 0.5 * SMB",
+  "series_kind": "descriptive_derived_series",
+  "result": {
+    "dependencies": [
+      "MKT",
+      "SMB"
+    ],
+    "summary": {
+      "sharpe": -0.3103760870289155
+    },
+    "name": "reference-risk-overlay",
+    "expression": "MKT - 0.5 * SMB",
+    "warnings": [
+      "Descriptive derived return series, not a tradable portfolio or timing signal."
+    ]
+  },
+  "name": "reference-risk-overlay",
+  "window": {
+    "start_date": "2025-01-02",
+    "end_date": "2027-12-01"
+  },
+  "description": "Scripted derived-series summary for interpretation; no underlying risk-factor returns are supplied."
+}

@@ -1,0 +1,9 @@
+{
+  "fixture": "factor-evidence",
+  "files": {
+    "evidence.json": {
+      "sha256": "cfa2197beaff79be207d40b2762d85b210b4f43fd64142d20d2a5790003e0c51",
+      "bytes": 718
+    }
+  }
+}

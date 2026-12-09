@@ -1,0 +1,37 @@
+{
+  "assets_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "cost_step_usd": 0.005,
+  "framework_version": "issue9-reference-v3",
+  "hardware": "cpu-reference",
+  "model": {
+    "model_id": "deepseek/deepseek-flash",
+    "provider": "provider-v1",
+    "reasoning": "off"
+  },
+  "permissions_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "search_policy": "disabled",
+  "time_step_s": 1.5,
+  "variants": {
+    "B": {
+      "cost_usd": 0.08,
+      "end_to_end_seconds": 22.0,
+      "human_active_minutes": 0.0,
+      "human_intervention_count": 0
+    },
+    "B-no-skills": {
+      "cost_usd": 0.05,
+      "end_to_end_seconds": 18.0,
+      "failures": {
+        "factor-rank-ic-evidence": "wrong_factor_conclusion"
+      },
+      "human_active_minutes": 0.0,
+      "human_intervention_count": 0
+    },
+    "C": {
+      "cost_usd": 0.14,
+      "end_to_end_seconds": 34.0,
+      "human_active_minutes": 0.0,
+      "human_intervention_count": 0
+    }
+  }
+}

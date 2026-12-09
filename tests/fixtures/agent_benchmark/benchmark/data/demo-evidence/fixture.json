@@ -1,0 +1,9 @@
+{
+  "fixture": "demo-evidence",
+  "files": {
+    "evidence.json": {
+      "sha256": "1e81c1570a24972d0cdcc1a1578c8698f81d386201e5edd91aac86448ba90533",
+      "bytes": 901
+    }
+  }
+}

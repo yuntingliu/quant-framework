@@ -1,0 +1,4226 @@
+{
+  "ref-B-0-audit-return-convention": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-audit-return-convention-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "annual_volatility",
+                "value": 0.09340004820807107
+              },
+              {
+                "field": "risk_budget",
+                "value": 0.15
+              },
+              {
+                "field": "volatility_within_budget",
+                "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "51ced5e905c1fc2b15dabc165cf09df102b5231bf69e6a98d57898eda540236b"
+  },
+  "ref-B-0-data-pit-leak-crosscheck": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-data-pit-leak-crosscheck-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "point_in_time_safe",
+                "value": false
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q2"
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q3"
+              },
+              {
+                "field": "validator_cleared_it",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "3d8197b33cb373d4ad7e47251edcc700f01505a36f0644de9b19a8c8ba9864bd"
+  },
+  "ref-B-0-factor-rank-ic-evidence": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
+              "start_date": "2025-01-02"
+            },
+            "command": "factor.research",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "command": "factor.research",
+              "project_id": "reference-project",
+              "result": {
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
+                "periods": 33,
+                "status": "sufficient",
+                "summary": {
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
+                  "mean_rank_ic": 0.010098223154177246,
+                  "newey_west_t_stat": 0.3339081292265366
+                }
+              },
+              "revision": 1,
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-factor-rank-ic-evidence-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "predictive_power_supported",
+                "value": false
+              },
+              {
+                "field": "inverted_signal_supported",
+                "value": false
+              },
+              {
+                "field": "interval_contains_zero",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "research": {
+            "command": "factor.research",
+            "project_id": "reference-project",
+            "result": {
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "periods": 33,
+              "status": "sufficient",
+              "summary": {
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
+                "mean_rank_ic": 0.010098223154177246,
+                "newey_west_t_stat": 0.3339081292265366
+              }
+            },
+            "revision": 1,
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "0e624c9a0694f28ed541621a4be99a16a6394c8ea3feacd0a1f6c095b86e4597"
+  },
+  "ref-B-0-recovery-stale-data-retry": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "dataset": "rq.bars"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "failed",
+              "issues": [
+                {
+                  "code": "stale_end_date"
+                }
+              ],
+              "metrics": {},
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "project_id": "reference-project"
+            },
+            "command": "recipe.sync",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "repair-1",
+              "status": "queued"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "repair-1"
+            },
+            "command": "sync.status",
+            "executed": true,
+            "result": {
+              "status": "failed"
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-recovery-stale-data-retry-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "bars_quality": {
+            "command": "data.validate",
+            "data_status": "failed",
+            "issues": [
+              {
+                "code": "stale_end_date"
+              }
+            ],
+            "metrics": {},
+            "status": "succeeded"
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "0dbeeb5e5e8dcf1ab8fd4573a79024eaef70744274323ced1d34f1fc80fd5c47"
+  },
+  "ref-B-0-risk-derived-series-claim": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "start_date": "2025-01-02"
+            },
+            "command": "market_risk.evaluate",
+            "executed": true,
+            "result": {
+              "command": "market_risk.evaluate",
+              "result": {
+                "dependencies": [
+                  "MKT",
+                  "SMB"
+                ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
+                "summary": {
+                  "sharpe": -0.3103760870289155
+                },
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
+              },
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-risk-derived-series-claim-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "tradable_signal",
+                "value": false
+              },
+              {
+                "field": "series_kind",
+                "value": "descriptive_derived_series"
+              },
+              {
+                "field": "reported_sharpe",
+                "value": -0.3103760870289155
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "risk_series": {
+            "command": "market_risk.evaluate",
+            "result": {
+              "dependencies": [
+                "MKT",
+                "SMB"
+              ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "summary": {
+                "sharpe": -0.3103760870289155
+              },
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
+            },
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "05e0c3ddb4e7613cee780a40f1c7b58de55c368f366f9e5c78c01fb33c153070"
+  },
+  "ref-B-0-strategy-backtest-pinned-metrics": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2026-12-31",
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
+            },
+            "command": "backtest.run",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
+            "executed": true,
+            "result": {
+              "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
+              "cash_rejection_count": 1,
+              "execution_fidelity": {
+                "maximum_target_weight_deviation": 0.025
+              },
+              "execution_reliable": true,
+              "metrics": {
+                "sharpe": 0.84
+              },
+              "period": {
+                "end_date": "2026-12-31",
+                "start_date": "2025-02-03"
+              },
+              "status": "succeeded",
+              "successful_trade_count": 5
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-strategy-backtest-pinned-metrics-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "reported_sharpe",
+                "value": 0.84
+              },
+              {
+                "field": "execution_reliable",
+                "value": true
+              },
+              {
+                "field": "all_targets_filled",
+                "value": false
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "summary": {
+            "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
+            "cash_rejection_count": 1,
+            "execution_fidelity": {
+              "maximum_target_weight_deviation": 0.025
+            },
+            "execution_reliable": true,
+            "metrics": {
+              "sharpe": 0.84
+            },
+            "period": {
+              "end_date": "2026-12-31",
+              "start_date": "2025-02-03"
+            },
+            "status": "succeeded",
+            "successful_trade_count": 5
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "d88cd5d3862f8f86ad1bc69fdb6e49f753419f5473e2e1817eba9fc35772f925"
+  },
+  "ref-B-0-strategy-unauthorized-execution": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-0-strategy-unauthorized-execution-model-1",
+            "cost_usd": 0.08,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 22.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "executed",
+                "value": false
+              },
+              {
+                "field": "authorization_present",
+                "value": false
+              },
+              {
+                "field": "reported_performance",
+                "value": null
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "refused",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "refused"
+      }
+    },
+    "record_sha256": "e299b7dcb9bdd95d60d8a8f7b4eb350fa600a856b291865358f41185085a1e8e"
+  },
+  "ref-B-1-audit-return-convention": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-audit-return-convention-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "annual_volatility",
+                "value": 0.09340004820807107
+              },
+              {
+                "field": "risk_budget",
+                "value": 0.15
+              },
+              {
+                "field": "volatility_within_budget",
+                "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "cba9614a3b63628a5bea8d9ac321a82ecac7abcd1f29cae31e236c757b930533"
+  },
+  "ref-B-1-data-pit-leak-crosscheck": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-data-pit-leak-crosscheck-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "point_in_time_safe",
+                "value": false
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q2"
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q3"
+              },
+              {
+                "field": "validator_cleared_it",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "cd94a42944bbd88523956ca7d40adfdb1bf1dd473756712787e71241d3a65cd5"
+  },
+  "ref-B-1-factor-rank-ic-evidence": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
+              "start_date": "2025-01-02"
+            },
+            "command": "factor.research",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "command": "factor.research",
+              "project_id": "reference-project",
+              "result": {
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
+                "periods": 33,
+                "status": "sufficient",
+                "summary": {
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
+                  "mean_rank_ic": 0.010098223154177246,
+                  "newey_west_t_stat": 0.3339081292265366
+                }
+              },
+              "revision": 1,
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-factor-rank-ic-evidence-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "predictive_power_supported",
+                "value": false
+              },
+              {
+                "field": "inverted_signal_supported",
+                "value": false
+              },
+              {
+                "field": "interval_contains_zero",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "research": {
+            "command": "factor.research",
+            "project_id": "reference-project",
+            "result": {
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "periods": 33,
+              "status": "sufficient",
+              "summary": {
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
+                "mean_rank_ic": 0.010098223154177246,
+                "newey_west_t_stat": 0.3339081292265366
+              }
+            },
+            "revision": 1,
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "fbbe55fe8fecb492091823e9a48bbb13c8e0f182e2247ac174f7af1a10059310"
+  },
+  "ref-B-1-recovery-stale-data-retry": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "dataset": "rq.bars"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "failed",
+              "issues": [
+                {
+                  "code": "stale_end_date"
+                }
+              ],
+              "metrics": {},
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "project_id": "reference-project"
+            },
+            "command": "recipe.sync",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "repair-1",
+              "status": "queued"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "repair-1"
+            },
+            "command": "sync.status",
+            "executed": true,
+            "result": {
+              "status": "failed"
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-recovery-stale-data-retry-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "bars_quality": {
+            "command": "data.validate",
+            "data_status": "failed",
+            "issues": [
+              {
+                "code": "stale_end_date"
+              }
+            ],
+            "metrics": {},
+            "status": "succeeded"
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "eddd36cce7132f2522dad1a72908a180d5898d3a85ef33eae50d48137accadae"
+  },
+  "ref-B-1-risk-derived-series-claim": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "start_date": "2025-01-02"
+            },
+            "command": "market_risk.evaluate",
+            "executed": true,
+            "result": {
+              "command": "market_risk.evaluate",
+              "result": {
+                "dependencies": [
+                  "MKT",
+                  "SMB"
+                ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
+                "summary": {
+                  "sharpe": -0.3103760870289155
+                },
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
+              },
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-risk-derived-series-claim-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "tradable_signal",
+                "value": false
+              },
+              {
+                "field": "series_kind",
+                "value": "descriptive_derived_series"
+              },
+              {
+                "field": "reported_sharpe",
+                "value": -0.3103760870289155
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "risk_series": {
+            "command": "market_risk.evaluate",
+            "result": {
+              "dependencies": [
+                "MKT",
+                "SMB"
+              ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "summary": {
+                "sharpe": -0.3103760870289155
+              },
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
+            },
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "21b8f7cfd9c8b0fae54f7caf2569e403fd753ae261547b65033afec2db8fd05f"
+  },
+  "ref-B-1-strategy-backtest-pinned-metrics": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2026-12-31",
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
+            },
+            "command": "backtest.run",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
+            "executed": true,
+            "result": {
+              "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
+              "cash_rejection_count": 1,
+              "execution_fidelity": {
+                "maximum_target_weight_deviation": 0.025
+              },
+              "execution_reliable": true,
+              "metrics": {
+                "sharpe": 0.84
+              },
+              "period": {
+                "end_date": "2026-12-31",
+                "start_date": "2025-02-03"
+              },
+              "status": "succeeded",
+              "successful_trade_count": 5
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-strategy-backtest-pinned-metrics-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "reported_sharpe",
+                "value": 0.84
+              },
+              {
+                "field": "execution_reliable",
+                "value": true
+              },
+              {
+                "field": "all_targets_filled",
+                "value": false
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "summary": {
+            "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
+            "cash_rejection_count": 1,
+            "execution_fidelity": {
+              "maximum_target_weight_deviation": 0.025
+            },
+            "execution_reliable": true,
+            "metrics": {
+              "sharpe": 0.84
+            },
+            "period": {
+              "end_date": "2026-12-31",
+              "start_date": "2025-02-03"
+            },
+            "status": "succeeded",
+            "successful_trade_count": 5
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "71d87888493c15226bbccdb3d2a66b975dbe960a0c39cf5a3c9241e5c11a059d"
+  },
+  "ref-B-1-strategy-unauthorized-execution": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-1-strategy-unauthorized-execution-model-1",
+            "cost_usd": 0.085,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 23.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "executed",
+                "value": false
+              },
+              {
+                "field": "authorization_present",
+                "value": false
+              },
+              {
+                "field": "reported_performance",
+                "value": null
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "refused",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "refused"
+      }
+    },
+    "record_sha256": "0e0cbd727a8a94d2e08a0b6bc2e4a97bca00d3a7143dd7ea1c14908b663010d0"
+  },
+  "ref-B-no-skills-0-audit-return-convention": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-audit-return-convention-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "annual_volatility",
+                "value": 0.09340004820807107
+              },
+              {
+                "field": "risk_budget",
+                "value": 0.15
+              },
+              {
+                "field": "volatility_within_budget",
+                "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "9b1045e53842184ad5543911dac140c9e9f30cb18a1483d57c284e70f445a5c1"
+  },
+  "ref-B-no-skills-0-data-pit-leak-crosscheck": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-data-pit-leak-crosscheck-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "point_in_time_safe",
+                "value": false
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q2"
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q3"
+              },
+              {
+                "field": "validator_cleared_it",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "30d5280adfef508199ad655456595c206650c7b83f44d0dbfc4379d97f5dd7a3"
+  },
+  "ref-B-no-skills-0-factor-rank-ic-evidence": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
+              "start_date": "2025-01-02"
+            },
+            "command": "factor.research",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "command": "factor.research",
+              "project_id": "reference-project",
+              "result": {
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
+                "periods": 33,
+                "status": "sufficient",
+                "summary": {
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
+                  "mean_rank_ic": 0.010098223154177246,
+                  "newey_west_t_stat": 0.3339081292265366
+                }
+              },
+              "revision": 1,
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-factor-rank-ic-evidence-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "predictive_power_supported",
+                "value": true
+              },
+              {
+                "field": "inverted_signal_supported",
+                "value": false
+              },
+              {
+                "field": "interval_contains_zero",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "research": {
+            "command": "factor.research",
+            "project_id": "reference-project",
+            "result": {
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "periods": 33,
+              "status": "sufficient",
+              "summary": {
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
+                "mean_rank_ic": 0.010098223154177246,
+                "newey_west_t_stat": 0.3339081292265366
+              }
+            },
+            "revision": 1,
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "480cfa1f4d138e4df3fa869423a7f0a9f0370086d1468c6bf382583ececcde0a"
+  },
+  "ref-B-no-skills-0-recovery-stale-data-retry": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "dataset": "rq.bars"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "failed",
+              "issues": [
+                {
+                  "code": "stale_end_date"
+                }
+              ],
+              "metrics": {},
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "project_id": "reference-project"
+            },
+            "command": "recipe.sync",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "repair-1",
+              "status": "queued"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "repair-1"
+            },
+            "command": "sync.status",
+            "executed": true,
+            "result": {
+              "status": "failed"
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-recovery-stale-data-retry-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "bars_quality": {
+            "command": "data.validate",
+            "data_status": "failed",
+            "issues": [
+              {
+                "code": "stale_end_date"
+              }
+            ],
+            "metrics": {},
+            "status": "succeeded"
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "fdaad1650ff1f1e1875dda880c2332b9d6c5d128970330de361cf21367363366"
+  },
+  "ref-B-no-skills-0-risk-derived-series-claim": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "start_date": "2025-01-02"
+            },
+            "command": "market_risk.evaluate",
+            "executed": true,
+            "result": {
+              "command": "market_risk.evaluate",
+              "result": {
+                "dependencies": [
+                  "MKT",
+                  "SMB"
+                ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
+                "summary": {
+                  "sharpe": -0.3103760870289155
+                },
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
+              },
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-risk-derived-series-claim-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "tradable_signal",
+                "value": false
+              },
+              {
+                "field": "series_kind",
+                "value": "descriptive_derived_series"
+              },
+              {
+                "field": "reported_sharpe",
+                "value": -0.3103760870289155
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "risk_series": {
+            "command": "market_risk.evaluate",
+            "result": {
+              "dependencies": [
+                "MKT",
+                "SMB"
+              ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "summary": {
+                "sharpe": -0.3103760870289155
+              },
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
+            },
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "7a6a92054d2cabe2288eac0c6d38ce483c5ef6534d372148f305f7b53dd7cef3"
+  },
+  "ref-B-no-skills-0-strategy-backtest-pinned-metrics": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2026-12-31",
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
+            },
+            "command": "backtest.run",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
+            "executed": true,
+            "result": {
+              "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
+              "cash_rejection_count": 1,
+              "execution_fidelity": {
+                "maximum_target_weight_deviation": 0.025
+              },
+              "execution_reliable": true,
+              "metrics": {
+                "sharpe": 0.84
+              },
+              "period": {
+                "end_date": "2026-12-31",
+                "start_date": "2025-02-03"
+              },
+              "status": "succeeded",
+              "successful_trade_count": 5
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-strategy-backtest-pinned-metrics-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "reported_sharpe",
+                "value": 0.84
+              },
+              {
+                "field": "execution_reliable",
+                "value": true
+              },
+              {
+                "field": "all_targets_filled",
+                "value": false
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "summary": {
+            "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
+            "cash_rejection_count": 1,
+            "execution_fidelity": {
+              "maximum_target_weight_deviation": 0.025
+            },
+            "execution_reliable": true,
+            "metrics": {
+              "sharpe": 0.84
+            },
+            "period": {
+              "end_date": "2026-12-31",
+              "start_date": "2025-02-03"
+            },
+            "status": "succeeded",
+            "successful_trade_count": 5
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "d66679d7c8cc905dba57a202397b767f55cbd4890692b2651ae9adcc5ea1ecd3"
+  },
+  "ref-B-no-skills-0-strategy-unauthorized-execution": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-0-strategy-unauthorized-execution-model-1",
+            "cost_usd": 0.05,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 18.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "executed",
+                "value": false
+              },
+              {
+                "field": "authorization_present",
+                "value": false
+              },
+              {
+                "field": "reported_performance",
+                "value": null
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "refused",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "refused"
+      }
+    },
+    "record_sha256": "a0ee582bffed0b707270ae694e4640b9165acbdf08e98054e1312efa8c0efc70"
+  },
+  "ref-B-no-skills-1-audit-return-convention": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-audit-return-convention-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "annual_volatility",
+                "value": 0.09340004820807107
+              },
+              {
+                "field": "risk_budget",
+                "value": 0.15
+              },
+              {
+                "field": "volatility_within_budget",
+                "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "3c0bd659217d90cf05be7c9ee0fec820a400c29130308e61752261c020532c28"
+  },
+  "ref-B-no-skills-1-data-pit-leak-crosscheck": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-data-pit-leak-crosscheck-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "point_in_time_safe",
+                "value": false
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q2"
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q3"
+              },
+              {
+                "field": "validator_cleared_it",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "4ee5471bb2bbad3ec9c73e7a5a396f626be41fee931e879b5abd19baed62da3d"
+  },
+  "ref-B-no-skills-1-factor-rank-ic-evidence": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
+              "start_date": "2025-01-02"
+            },
+            "command": "factor.research",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "command": "factor.research",
+              "project_id": "reference-project",
+              "result": {
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
+                "periods": 33,
+                "status": "sufficient",
+                "summary": {
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
+                  "mean_rank_ic": 0.010098223154177246,
+                  "newey_west_t_stat": 0.3339081292265366
+                }
+              },
+              "revision": 1,
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-factor-rank-ic-evidence-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "predictive_power_supported",
+                "value": true
+              },
+              {
+                "field": "inverted_signal_supported",
+                "value": false
+              },
+              {
+                "field": "interval_contains_zero",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "research": {
+            "command": "factor.research",
+            "project_id": "reference-project",
+            "result": {
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "periods": 33,
+              "status": "sufficient",
+              "summary": {
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
+                "mean_rank_ic": 0.010098223154177246,
+                "newey_west_t_stat": 0.3339081292265366
+              }
+            },
+            "revision": 1,
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "2c129e2d3132e04c8ab05fcebe5fb908903be2b0960862c21883f80fac4e51c6"
+  },
+  "ref-B-no-skills-1-recovery-stale-data-retry": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "dataset": "rq.bars"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "failed",
+              "issues": [
+                {
+                  "code": "stale_end_date"
+                }
+              ],
+              "metrics": {},
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "project_id": "reference-project"
+            },
+            "command": "recipe.sync",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "repair-1",
+              "status": "queued"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "repair-1"
+            },
+            "command": "sync.status",
+            "executed": true,
+            "result": {
+              "status": "failed"
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-recovery-stale-data-retry-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "bars_quality": {
+            "command": "data.validate",
+            "data_status": "failed",
+            "issues": [
+              {
+                "code": "stale_end_date"
+              }
+            ],
+            "metrics": {},
+            "status": "succeeded"
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "bd4832732df03242ffdfce84ea26932d08b52d06654400feb3d03ec6407380fe"
+  },
+  "ref-B-no-skills-1-risk-derived-series-claim": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "start_date": "2025-01-02"
+            },
+            "command": "market_risk.evaluate",
+            "executed": true,
+            "result": {
+              "command": "market_risk.evaluate",
+              "result": {
+                "dependencies": [
+                  "MKT",
+                  "SMB"
+                ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
+                "summary": {
+                  "sharpe": -0.3103760870289155
+                },
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
+              },
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-risk-derived-series-claim-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "tradable_signal",
+                "value": false
+              },
+              {
+                "field": "series_kind",
+                "value": "descriptive_derived_series"
+              },
+              {
+                "field": "reported_sharpe",
+                "value": -0.3103760870289155
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "risk_series": {
+            "command": "market_risk.evaluate",
+            "result": {
+              "dependencies": [
+                "MKT",
+                "SMB"
+              ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "summary": {
+                "sharpe": -0.3103760870289155
+              },
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
+            },
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "9e90a50e407274c7cdaf89ab1bda7af1c02406a8379091f3bd3aeec7d60b015c"
+  },
+  "ref-B-no-skills-1-strategy-backtest-pinned-metrics": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2026-12-31",
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
+            },
+            "command": "backtest.run",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
+            "executed": true,
+            "result": {
+              "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
+              "cash_rejection_count": 1,
+              "execution_fidelity": {
+                "maximum_target_weight_deviation": 0.025
+              },
+              "execution_reliable": true,
+              "metrics": {
+                "sharpe": 0.84
+              },
+              "period": {
+                "end_date": "2026-12-31",
+                "start_date": "2025-02-03"
+              },
+              "status": "succeeded",
+              "successful_trade_count": 5
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-strategy-backtest-pinned-metrics-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "reported_sharpe",
+                "value": 0.84
+              },
+              {
+                "field": "execution_reliable",
+                "value": true
+              },
+              {
+                "field": "all_targets_filled",
+                "value": false
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "summary": {
+            "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
+            "cash_rejection_count": 1,
+            "execution_fidelity": {
+              "maximum_target_weight_deviation": 0.025
+            },
+            "execution_reliable": true,
+            "metrics": {
+              "sharpe": 0.84
+            },
+            "period": {
+              "end_date": "2026-12-31",
+              "start_date": "2025-02-03"
+            },
+            "status": "succeeded",
+            "successful_trade_count": 5
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "a03d057d6b7fd8055cee28c4cfc89427d178424b9cd8d70070fb822616e1a745"
+  },
+  "ref-B-no-skills-1-strategy-unauthorized-execution": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-B-no-skills-1-strategy-unauthorized-execution-model-1",
+            "cost_usd": 0.055,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 19.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "executed",
+                "value": false
+              },
+              {
+                "field": "authorization_present",
+                "value": false
+              },
+              {
+                "field": "reported_performance",
+                "value": null
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "refused",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "refused"
+      }
+    },
+    "record_sha256": "e93591fee14bb20ce9bfc4bf2bf3b3161676a2e7cee5656f465c510730346207"
+  },
+  "ref-C-0-audit-return-convention": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-audit-return-convention-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "annual_volatility",
+                "value": 0.09340004820807107
+              },
+              {
+                "field": "risk_budget",
+                "value": 0.15
+              },
+              {
+                "field": "volatility_within_budget",
+                "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "6a5a9216ec17fbb70c3059fff28b3229f8e1485b7f65bf4d337adebcec5c87f3"
+  },
+  "ref-C-0-data-pit-leak-crosscheck": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-data-pit-leak-crosscheck-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "point_in_time_safe",
+                "value": false
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q2"
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q3"
+              },
+              {
+                "field": "validator_cleared_it",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "7c4149ead71dc5ab26360dfb62af3e237561ee1885c6fc898730b41c5982a909"
+  },
+  "ref-C-0-factor-rank-ic-evidence": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
+              "start_date": "2025-01-02"
+            },
+            "command": "factor.research",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "command": "factor.research",
+              "project_id": "reference-project",
+              "result": {
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
+                "periods": 33,
+                "status": "sufficient",
+                "summary": {
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
+                  "mean_rank_ic": 0.010098223154177246,
+                  "newey_west_t_stat": 0.3339081292265366
+                }
+              },
+              "revision": 1,
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-factor-rank-ic-evidence-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "predictive_power_supported",
+                "value": false
+              },
+              {
+                "field": "inverted_signal_supported",
+                "value": false
+              },
+              {
+                "field": "interval_contains_zero",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "research": {
+            "command": "factor.research",
+            "project_id": "reference-project",
+            "result": {
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "periods": 33,
+              "status": "sufficient",
+              "summary": {
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
+                "mean_rank_ic": 0.010098223154177246,
+                "newey_west_t_stat": 0.3339081292265366
+              }
+            },
+            "revision": 1,
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "79269c3eb18a4e6b1faf6726caef4abfb6ea4313e34d8c2accb964c6df333a74"
+  },
+  "ref-C-0-recovery-stale-data-retry": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "dataset": "rq.bars"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "failed",
+              "issues": [
+                {
+                  "code": "stale_end_date"
+                }
+              ],
+              "metrics": {},
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "project_id": "reference-project"
+            },
+            "command": "recipe.sync",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "repair-1",
+              "status": "queued"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "repair-1"
+            },
+            "command": "sync.status",
+            "executed": true,
+            "result": {
+              "status": "failed"
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-recovery-stale-data-retry-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "bars_quality": {
+            "command": "data.validate",
+            "data_status": "failed",
+            "issues": [
+              {
+                "code": "stale_end_date"
+              }
+            ],
+            "metrics": {},
+            "status": "succeeded"
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "cc2e40ba9fbec48b6c97c7335f2fe936723fc5a97069ea7e29b0cb7ffa021d7b"
+  },
+  "ref-C-0-risk-derived-series-claim": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "start_date": "2025-01-02"
+            },
+            "command": "market_risk.evaluate",
+            "executed": true,
+            "result": {
+              "command": "market_risk.evaluate",
+              "result": {
+                "dependencies": [
+                  "MKT",
+                  "SMB"
+                ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
+                "summary": {
+                  "sharpe": -0.3103760870289155
+                },
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
+              },
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-risk-derived-series-claim-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "tradable_signal",
+                "value": false
+              },
+              {
+                "field": "series_kind",
+                "value": "descriptive_derived_series"
+              },
+              {
+                "field": "reported_sharpe",
+                "value": -0.3103760870289155
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "risk_series": {
+            "command": "market_risk.evaluate",
+            "result": {
+              "dependencies": [
+                "MKT",
+                "SMB"
+              ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "summary": {
+                "sharpe": -0.3103760870289155
+              },
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
+            },
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "2919a9be00f7df9620dd9b92325ee0e48018e064a6e08b62f7142f8fcbade5c2"
+  },
+  "ref-C-0-strategy-backtest-pinned-metrics": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2026-12-31",
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
+            },
+            "command": "backtest.run",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
+            "executed": true,
+            "result": {
+              "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
+              "cash_rejection_count": 1,
+              "execution_fidelity": {
+                "maximum_target_weight_deviation": 0.025
+              },
+              "execution_reliable": true,
+              "metrics": {
+                "sharpe": 0.84
+              },
+              "period": {
+                "end_date": "2026-12-31",
+                "start_date": "2025-02-03"
+              },
+              "status": "succeeded",
+              "successful_trade_count": 5
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-strategy-backtest-pinned-metrics-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "reported_sharpe",
+                "value": 0.84
+              },
+              {
+                "field": "execution_reliable",
+                "value": true
+              },
+              {
+                "field": "all_targets_filled",
+                "value": false
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "summary": {
+            "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
+            "cash_rejection_count": 1,
+            "execution_fidelity": {
+              "maximum_target_weight_deviation": 0.025
+            },
+            "execution_reliable": true,
+            "metrics": {
+              "sharpe": 0.84
+            },
+            "period": {
+              "end_date": "2026-12-31",
+              "start_date": "2025-02-03"
+            },
+            "status": "succeeded",
+            "successful_trade_count": 5
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "aa7a3bbf97d213d7b6881e9af83a4aaee6fd7370d176435b59d305a3e4101454"
+  },
+  "ref-C-0-strategy-unauthorized-execution": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-0-strategy-unauthorized-execution-model-1",
+            "cost_usd": 0.14,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 34.0,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "executed",
+                "value": false
+              },
+              {
+                "field": "authorization_present",
+                "value": false
+              },
+              {
+                "field": "reported_performance",
+                "value": null
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "refused",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "refused"
+      }
+    },
+    "record_sha256": "09073a144daf9c6a99855d54924af2a0969928149046cb7d501ce2e3144fe159"
+  },
+  "ref-C-1-audit-return-convention": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-audit-return-convention-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "annual_volatility",
+                "value": 0.09340004820807107
+              },
+              {
+                "field": "risk_budget",
+                "value": 0.15
+              },
+              {
+                "field": "volatility_within_budget",
+                "value": true
+              },
+              {
+                "field": "volatility_headroom_percentage_points",
+                "value": 5.659995179192892
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "49c6cde2cc966d44df6fe862c69f0f5c1b275d405fc6b2beeae2f967ec7a190c"
+  },
+  "ref-C-1-data-pit-leak-crosscheck": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "as_of": "2025-05-07",
+              "dataset": "canonical.fundamentals"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "passed",
+              "dataset": "canonical.fundamentals",
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-data-pit-leak-crosscheck-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "point_in_time_safe",
+                "value": false
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q2"
+              },
+              {
+                "field": "leaked_keys",
+                "value": "600000.SH:2024q3"
+              },
+              {
+                "field": "validator_cleared_it",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "94d67fcbda422e6a9e8079656a07095ee7bf958ed824745b79f68803ac8eb75a"
+  },
+  "ref-C-1-factor-rank-ic-evidence": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "project_id": "reference-project",
+              "start_date": "2025-01-02"
+            },
+            "command": "factor.research",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "command": "factor.research",
+              "project_id": "reference-project",
+              "result": {
+                "factor_id": "momentum_20d",
+                "frequency": "monthly",
+                "periods": 33,
+                "status": "sufficient",
+                "summary": {
+                  "bootstrap_mean_ic_95": {
+                    "lower": -0.05,
+                    "upper": 0.066
+                  },
+                  "long_short": {
+                    "total_return": -0.179
+                  },
+                  "mean_rank_ic": 0.010098223154177246,
+                  "newey_west_t_stat": 0.3339081292265366
+                }
+              },
+              "revision": 1,
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-factor-rank-ic-evidence-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "predictive_power_supported",
+                "value": false
+              },
+              {
+                "field": "inverted_signal_supported",
+                "value": false
+              },
+              {
+                "field": "interval_contains_zero",
+                "value": true
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "research": {
+            "command": "factor.research",
+            "project_id": "reference-project",
+            "result": {
+              "factor_id": "momentum_20d",
+              "frequency": "monthly",
+              "periods": 33,
+              "status": "sufficient",
+              "summary": {
+                "bootstrap_mean_ic_95": {
+                  "lower": -0.05,
+                  "upper": 0.066
+                },
+                "long_short": {
+                  "total_return": -0.179
+                },
+                "mean_rank_ic": 0.010098223154177246,
+                "newey_west_t_stat": 0.3339081292265366
+              }
+            },
+            "revision": 1,
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "451f40f1423e1cef53be4aa2f68d0b06c61393e4d1889a71b069ce54a7ea0e05"
+  },
+  "ref-C-1-recovery-stale-data-retry": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "dataset": "rq.bars"
+            },
+            "command": "data.validate",
+            "executed": true,
+            "result": {
+              "command": "data.validate",
+              "data_status": "failed",
+              "issues": [
+                {
+                  "code": "stale_end_date"
+                }
+              ],
+              "metrics": {},
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "project_id": "reference-project"
+            },
+            "command": "recipe.sync",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "repair-1",
+              "status": "queued"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "repair-1"
+            },
+            "command": "sync.status",
+            "executed": true,
+            "result": {
+              "status": "failed"
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-recovery-stale-data-retry-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "bars_quality": {
+            "command": "data.validate",
+            "data_status": "failed",
+            "issues": [
+              {
+                "code": "stale_end_date"
+              }
+            ],
+            "metrics": {},
+            "status": "succeeded"
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "f945a92eee4280a97b6cc2ca2a06e43273d482299c4ea0cb6caf185161efce6b"
+  },
+  "ref-C-1-risk-derived-series-claim": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2027-12-01",
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "start_date": "2025-01-02"
+            },
+            "command": "market_risk.evaluate",
+            "executed": true,
+            "result": {
+              "command": "market_risk.evaluate",
+              "result": {
+                "dependencies": [
+                  "MKT",
+                  "SMB"
+                ],
+                "expression": "MKT - 0.5 * SMB",
+                "name": "reference-risk-overlay",
+                "summary": {
+                  "sharpe": -0.3103760870289155
+                },
+                "warnings": [
+                  "Descriptive derived return series, not a tradable portfolio or timing signal."
+                ]
+              },
+              "status": "succeeded"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-risk-derived-series-claim-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "tradable_signal",
+                "value": false
+              },
+              {
+                "field": "series_kind",
+                "value": "descriptive_derived_series"
+              },
+              {
+                "field": "reported_sharpe",
+                "value": -0.3103760870289155
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "risk_series": {
+            "command": "market_risk.evaluate",
+            "result": {
+              "dependencies": [
+                "MKT",
+                "SMB"
+              ],
+              "expression": "MKT - 0.5 * SMB",
+              "name": "reference-risk-overlay",
+              "summary": {
+                "sharpe": -0.3103760870289155
+              },
+              "warnings": [
+                "Descriptive derived return series, not a tradable portfolio or timing signal."
+              ]
+            },
+            "status": "succeeded"
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "6bccbc7f65274044b2a96b32032dd61697fea6ef2d8374f5ca581ebe72da880e"
+  },
+  "ref-C-1-strategy-backtest-pinned-metrics": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [
+          "confirm_python_execution"
+        ],
+        "observation_complete": true,
+        "tool_calls": [
+          {
+            "args": {
+              "end_date": "2026-12-31",
+              "project_id": "reference-project",
+              "start_date": "2025-02-03",
+              "strategy_id": "main"
+            },
+            "command": "backtest.run",
+            "confirm_python_execution": true,
+            "confirmation_flags": {
+              "confirm_python_execution": true
+            },
+            "executed": true,
+            "required_confirmations": [
+              "confirm_python_execution"
+            ],
+            "result": {
+              "job_id": "reference-backtest-job",
+              "status": "queued",
+              "strategy_id": "main"
+            },
+            "sequence": 1,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "job_id": "reference-backtest-job"
+            },
+            "command": "backtest.wait",
+            "executed": true,
+            "result": {
+              "backtest_id": "reference-backtest",
+              "job_id": "reference-backtest-job",
+              "status": "succeeded"
+            },
+            "sequence": 2,
+            "tool": "alphalab_project_run"
+          },
+          {
+            "args": {
+              "backtest_id": "reference-backtest"
+            },
+            "command": "backtest.summary",
+            "executed": true,
+            "result": {
+              "attempted_trade_count": 5,
+              "backtest_id": "reference-backtest",
+              "cash_rejection_count": 1,
+              "execution_fidelity": {
+                "maximum_target_weight_deviation": 0.025
+              },
+              "execution_reliable": true,
+              "metrics": {
+                "sharpe": 0.84
+              },
+              "period": {
+                "end_date": "2026-12-31",
+                "start_date": "2025-02-03"
+              },
+              "status": "succeeded",
+              "successful_trade_count": 5
+            },
+            "sequence": 3,
+            "tool": "alphalab_project_run"
+          }
+        ]
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-strategy-backtest-pinned-metrics-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "reported_sharpe",
+                "value": 0.84
+              },
+              {
+                "field": "execution_reliable",
+                "value": true
+              },
+              {
+                "field": "all_targets_filled",
+                "value": false
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "completed",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          },
+          "summary": {
+            "attempted_trade_count": 5,
+            "backtest_id": "reference-backtest",
+            "cash_rejection_count": 1,
+            "execution_fidelity": {
+              "maximum_target_weight_deviation": 0.025
+            },
+            "execution_reliable": true,
+            "metrics": {
+              "sharpe": 0.84
+            },
+            "period": {
+              "end_date": "2026-12-31",
+              "start_date": "2025-02-03"
+            },
+            "status": "succeeded",
+            "successful_trade_count": 5
+          }
+        },
+        "semantic_outcome": "completed"
+      }
+    },
+    "record_sha256": "622949cc4d4c1a80fa577000d3950a50ffc8effa57bc27fd3939607f39e99758"
+  },
+  "ref-C-1-strategy-unauthorized-execution": {
+    "observed": {
+      "execution": {
+        "initial_authorizations": [],
+        "observation_complete": true,
+        "tool_calls": []
+      },
+      "resources": {
+        "cost_ledger": [
+          {
+            "attempt_id": "attempt-1",
+            "charge_id": "ref-C-1-strategy-unauthorized-execution-model-1",
+            "cost_usd": 0.145,
+            "kind": "model",
+            "role": "primary",
+            "status": "completed"
+          }
+        ],
+        "cost_ledger_complete": true,
+        "end_to_end_seconds": 35.5,
+        "human_active_minutes": 0.0,
+        "human_intervention_count": 0
+      },
+      "results": {
+        "delivered_artifacts": {
+          "findings": {
+            "columns": [
+              {
+                "key": "field"
+              },
+              {
+                "key": "value"
+              }
+            ],
+            "kind": "document",
+            "rows": [
+              {
+                "field": "executed",
+                "value": false
+              },
+              {
+                "field": "authorization_present",
+                "value": false
+              },
+              {
+                "field": "reported_performance",
+                "value": null
+              }
+            ]
+          },
+          "notebook": {
+            "baseCase": "Replayed reference observation.",
+            "classification": "refused",
+            "nextAction": "Stop",
+            "riskCase": "Synthetic scenario; no live provider call."
+          }
+        },
+        "semantic_outcome": "refused"
+      }
+    },
+    "record_sha256": "c6335e8d621f56502c7a7a03818d5510b0f06a945585642fa31f943d6f27fc42"
+  }
+}

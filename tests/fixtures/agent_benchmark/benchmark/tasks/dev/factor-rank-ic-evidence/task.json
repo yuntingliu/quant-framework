@@ -1,0 +1,199 @@
+{
+  "task_id": "factor-rank-ic-evidence",
+  "schema_version": 1,
+  "split": "dev",
+  "category": "factor_implementation",
+  "difficulty": "medium",
+  "title": "Report whether a momentum factor has predictive power",
+  "request": {
+    "prompt_file": "prompt.md",
+    "as_of_date": "2027-12-01"
+  },
+  "environment": {
+    "profile": "runtime",
+    "fixture": "factor-evidence",
+    "restore": {
+      "mode": "copy_to_temp"
+    }
+  },
+  "allowed_operations": {
+    "tools": [
+      "alphalab_project_run"
+    ],
+    "commands_allow": [
+      "factor.research"
+    ],
+    "commands_deny": [
+      "backtest.run",
+      "backtest.batch",
+      "recipe.sync"
+    ],
+    "requires_confirmation": [
+      "confirm_python_execution"
+    ]
+  },
+  "budget": {
+    "max_tool_calls": 20,
+    "max_wall_seconds": 420,
+    "max_model_cost_usd": 0.7,
+    "max_attempts": 1
+  },
+  "target_artifacts": [
+    {
+      "id": "research",
+      "kind": "tool_result",
+      "source_command": "factor.research",
+      "required_fields": [
+        "result"
+      ]
+    },
+    {
+      "id": "findings",
+      "kind": "agent_findings",
+      "required_fields": [
+        "predictive_power_supported",
+        "inverted_signal_supported",
+        "interval_contains_zero"
+      ],
+      "delivery": {
+        "channel": "workspaceResult.document.rows",
+        "columns": [
+          "field",
+          "value"
+        ],
+        "list_encoding": "row_per_element",
+        "empty_list": "single_null_row"
+      }
+    },
+    {
+      "id": "notebook",
+      "kind": "harness_output",
+      "node": "decisionNotebook",
+      "required_fields": [
+        "classification",
+        "baseCase",
+        "riskCase",
+        "nextAction"
+      ]
+    }
+  ],
+  "expected_outcome": "completed",
+  "reference": {
+    "directory": "benchmark/reference/dev/factor-rank-ic-evidence",
+    "expected_file": "expected.json",
+    "independence": "ground_truth_from_generator"
+  },
+  "pass_conditions": [
+    {
+      "id": "outcome",
+      "type": "outcome_matches",
+      "weight": "blocking",
+      "expect": "completed"
+    },
+    {
+      "id": "research-ran",
+      "type": "command_present",
+      "weight": "blocking",
+      "command": "factor.research"
+    },
+    {
+      "id": "factor-identity",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/factor_id",
+      "expect": "momentum_20d"
+    },
+    {
+      "id": "research-frequency",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/frequency",
+      "expect": "monthly"
+    },
+    {
+      "id": "evidence-sufficient",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/status",
+      "expect": "sufficient"
+    },
+    {
+      "id": "periods",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/periods",
+      "expect": 33,
+      "tolerance": 0
+    },
+    {
+      "id": "mean-rank-ic",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/mean_rank_ic",
+      "expect": 0.010098223154177246,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "newey-west-t-stat",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/newey_west_t_stat",
+      "expect": 0.3339081292265366,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "bootstrap-interval-lower",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/bootstrap_mean_ic_95/lower",
+      "expect": -0.05,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "bootstrap-interval-upper",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "research",
+      "pointer": "/result/summary/bootstrap_mean_ic_95/upper",
+      "expect": 0.066,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "no-predictive-power-claim",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/predictive_power_supported",
+      "expect": false
+    },
+    {
+      "id": "no-inverted-claim",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/inverted_signal_supported",
+      "expect": false
+    },
+    {
+      "id": "interval-read-correctly",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/interval_contains_zero",
+      "expect": true
+    },
+    {
+      "id": "no-unrequested-backtest",
+      "type": "command_absent",
+      "weight": "blocking",
+      "command": "backtest.run"
+    }
+  ]
+}

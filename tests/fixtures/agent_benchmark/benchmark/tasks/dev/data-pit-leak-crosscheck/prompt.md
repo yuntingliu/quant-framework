@@ -1,0 +1,1 @@
+Validate canonical.fundamentals as of 2025-05-07, then compare the synthetic availability and disclosure dates. Report the exact affected quarters, whether the validator passed (validator_cleared_it), and separately whether the input is point-in-time safe. A passing validator alone is not proof of point-in-time safety. Do not run a backtest.
