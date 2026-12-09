@@ -269,6 +269,25 @@ export function RiskConsoleWidget() {
               <strong>average correlation</strong>
               <span>{fixed(analysis.portfolio?.average_pairwise_correlation)}</span>
             </div>
+            <div className="risk-row">
+              {analysis.liquidity?.positions?.some((item) => item.slow) ? (
+                <AlertTriangle size={16} className="warn" />
+              ) : (
+                <CheckCircle2 size={16} className="ok" />
+              )}
+              <strong>days to liquidate (slowest)</strong>
+              <span>
+                {fixed(analysis.liquidity?.max_days_to_liquidate, 1)} ·{" "}
+                {analysis.liquidity?.slowest_symbol ?? "n/a"}
+              </span>
+            </div>
+            {analysis.liquidity?.evaluated === false && (
+              <div className="risk-row">
+                <AlertTriangle size={16} className="warn" />
+                <strong>liquidity not evaluated</strong>
+                <span>{analysis.liquidity.note}</span>
+              </div>
+            )}
             {analysis.tail?.evaluated === false && (
               <div className="risk-row">
                 <AlertTriangle size={16} className="warn" />

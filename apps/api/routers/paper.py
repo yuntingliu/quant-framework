@@ -13,11 +13,13 @@ from apps.api.models import (
     PaperRebalanceRequest,
     PaperResumeRequest,
     PaperRiskAnalysisRequest,
+    PaperRiskPolicyCompareRequest,
     PaperRiskPolicyRequest,
 )
 from apps.api.services.result_service import (
     RiskBlockedError,
     StalePreviewError,
+    compare_paper_risk_policy,
     create_paper_order,
     execute_paper_rebalance,
     list_paper_fills,
@@ -173,6 +175,30 @@ def preview_risk_policy(request: PaperRiskPolicyRequest) -> dict:
         )
     except RiskPolicyError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/risk/policy/compare")
+def compare_risk_policy(request: PaperRiskPolicyCompareRequest) -> dict:
+    """Judge the current proposal under the active rulebook and the proposed one."""
+    payload = request.model_dump(exclude_none=True)
+    for key in ("account_id", "strategy_id", "signal_id", "profile"):
+        payload.pop(key, None)
+    try:
+        return compare_paper_risk_policy(
+            payload,
+            account_id=request.account_id,
+            strategy_id=request.strategy_id,
+            signal_id=request.signal_id,
+            profile=request.profile,
+        )
+    except RiskPolicyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="signal not found") from exc
+    except MissingDataError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

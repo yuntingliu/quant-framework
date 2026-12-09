@@ -149,6 +149,36 @@ transition window. It is a **snapshot, not a monitor**: it judges no order, and
 flow limits need an order to be evaluated, which the response says in its
 `note`. Without equity it reports `evaluated: false` rather than a verdict.
 
+### Comparing two rulebooks on the same proposal
+
+`POST /api/paper/risk/policy/compare` goes one step further than the impact: it
+takes the orders the current signal would produce and judges them **twice** —
+under the rulebook in force and under the proposed one. The response names the
+differences: whether the verdict flips, which rules are newly blocking, and which
+are newly allowed.
+
+Nothing is written: no policy version, no snapshot, no evaluation. The account is
+read with fresh prices into a read-only snapshot, so a reviewer can answer "what
+would this change do to this proposal?" without touching the account or the audit.
+
+## Audit retention
+
+The audit grew with every preview refresh and nothing pruned it. That is now an
+explicit, conservative command rather than an automatic job:
+
+```text
+python scripts/prune_paper_risk_audit.py --older-than-days 180          # dry run
+python scripts/prune_paper_risk_audit.py --older-than-days 180 --apply  # delete
+```
+
+Guarantees, enforced in one transaction:
+
+* an evaluation named by an order is **never** deleted — it explains a fill that
+  happened;
+* a snapshot named by a surviving evaluation stays;
+* preview claims are kept: they are the double-execution guard, not an audit log;
+* without `--apply` the command only prints what it would delete.
+
 ## One evaluation behind every door
 
 `alphalab/execution/risk_guard.py` exposes `evaluate(policy, snapshot, orders)`.
@@ -229,6 +259,11 @@ holds, from daily closes:
 * **diversification** — the weighted average of the positions' volatilities, the
   diversification ratio against the portfolio volatility, and the average
   pairwise correlation;
+* **liquidity** — per position, the trading days needed to exit it at a given
+  share of its average daily volume (10% by default), the slowest position, and a
+  `slow` flag against the configured limit. The estimate needs volume history, not
+  price history, so it is reported even when the covariance inputs are too short;
+  a symbol without volumes is `evaluated: false` with a reason;
 * **assumptions and gaps** — frequency, window, source, and an explicit
   `unevaluated` block for positions without enough history.
 
@@ -254,6 +289,7 @@ co-movement of those holdings; they are not a forecast and not a guarantee.
 | `GET /api/paper/risk/policy` | The policy in force plus the full version history |
 | `POST /api/paper/risk/policy` | Publishes the next version (reason required), activates it, and returns the impact on the current account |
 | `POST /api/paper/risk/policy/preview` | Validates a proposed version and returns its impact; writes nothing |
+| `POST /api/paper/risk/policy/compare` | Judges the current proposal under the active rulebook and the proposed one, and lists what would flip |
 | `GET /api/paper/risk/compliance` | Point-in-time state of the account against its rulebook, including the transition window |
 | `GET /api/paper/risk/evaluations` | The audit trail, newest first |
 | `POST /api/paper/risk/analysis` | Holdings risk for the current account, replayed from frozen inputs |
@@ -288,7 +324,8 @@ the dry run and the compliance snapshot — is `python scripts/check_paper_risk.
 | `tests/execution/test_risk_guard.py` | Thresholds, cash, non-finite values, missing prices, existing positions, pause and resume, fingerprints, severity |
 | `tests/execution/test_price_freshness.py` | The optional price-age rule: fresh, stale, boundary, disabled, unknown dates, validation |
 | `tests/execution/test_risk_transition.py` | Pre-existing breaches, transition window, expiry, per-symbol concentration, flow limits staying hard, publish impact |
-| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, tail risk, diversification, unevaluated gaps, reproducibility |
+| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, tail risk, diversification, liquidity, unevaluated gaps, reproducibility |
+| `tests/execution/test_risk_audit_pruning.py` | Dry-run counts, protected evaluations, orphan snapshots, the `--apply` path |
 | `tests/execution/test_paper_risk_service.py` | The five acceptance criteria end to end at the service layer |
 | `tests/api/test_paper_risk_api.py` | The same guarantees through HTTP, including a direct call that bypasses the UI |
 

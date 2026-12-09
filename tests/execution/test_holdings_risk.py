@@ -35,7 +35,11 @@ def make_series(days: int = 400, seed: int = 11) -> dict[str, list[list]]:
     return series
 
 
-def make_inputs(days: int = 400, parameters: HoldingsRiskParameters | None = None) -> dict:
+def make_inputs(
+    days: int = 400,
+    parameters: HoldingsRiskParameters | None = None,
+    volumes: dict[str, float] | None = None,
+) -> dict:
     series = make_series(days)
     holdings = []
     for index, symbol in enumerate(SYMBOLS):
@@ -52,6 +56,7 @@ def make_inputs(days: int = 400, parameters: HoldingsRiskParameters | None = Non
     return frozen_inputs(
         holdings=holdings,
         series=series,
+        volumes=volumes,
         price_date="2026-07-10",
         parameters=parameters or HoldingsRiskParameters(),
         source="demo",
@@ -64,7 +69,7 @@ def test_the_result_is_reproducible_and_carries_its_hash():
     second = analyse(inputs)
     assert first == second
     assert first["input_hash"] == input_hash(inputs)
-    assert first["method"] == "holdings_risk_v2"
+    assert first["method"] == "holdings_risk_v3"
     assert first["disclaimer"] == DISCLAIMER
     assert "frequency" in first["assumptions"]
 
@@ -282,3 +287,80 @@ def test_tail_risk_reports_gaps_instead_of_zeros():
     assert tail["expected_shortfall"] is None
     assert tail["observations"] == 0
     assert "minimum" in tail["note"] or "enough price history" in tail["note"]
+
+
+def test_liquidity_days_are_exact_and_the_slowest_is_named():
+    volumes = {"AAA": 4_000.0, "BBB": 10_000.0, "CCC": 20_000.0, "DDD": 40_000.0}
+    result = analyse(make_inputs(volumes=volumes))
+    liquidity = result["liquidity"]
+
+    assert liquidity["evaluated"] is True
+    assert liquidity["participation"] == pytest.approx(0.10)
+    days = {item["symbol"]: item["days_to_liquidate"] for item in liquidity["positions"]}
+    assert days == pytest.approx({"AAA": 2.5, "BBB": 2.0, "CCC": 1.5, "DDD": 1.0})
+    assert liquidity["max_days_to_liquidate"] == pytest.approx(2.5)
+    assert liquidity["slowest_symbol"] == "AAA"
+    assert liquidity["unevaluated_symbols"] == []
+
+
+def test_liquidity_is_unevaluated_per_symbol_without_volume_history():
+    result = analyse(make_inputs(volumes={"AAA": 4_000.0}))
+    liquidity = result["liquidity"]
+
+    assert liquidity["evaluated"] is True
+    assert liquidity["unevaluated_symbols"] == ["BBB", "CCC", "DDD"]
+    missing = next(item for item in liquidity["positions"] if item["symbol"] == "BBB")
+    assert missing["days_to_liquidate"] is None
+    assert missing["reason"]
+    assert liquidity["max_days_to_liquidate"] == pytest.approx(2.5)
+
+
+def test_without_any_volume_history_liquidity_is_not_guessed():
+    liquidity = analyse(make_inputs())["liquidity"]
+
+    assert liquidity["evaluated"] is False
+    assert liquidity["max_days_to_liquidate"] is None
+    assert liquidity["slowest_symbol"] is None
+    assert len(liquidity["unevaluated_symbols"]) == len(SYMBOLS)
+    assert "average daily volume" in liquidity["note"]
+
+
+def test_slow_positions_are_flagged_against_the_configured_limit():
+    parameters = HoldingsRiskParameters(slow_liquidation_days=2.0)
+    volumes = {"AAA": 4_000.0, "BBB": 10_000.0, "CCC": 20_000.0, "DDD": 40_000.0}
+    positions = {
+        item["symbol"]: item
+        for item in analyse(make_inputs(parameters=parameters, volumes=volumes))["liquidity"]["positions"]
+    }
+    assert positions["AAA"]["slow"] is True
+    assert positions["BBB"]["slow"] is False
+
+
+def test_volumes_change_the_input_hash():
+    without = make_inputs()
+    with_volumes = make_inputs(volumes={"AAA": 4_000.0})
+    assert input_hash(without) != input_hash(with_volumes)
+
+
+def test_liquidity_parameters_reject_unusable_values():
+    with pytest.raises(ValueError, match="liquidation_participation"):
+        HoldingsRiskParameters(liquidation_participation=0.0)
+    with pytest.raises(ValueError, match="liquidation_participation"):
+        HoldingsRiskParameters(liquidation_participation=1.5)
+    with pytest.raises(ValueError, match="slow_liquidation_days"):
+        HoldingsRiskParameters(slow_liquidation_days=0.0)
+    with pytest.raises(ValueError, match="volume_lookback_days"):
+        HoldingsRiskParameters(volume_lookback_days=1)
+
+
+def test_an_empty_account_has_the_same_liquidity_shape():
+    inputs = frozen_inputs(
+        holdings=[],
+        series={},
+        price_date=None,
+        parameters=HoldingsRiskParameters(),
+    )
+    liquidity = analyse(inputs)["liquidity"]
+    assert liquidity["evaluated"] is False
+    assert liquidity["positions"] == []
+    assert liquidity["max_days_to_liquidate"] is None

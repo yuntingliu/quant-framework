@@ -91,6 +91,13 @@ class PaperRiskPolicyRequest(BaseModel):
         return value.strip()
 
 
+class PaperRiskPolicyCompareRequest(PaperRiskPolicyRequest):
+    """A proposed rulebook plus the proposal it should be judged against."""
+
+    signal_id: str | None = None
+    profile: Literal["demo", "runtime"] = "demo"
+
+
 class PaperRiskAnalysisRequest(BaseModel):
     account_id: str = "paper"
     profile: Literal["demo", "runtime"] = "runtime"

@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 TRADING_DAYS = 252
-METHOD = "holdings_risk_v2"
+METHOD = "holdings_risk_v3"
 DISCLAIMER = (
     "Risk metrics describe past co-movement of these holdings; they are not a "
     "forecast and not a guarantee of future returns."
@@ -45,9 +45,21 @@ class HoldingsRiskParameters:
     volatility_multiplier: float = 1.5
     correlation_shift: float = 0.20
     confidence: float = 0.95
+    #: Share of average daily volume assumed per liquidation day.
+    liquidation_participation: float = 0.10
+    #: Positions needing more days than this are the slow ones to exit.
+    slow_liquidation_days: float = 3.0
+    #: Trading days behind the volume average used for the liquidation estimate.
+    volume_lookback_days: int = 20
 
     def __post_init__(self) -> None:
-        for name in ("lookback_days", "minimum_observations", "scenario_window", "scenario_count"):
+        for name in (
+            "lookback_days",
+            "minimum_observations",
+            "scenario_window",
+            "scenario_count",
+            "volume_lookback_days",
+        ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 2:
                 raise ValueError(f"{name} must be a whole number of at least 2, got {value!r}")
@@ -65,6 +77,10 @@ class HoldingsRiskParameters:
             raise ValueError("correlation_shift must be between -1 and 1")
         if not 0.0 < self.confidence < 1.0:
             raise ValueError("confidence must be between 0 and 1")
+        if not 0.0 < float(self.liquidation_participation) <= 1.0:
+            raise ValueError("liquidation_participation must be between 0 (exclusive) and 1")
+        if not math.isfinite(float(self.slow_liquidation_days)) or self.slow_liquidation_days <= 0:
+            raise ValueError("slow_liquidation_days must be a positive number")
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -85,6 +101,7 @@ def frozen_inputs(
     price_date: str | None,
     parameters: HoldingsRiskParameters,
     source: str = "demo",
+    volumes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The exact inputs of one analysis, in a JSON-safe canonical shape."""
     frozen_holdings = sorted(
@@ -107,10 +124,16 @@ def frozen_inputs(
         str(symbol).upper(): [[str(date), float(close)] for date, close in values]
         for symbol, values in sorted(series.items())
     }
+    frozen_volumes: dict[str, float] = {}
+    for symbol, value in sorted((volumes or {}).items()):
+        number = _finite(value)
+        if number is not None and number > 0:
+            frozen_volumes[str(symbol).upper()] = number
     return {
         "method": METHOD,
         "holdings": frozen_holdings,
         "series": frozen_series,
+        "volumes": frozen_volumes,
         "price_date": price_date,
         "parameters": parameters.as_dict(),
         "source": source,
@@ -165,6 +188,79 @@ def _empty_tail(confidence: float, reason: str) -> dict[str, Any]:
     }
 
 
+def _empty_liquidity(
+    participation: float, slow_days: float, reason: str
+) -> dict[str, Any]:
+    return {
+        "method": "days to liquidate at a share of average daily volume",
+        "participation": participation,
+        "slow_liquidation_days": slow_days,
+        "positions": [],
+        "unevaluated_symbols": [],
+        "max_days_to_liquidate": None,
+        "slowest_symbol": None,
+        "evaluated": False,
+        "note": reason,
+    }
+
+
+def _liquidity_block(
+    holdings: Sequence[Mapping[str, Any]],
+    volumes: Mapping[str, Any],
+    participation: float,
+    slow_days: float,
+) -> dict[str, Any]:
+    """How many trading days each position needs to exit at a share of its ADV.
+
+    A symbol without volume history is reported as unevaluated with a reason; it is
+    never treated as infinitely liquid (or as zero days).
+    """
+    positions: list[dict[str, Any]] = []
+    for item in holdings:
+        symbol = str(item["symbol"]).upper()
+        quantity = float(item["quantity"])
+        volume = _finite(volumes.get(symbol))
+        entry: dict[str, Any] = {
+            "symbol": symbol,
+            "quantity": quantity,
+            "average_daily_volume": volume,
+            "participation": participation,
+            "days_to_liquidate": None,
+            "slow": False,
+            "evaluated": False,
+            "reason": None,
+        }
+        if volume is None or volume <= 0:
+            entry["reason"] = "no average daily volume was supplied for this symbol"
+        elif quantity <= 0:
+            entry["reason"] = "the position has no quantity to liquidate"
+        else:
+            days = quantity / (volume * participation)
+            entry["days_to_liquidate"] = days
+            entry["slow"] = days > slow_days
+            entry["evaluated"] = True
+        positions.append(entry)
+
+    evaluated = [item for item in positions if item["evaluated"]]
+    slowest = max(evaluated, key=lambda item: item["days_to_liquidate"]) if evaluated else None
+    return {
+        "method": "days to liquidate at a share of average daily volume",
+        "participation": participation,
+        "slow_liquidation_days": slow_days,
+        "positions": positions,
+        "unevaluated_symbols": sorted(
+            item["symbol"] for item in positions if not item["evaluated"]
+        ),
+        "max_days_to_liquidate": slowest["days_to_liquidate"] if slowest else None,
+        "slowest_symbol": slowest["symbol"] if slowest else None,
+        "evaluated": bool(evaluated),
+        "note": (
+            "Estimated trading days to exit each position at the configured share of its "
+            "average daily volume; a planning estimate, not an execution schedule."
+        ),
+    }
+
+
 def _empty_shocks(reason: str) -> dict[str, Any]:
     """Every shock reports itself as unevaluated rather than as a zero loss."""
     return {
@@ -202,6 +298,7 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
     parameters = HoldingsRiskParameters(**dict(inputs.get("parameters") or {}))
     holdings = list(inputs.get("holdings") or [])
     series = dict(inputs.get("series") or {})
+    volumes = dict(inputs.get("volumes") or {})
     price_date = inputs.get("price_date")
     source = str(inputs.get("source") or "unknown")
     digest = input_hash(inputs)
@@ -239,6 +336,11 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         "contributions": [],
         "portfolio": _empty_portfolio(),
         "tail": _empty_tail(parameters.confidence, "no valued holdings"),
+        "liquidity": _empty_liquidity(
+            parameters.liquidation_participation,
+            parameters.slow_liquidation_days,
+            "no valued holdings",
+        ),
         "scenarios": {
             "method": "worst historical windows for these weights",
             "window_days": parameters.scenario_window,
@@ -298,6 +400,14 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
             f"{len(reasons)} position(s) covering {unevaluated_weight:.2%} of the account could "
             "not be evaluated and are excluded from the covariance inputs."
         )
+    # Liquidity needs volume history, not price history, so it is reported even when
+    # the covariance inputs are too short.
+    result["liquidity"] = _liquidity_block(
+        result["holdings"],
+        volumes,
+        parameters.liquidation_participation,
+        parameters.slow_liquidation_days,
+    )
     if not evaluated:
         warnings.append("No position had enough price history for a risk evaluation.")
         result["concentration"] = _concentration(result["holdings"], weights, evaluated)

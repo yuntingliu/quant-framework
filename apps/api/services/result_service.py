@@ -725,6 +725,167 @@ def preview_paper_risk_policy(
     }
 
 
+def _active_policy_readonly(
+    store: ResultStore, account_id: str, strategy_id: str | None = None
+) -> RiskPolicy:
+    """The policy in force, without seeding a document for a new account."""
+    record = store.active_risk_policy(account_id, strategy_id)
+    if record is not None:
+        return RiskPolicy.from_record(record)
+    return default_policy(policy_id=policy_identity(account_id), scope=SCOPE_ACCOUNT)
+
+
+def _readonly_snapshot(
+    store: ResultStore,
+    *,
+    account_id: str,
+    profile: str,
+    symbols: list[str],
+    strategy_id: str | None = None,
+) -> tuple[AccountSnapshot, RiskPolicy]:
+    """The account as it stands, with fresh prices, without writing anything.
+
+    A comparison must not mark positions, persist a pause or record an evaluation,
+    so this rebuilds the snapshot that ``_build_snapshot`` would have produced.
+    """
+    policy = _active_policy_readonly(store, account_id, strategy_id)
+    price_date, prices = _latest_prices(profile, symbols)
+    account = store.paper_account(account_id)
+    positions_frame = store.list_paper_positions(account_id)
+    nav_frame = store.paper_nav(account_id, limit=500)
+    positions = []
+    market_value = 0.0
+    for row in positions_frame.to_dict("records"):
+        symbol = str(row["symbol"]).upper()
+        price = prices.get(symbol)
+        if price is None:
+            stored_price = row.get("market_price")
+            price = float(stored_price) if pd.notna(stored_price) else None
+        quantity = float(row["quantity"])
+        value = quantity * float(price) if price is not None else None
+        if value is not None:
+            market_value += value
+        positions.append(
+            PositionSnapshot(
+                symbol=symbol,
+                quantity=quantity,
+                avg_cost=float(row.get("avg_cost") or 0.0),
+                price=price,
+                market_value=value,
+            )
+        )
+    snapshot = AccountSnapshot(
+        account_id=account_id,
+        cash=float(account["cash"]),
+        initial_cash=float(account.get("initial_cash") or account["cash"]),
+        equity=float(account["cash"]) + market_value,
+        positions=tuple(positions),
+        prices={key: float(value) for key, value in prices.items()},
+        volumes=_average_daily_volumes(
+            profile, symbols, price_date, policy.limits.volume_lookback_days
+        ),
+        nav=tuple(
+            (str(row["date"]), float(row["equity"]))
+            for row in nav_frame.to_dict("records")
+            if pd.notna(row.get("equity"))
+        ),
+        price_date=price_date,
+        status=str(account.get("status") or "active"),
+        pause_reason=account.get("pause_reason"),
+        paused_at=account.get("paused_at"),
+        policy_id=policy.policy_id,
+        policy_version=policy.version,
+    )
+    return snapshot, policy
+
+
+def _verdict_summary(verdict) -> dict:
+    return {
+        "policy": verdict.policy.to_json(),
+        "allowed": verdict.allowed,
+        "status": verdict.status,
+        "blocking": [item.as_dict() for item in verdict.blocking],
+        "warnings": [item.as_dict() for item in verdict.warnings],
+        "checks": list(verdict.checks),
+        "account_compliant": verdict.account_compliant,
+    }
+
+
+def compare_paper_risk_policy(
+    payload: dict,
+    *,
+    account_id: str = "paper",
+    strategy_id: str | None = None,
+    signal_id: str | None = None,
+    profile: str = "demo",
+) -> dict:
+    """Judge the same orders under the current rulebook and a proposed one.
+
+    Nothing is persisted: no policy version, no snapshot, no evaluation. This is a
+    comparison for a reviewer deciding whether to publish, not a trade.
+    """
+    store = ResultStore()
+    try:
+        signal = store.get_signal(signal_id) if signal_id else None
+        if signal is None and strategy_id:
+            signal = store.get_latest_signal(strategy_id, profile)
+        if signal is None:
+            raise KeyError("signal")
+        if signal.get("profile", "demo") != profile:
+            raise ValueError("Signal profile does not match the requested paper profile")
+        targets = {
+            str(symbol).upper(): float(weight)
+            for symbol, weight in signal.get("targets", {}).items()
+            if float(weight) > 0
+        }
+        signal_strategy = str(signal["strategy_id"])
+        if strategy_id is None and str(payload.get("scope") or "") == SCOPE_STRATEGY:
+            strategy_id = str(payload.get("scope_id") or "").strip() or None
+        if strategy_id and not payload.get("scope"):
+            payload = {**payload, "scope": SCOPE_STRATEGY, "scope_id": strategy_id}
+        base = _policy_base_readonly(store, account_id, strategy_id)
+        proposal = policy_from_payload(payload, base=base)
+        held = store.list_paper_positions(account_id)
+        held_symbols = (
+            [str(value).upper() for value in held["symbol"].tolist()] if not held.empty else []
+        )
+        symbols = sorted(set(held_symbols) | set(targets))
+        snapshot, active = _readonly_snapshot(
+            store,
+            account_id=account_id,
+            profile=profile,
+            symbols=symbols,
+            strategy_id=strategy_id,
+        )
+        orders = _target_orders(snapshot, targets)
+    finally:
+        store.close()
+
+    current = evaluate(active, snapshot, orders, door="policy_compare_current")
+    proposed = evaluate(proposal, snapshot, orders, door="policy_compare_proposed")
+    current_rules = {item.rule for item in current.blocking}
+    proposed_rules = {item.rule for item in proposed.blocking}
+    return {
+        "account_id": account_id,
+        "signal_id": signal["id"],
+        "strategy_id": signal_strategy,
+        "profile": profile,
+        "price_date": snapshot.price_date,
+        "persisted": False,
+        "orders": orders,
+        "current": _verdict_summary(current),
+        "proposed": _verdict_summary(proposed),
+        "differences": {
+            "allowed": {"current": current.allowed, "proposed": proposed.allowed},
+            "flipped": current.allowed != proposed.allowed,
+            "newly_blocked": sorted(proposed_rules - current_rules),
+            "newly_allowed": sorted(current_rules - proposed_rules),
+        },
+        "projected": current.projected.as_dict(),
+        "disclaimer": "Paper simulation only; no broker order is created.",
+    }
+
+
 def paper_risk_compliance(
     account_id: str = "paper", strategy_id: str | None = None
 ) -> dict:
@@ -1492,10 +1653,17 @@ def paper_risk_analysis(
                 "market_value": quantity * float(price),
             }
         )
+    volumes = _average_daily_volumes(
+        profile,
+        [item["symbol"] for item in holdings],
+        price_date,
+        parameters.volume_lookback_days,
+    )
     series = _price_history(profile, [item["symbol"] for item in holdings], price_date, parameters.lookback_days)
     inputs = frozen_inputs(
         holdings=holdings,
         series=series,
+        volumes=volumes,
         price_date=price_date,
         parameters=parameters,
         source=profile,

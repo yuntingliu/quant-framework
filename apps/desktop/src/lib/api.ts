@@ -663,6 +663,26 @@ export interface PaperRiskAnalysis {
     evaluated: boolean
     note: string
   }
+  liquidity: {
+    method: string
+    participation: number
+    slow_liquidation_days: number
+    positions: Array<{
+      symbol: string
+      quantity: number
+      average_daily_volume: number | null
+      participation: number
+      days_to_liquidate: number | null
+      slow: boolean
+      evaluated: boolean
+      reason: string | null
+    }>
+    unevaluated_symbols: string[]
+    max_days_to_liquidate: number | null
+    slowest_symbol: string | null
+    evaluated: boolean
+    note: string
+  }
   contributions: Array<{
     symbol: string
     weight: number

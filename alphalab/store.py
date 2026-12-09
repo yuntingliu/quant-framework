@@ -1502,7 +1502,7 @@ class ResultStore:
                     input_hash,
                     str(record["account_id"]),
                     record.get("price_date"),
-                    str(record.get("method") or "holdings_risk_v2"),
+                    str(record.get("method") or "holdings_risk_v3"),
                     json.dumps(record.get("inputs", {}), sort_keys=True),
                     json.dumps(record.get("result", {}), sort_keys=True),
                     record.get("created_at"),
@@ -1529,6 +1529,76 @@ class ResultStore:
             "result": json.loads(row["result_json"]),
             "created_at": row["created_at"],
         }
+
+    # -- risk audit retention ----------------------------------------------
+
+    def risk_audit_counts(self, cutoff: str) -> dict:
+        """Rows older than ``cutoff`` per risk-audit table, without changing anything.
+
+        Evaluations referenced by an order are counted separately: the prune never
+        deletes them, because they are the explanation of a fill that happened.
+        """
+        counts = {
+            name: int(self._conn.execute(sql, (cutoff,)).fetchone()[0])
+            for name, sql in (
+                (
+                    "risk_evaluations",
+                    "SELECT COUNT(*) FROM risk_evaluations WHERE created_at < ?",
+                ),
+                (
+                    "risk_snapshots",
+                    "SELECT COUNT(*) FROM risk_snapshots WHERE taken_at < ?",
+                ),
+                (
+                    "risk_analyses",
+                    "SELECT COUNT(*) FROM risk_analyses WHERE created_at < ?",
+                ),
+                (
+                    "risk_preview_claims",
+                    "SELECT COUNT(*) FROM risk_preview_claims WHERE claimed_at < ?",
+                ),
+            )
+        }
+        counts["protected_evaluations"] = int(
+            self._conn.execute(
+                """SELECT COUNT(*) FROM risk_evaluations
+                   WHERE created_at < ?
+                     AND id IN (SELECT risk_evaluation_id FROM orders
+                                WHERE risk_evaluation_id IS NOT NULL)""",
+                (cutoff,),
+            ).fetchone()[0]
+        )
+        return counts
+
+    def prune_risk_audit(self, cutoff: str) -> dict:
+        """Delete unreferenced audit rows older than ``cutoff`` in one transaction.
+
+        An evaluation named by an order is never deleted, and a snapshot named by a
+        surviving evaluation stays. Preview claims are kept: they are the
+        double-execution guard, not an audit log.
+        """
+        deleted = {"risk_evaluations": 0, "risk_snapshots": 0, "risk_analyses": 0}
+
+        def work() -> None:
+            deleted["risk_evaluations"] = self._conn.execute(
+                """DELETE FROM risk_evaluations
+                   WHERE created_at < ?
+                     AND id NOT IN (SELECT risk_evaluation_id FROM orders
+                                    WHERE risk_evaluation_id IS NOT NULL)""",
+                (cutoff,),
+            ).rowcount
+            deleted["risk_snapshots"] = self._conn.execute(
+                """DELETE FROM risk_snapshots
+                   WHERE taken_at < ?
+                     AND id NOT IN (SELECT snapshot_id FROM risk_evaluations)""",
+                (cutoff,),
+            ).rowcount
+            deleted["risk_analyses"] = self._conn.execute(
+                "DELETE FROM risk_analyses WHERE created_at < ?", (cutoff,)
+            ).rowcount
+
+        self._write(work)
+        return {**deleted, "cutoff": cutoff}
 
     # -- paper account pause state -----------------------------------------
 

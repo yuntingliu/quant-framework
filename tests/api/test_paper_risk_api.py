@@ -306,3 +306,63 @@ def test_compliance_reports_the_state_and_the_window(client):
     assert state["transition"]["until"] == "2099-12-31"
     assert any(item["rule"] == "min_cash_weight" for item in state["breaches"])
     assert "flow limits" in state["note"]
+
+
+def test_a_policy_comparison_shows_what_a_tightening_blocks(client):
+    compared = client.api.post(
+        "/api/paper/risk/policy/compare",
+        json={
+            "reason": "What would a one-unit order cap do?",
+            "limits": {"max_order_value": 1.0},
+            "signal_id": client.signal_id,
+            "profile": "demo",
+            "account_id": "paper",
+        },
+    )
+    assert compared.status_code == 200, compared.text
+    body = compared.json()
+    assert body["persisted"] is False
+    assert body["orders"]
+    assert body["current"]["allowed"] is True
+    assert body["proposed"]["allowed"] is False
+    assert body["differences"]["flipped"] is True
+    assert "max_order_value" in body["differences"]["newly_blocked"]
+
+    # A comparison is not a publication and not an evaluation.
+    history = client.api.get("/api/paper/risk/policy").json()
+    assert [item["version"] for item in history["versions"]] == [1]
+    audit = client.api.get("/api/paper/risk/evaluations", params={"account_id": "paper"})
+    assert audit.json() == []
+
+
+def test_a_harmless_change_flips_nothing(client):
+    compared = client.api.post(
+        "/api/paper/risk/policy/compare",
+        json={
+            "reason": "Allow a little more turnover",
+            "limits": {"max_turnover": 2.5},
+            "signal_id": client.signal_id,
+            "profile": "demo",
+            "account_id": "paper",
+        },
+    )
+    assert compared.status_code == 200, compared.text
+    body = compared.json()
+    assert body["current"]["allowed"] is True
+    assert body["proposed"]["allowed"] is True
+    assert body["differences"]["flipped"] is False
+    assert body["differences"]["newly_blocked"] == []
+
+
+def test_a_comparison_without_a_change_is_refused(client):
+    response = client.api.post(
+        "/api/paper/risk/policy/compare",
+        json={
+            "reason": "nothing changes",
+            "signal_id": client.signal_id,
+            "profile": "demo",
+            "account_id": "paper",
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert "changes nothing" in response.text

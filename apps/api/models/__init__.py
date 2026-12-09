@@ -5,6 +5,7 @@ from apps.api.models.api import (
     PaperRebalanceRequest,
     PaperResumeRequest,
     PaperRiskAnalysisRequest,
+    PaperRiskPolicyCompareRequest,
     PaperRiskPolicyRequest,
     SignalRequest,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "PaperRebalanceRequest",
     "PaperResumeRequest",
     "PaperRiskAnalysisRequest",
+    "PaperRiskPolicyCompareRequest",
     "PaperRiskPolicyRequest",
     "SignalRequest",
 ]
