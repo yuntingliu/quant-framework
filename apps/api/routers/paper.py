@@ -25,8 +25,10 @@ from apps.api.services.result_service import (
     list_paper_risk_evaluations,
     paper_account_summary,
     paper_risk_analysis,
+    paper_risk_compliance,
     paper_risk_policy,
     preview_paper_rebalance,
+    preview_paper_risk_policy,
     publish_paper_risk_policy,
     resume_paper_risk,
 )
@@ -155,6 +157,32 @@ def publish_risk_policy(request: PaperRiskPolicyRequest) -> dict:
 @router.get("/risk/evaluations")
 def risk_evaluations(account_id: str = "paper", limit: int = 50) -> list[dict]:
     return list_paper_risk_evaluations(account_id, limit=limit)
+
+
+@router.post("/risk/policy/preview")
+def preview_risk_policy(request: PaperRiskPolicyRequest) -> dict:
+    """Judge a proposed policy version and its impact without publishing it."""
+    payload = request.model_dump(exclude_none=True)
+    payload.pop("account_id", None)
+    payload.pop("strategy_id", None)
+    try:
+        return preview_paper_risk_policy(
+            payload,
+            account_id=request.account_id,
+            strategy_id=request.strategy_id,
+        )
+    except RiskPolicyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/risk/compliance")
+def risk_compliance(account_id: str = "paper", strategy_id: str | None = None) -> dict:
+    try:
+        return paper_risk_compliance(account_id, strategy_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/risk/analysis")

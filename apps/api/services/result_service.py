@@ -495,6 +495,8 @@ def _blocked_detail(verdict) -> dict:
         "warnings": [item.as_dict() for item in verdict.warnings],
         "info": [item.as_dict() for item in verdict.info],
         "checks": list(verdict.checks),
+        "account_compliant": verdict.account_compliant,
+        "transition": verdict.as_dict()["transition"],
     }
 
 
@@ -513,6 +515,8 @@ def _blocked_detail_from_preview(preview: dict) -> dict:
         "warnings": list(preview.get("warnings") or []),
         "info": list(preview.get("info") or []),
         "checks": list(preview.get("checks") or []),
+        "account_compliant": preview.get("account_compliant"),
+        "transition": preview.get("transition"),
     }
 
 
@@ -543,7 +547,79 @@ def _policy_version_summary(record: dict) -> dict:
         "created_at": policy.created_at,
         "limits": policy.limits.as_dict(),
         "pause": policy.pause.as_dict(),
+        "transition": policy.transition.as_dict(),
         "label": policy.label,
+    }
+
+
+def _impact_number(value: object) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
+
+
+def _policy_impact(policy: RiskPolicy, account: dict, positions: list[dict]) -> dict:
+    """What the new rules would mean for the account as it stands now.
+
+    Only state limits are judged (cash floor, gross exposure, single-position
+    weight): order-value, turnover and liquidity limits describe a future order
+    and cannot be compared to a static account. Publishing is a governance act and
+    is never refused because the account already breaches the new rules; this
+    impact is what tells the operator that it does.
+    """
+    equity = _impact_number(account.get("equity"))
+    cash = _impact_number(account.get("cash"))
+    market_value = _impact_number(account.get("market_value"))
+    transition_active = policy.transition.active_at()
+    if equity <= 0:
+        return {
+            "evaluated": False,
+            "reason": "the account has no usable equity, so the limits cannot be compared",
+            "limits": {},
+            "breaches": [],
+            "would_block_trades": False,
+            "transition_active": transition_active,
+            "transition_until": policy.transition.until if policy.transition.enabled else None,
+        }
+    values = {
+        "min_cash_weight": cash / equity,
+        "max_gross_exposure": market_value / equity,
+        "max_position_weight": max(
+            (_impact_number(item.get("market_value")) / equity for item in positions),
+            default=0.0,
+        ),
+    }
+    limits = policy.limits
+    targets = {
+        "min_cash_weight": limits.min_cash_weight,
+        "max_gross_exposure": limits.max_gross_exposure,
+        "max_position_weight": limits.max_position_weight,
+    }
+    detail: dict[str, dict] = {}
+    breaches: list[dict] = []
+    for name, value in values.items():
+        limit = float(targets[name])
+        breached = value < limit - 1e-9 if name == "min_cash_weight" else value > limit + 1e-9
+        detail[name] = {"current": round(value, 6), "limit": limit, "breached": breached}
+        if breached:
+            breaches.append({"rule": name, "current": round(value, 6), "limit": limit})
+    return {
+        "evaluated": True,
+        "as_of": account.get("updated_at") or account.get("created_at"),
+        "limits": detail,
+        "breaches": breaches,
+        "would_block_trades": bool(breaches),
+        "transition_active": transition_active,
+        "transition_until": policy.transition.until if policy.transition.enabled else None,
+        "note": (
+            "Publishing is not blocked by an existing breach. During a transition window, "
+            "trades that do not enlarge a breached state limit stay possible."
+            if transition_active
+            else "Publishing is not blocked by an existing breach; the next order is judged "
+            "against the new limits."
+        ),
     }
 
 
@@ -574,11 +650,120 @@ def publish_paper_risk_policy(
             reason=proposal.reason,
         )
         versions = store.list_risk_policy_versions(proposal.policy_id)
+        active_policy = RiskPolicy.from_record(saved)
+        account = store.paper_account(account_id)
+        positions = store.list_paper_positions(account_id).fillna("").to_dict("records")
+        impact = _policy_impact(active_policy, account, positions)
     finally:
         store.close()
     return {
         "active": RiskPolicy.from_record(saved).to_json(),
         "versions": [_policy_version_summary(item) for item in versions],
+        "impact": impact,
+    }
+
+
+def _policy_base_readonly(
+    store: ResultStore, account_id: str, strategy_id: str | None = None
+) -> RiskPolicy:
+    """The version a dry run would revise, without seeding anything.
+
+    The publish path seeds a baseline document the first time; a preview must not
+    write, so it reconstructs the same starting point in memory. Publishing the
+    previewed payload would therefore produce the version this function predicts.
+    """
+    identity = policy_identity(account_id, strategy_id)
+    latest = store.get_risk_policy(identity)
+    if latest is not None:
+        return RiskPolicy.from_record(latest)
+    record = store.active_risk_policy(account_id, strategy_id)
+    effective = (
+        RiskPolicy.from_record(record)
+        if record is not None
+        else default_policy(policy_id=policy_identity(account_id), scope=SCOPE_ACCOUNT)
+    )
+    return replace(
+        effective,
+        policy_id=identity,
+        version=1,
+        scope=SCOPE_STRATEGY if strategy_id else SCOPE_ACCOUNT,
+        scope_id=strategy_id or "",
+        reason=(
+            f"Seeded from {effective.label} so this document has its own version history; "
+            "the effective rules are copied, not shared."
+        ),
+        created_at=None,
+    )
+
+
+def preview_paper_risk_policy(
+    payload: dict,
+    *,
+    account_id: str = "paper",
+    strategy_id: str | None = None,
+) -> dict:
+    """Validate a proposed version and show its impact; persist nothing."""
+    store = ResultStore()
+    try:
+        if strategy_id is None and str(payload.get("scope") or "") == SCOPE_STRATEGY:
+            strategy_id = str(payload.get("scope_id") or "").strip() or None
+        if strategy_id and not payload.get("scope"):
+            payload = {**payload, "scope": SCOPE_STRATEGY, "scope_id": strategy_id}
+        base = _policy_base_readonly(store, account_id, strategy_id)
+        proposal = policy_from_payload(payload, base=base)
+        account = store.paper_account(account_id)
+        positions = store.list_paper_positions(account_id).fillna("").to_dict("records")
+        impact = _policy_impact(proposal, account, positions)
+        current = store.active_risk_policy(account_id, strategy_id)
+    finally:
+        store.close()
+    return {
+        "proposed": proposal.to_json(),
+        "current": RiskPolicy.from_record(current).to_json() if current is not None else None,
+        "impact": impact,
+        "persisted": False,
+    }
+
+
+def paper_risk_compliance(
+    account_id: str = "paper", strategy_id: str | None = None
+) -> dict:
+    """A point-in-time answer to 'does the account comply with its rulebook?'.
+
+    The judgement covers state limits and the pause state. Flow limits (order
+    value, turnover, liquidity) describe a proposed order and cannot be judged
+    without one, which the response says explicitly.
+    """
+    store = ResultStore()
+    try:
+        policy = _policy_for(store, account_id, strategy_id)
+        account = store.paper_account(account_id)
+        positions = store.list_paper_positions(account_id).fillna("").to_dict("records")
+        impact = _policy_impact(policy, account, positions)
+    finally:
+        store.close()
+    breaches = list(impact.get("breaches") or [])
+    paused = str(account.get("status") or "active") == "paused"
+    evaluated = bool(impact.get("evaluated"))
+    return {
+        "account_id": account_id,
+        "as_of": impact.get("as_of"),
+        "evaluated": evaluated,
+        "compliant": evaluated and not breaches and not paused,
+        "paused": paused,
+        "pause_reason": account.get("pause_reason"),
+        "limits": impact.get("limits") or {},
+        "breaches": breaches,
+        "transition": {
+            "active": policy.transition.active_at(),
+            "until": policy.transition.until if policy.transition.enabled else None,
+            "describe": policy.transition.describe(),
+        },
+        "policy": policy.to_json(),
+        "note": (
+            "A snapshot, not a monitor: no order is judged here, and flow limits "
+            "(order value, turnover, liquidity) need an order to be evaluated."
+        ),
     }
 
 
@@ -1017,6 +1202,8 @@ def preview_paper_rebalance(
         "evaluation_id": recorded["evaluation_id"],
         "account_revision": account_revision,
         "metrics": verdict.metrics.as_dict(),
+        "account_compliant": verdict.account_compliant,
+        "transition": verdict.as_dict()["transition"],
         "account": account,
         "projected": verdict.projected.as_dict(),
         "projected_cash": verdict.projected.cash,
@@ -1229,6 +1416,8 @@ def create_paper_order(
             "info": [item.as_dict() for item in verdict.info],
             "checks": list(verdict.checks),
             "projected": verdict.projected.as_dict(),
+            "account_compliant": verdict.account_compliant,
+            "transition": verdict.as_dict()["transition"],
         },
     }
 

@@ -1,4 +1,4 @@
-﻿"""The HTTP doors: a direct call cannot skip the rules, and stale previews are refused."""
+"""The HTTP doors: a direct call cannot skip the rules, and stale previews are refused."""
 
 from __future__ import annotations
 
@@ -202,3 +202,107 @@ def test_holdings_risk_and_the_audit_are_exposed(client):
     doors = [item["door"] for item in audit.json()]
     assert "rebalance_preview" in doors
     assert all(item["snapshot_id"] for item in audit.json())
+
+
+def test_a_transition_window_is_published_with_its_impact(client):
+    window = {"enabled": True, "until": "2099-12-31"}
+    published = client.api.post(
+        "/api/paper/risk/policy",
+        json={
+            "reason": "Give the account a remediation window",
+            "limits": {"min_cash_weight": 0.20},
+            "transition": window,
+            "account_id": "paper",
+        },
+    )
+    assert published.status_code == 200, published.text
+    body = published.json()
+    assert body["active"]["transition"] == {**window, "mode": "not_worse"}
+    assert body["impact"]["evaluated"] is True
+    # A fresh account is all cash: the new floor does not bind yet.
+    assert body["impact"]["would_block_trades"] is False
+
+    history = client.api.get("/api/paper/risk/policy").json()
+    assert history["versions"][-1]["transition"]["until"] == "2099-12-31"
+    assert history["versions"][0]["transition"]["enabled"] is False
+
+
+def test_an_impossible_transition_is_a_readable_422(client):
+    response = client.api.post(
+        "/api/paper/risk/policy",
+        json={
+            "reason": "bad window",
+            "limits": {"min_cash_weight": 0.2},
+            "transition": {"enabled": True, "until": "soon"},
+        },
+    )
+    assert response.status_code == 422
+    assert "YYYY-MM-DD" in response.text
+
+
+def test_a_policy_preview_persists_nothing(client):
+    before = client.api.get("/api/paper/risk/policy").json()
+    assert [item["version"] for item in before["versions"]] == [1]
+
+    preview = client.api.post(
+        "/api/paper/risk/policy/preview",
+        json={
+            "reason": "What would a tighter cap do?",
+            "limits": {"max_order_value": 50_000.0},
+            "account_id": "paper",
+        },
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["persisted"] is False
+    assert body["proposed"]["version"] == 2
+    assert body["proposed"]["limits"]["max_order_value"] == 50_000.0
+    assert body["current"]["version"] == 1
+    assert body["impact"]["evaluated"] is True
+
+    after = client.api.get("/api/paper/risk/policy").json()
+    assert [item["version"] for item in after["versions"]] == [1]
+    assert after["active"]["limits"]["max_order_value"] == 100_000.0
+
+
+def test_compliance_reports_the_state_and_the_window(client):
+    compliant = client.api.get("/api/paper/risk/compliance")
+    assert compliant.status_code == 200, compliant.text
+    assert compliant.json()["compliant"] is True
+    assert compliant.json()["breaches"] == []
+
+    preview = client.api.post(
+        "/api/paper/rebalance/preview",
+        json={"signal_id": client.signal_id, "profile": "demo", "account_id": "paper"},
+    ).json()
+    client.api.post(
+        "/api/paper/rebalance/execute",
+        json={
+            "signal_id": client.signal_id,
+            "profile": "demo",
+            "account_id": "paper",
+            "confirm": True,
+            "preview_id": preview["preview_id"],
+        },
+    )
+
+    published = client.api.post(
+        "/api/paper/risk/policy",
+        json={
+            "reason": "Floor the account cannot meet yet",
+            "limits": {"min_cash_weight": 0.99},
+            "transition": {"enabled": True, "until": "2099-12-31"},
+            "account_id": "paper",
+        },
+    )
+    assert published.status_code == 200, published.text
+    impact = published.json()["impact"]
+    assert impact["would_block_trades"] is True
+    assert any(item["rule"] == "min_cash_weight" for item in impact["breaches"])
+
+    state = client.api.get("/api/paper/risk/compliance").json()
+    assert state["compliant"] is False
+    assert state["transition"]["active"] is True
+    assert state["transition"]["until"] == "2099-12-31"
+    assert any(item["rule"] == "min_cash_weight" for item in state["breaches"])
+    assert "flow limits" in state["note"]

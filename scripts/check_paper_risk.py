@@ -261,12 +261,92 @@ def criterion_versions_and_pause(context: dict) -> None:
     record("an explicit resume restores trading", bool(resumed.get("id")), f"order {resumed.get('id')}")
 
 
+def criterion_transition_and_impact(context: dict) -> None:
+    section(6, "A transition window lets a breach improve, never grow")
+    account = "check-transition"
+    judged = preview(context, account)
+    record(
+        "the account holds positions before the stricter rule",
+        bool(judged["allowed"] and judged["orders"]),
+        f"{len(judged['orders'])} orders",
+    )
+    execute(context, account, judged["preview_id"])
+
+    published = result_service.publish_paper_risk_policy(
+        {
+            "reason": "Verification run: floor above the current cash",
+            "author": "check-script",
+            "limits": {"min_cash_weight": 0.99},
+            "transition": {"enabled": True, "until": "2099-12-31"},
+        },
+        account_id=account,
+    )
+    record(
+        "publishing shows the breach it creates",
+        any(item["rule"] == "min_cash_weight" for item in published["impact"]["breaches"]),
+        f"{len(published['impact']['breaches'])} breach(es), "
+        f"would_block_trades={published['impact']['would_block_trades']}",
+    )
+
+    sell = result_service.create_paper_order(
+        context["symbols"][0], "sell", 100, None, None, "demo", account
+    )
+    record(
+        "a partial improvement is allowed with a warning",
+        any(
+            item["rule"] == "min_cash_weight" and item["pre_existing"]
+            for item in sell["risk"]["warnings"]
+        ),
+        "sell of one board lot while still below the floor",
+    )
+
+    blocked = False
+    detail = "the buy was accepted, which is a failure"
+    try:
+        result_service.create_paper_order(
+            context["symbols"][0], "buy", 100, None, None, "demo", account
+        )
+    except result_service.RiskBlockedError as exc:
+        blocked = any(item["rule"] == "min_cash_weight" for item in exc.detail["blocking"])
+        detail = "refused by min_cash_weight"
+    record("a worsening trade is still refused", blocked, detail)
+
+    compliance = result_service.paper_risk_compliance(account)
+    record(
+        "compliance names the breach and the window",
+        compliance["compliant"] is False and compliance["transition"]["active"] is True,
+        f"compliant={compliance['compliant']}, until={compliance['transition']['until']}",
+    )
+
+    versions_before = [
+        item["version"] for item in result_service.paper_risk_policy(account)["versions"]
+    ]
+    dry = result_service.preview_paper_risk_policy(
+        {
+            "reason": "Verification run: what would a lower cap do?",
+            "limits": {"max_order_value": 50_000.0},
+        },
+        account_id=account,
+    )
+    versions_after = [
+        item["version"] for item in result_service.paper_risk_policy(account)["versions"]
+    ]
+    record(
+        "a dry run proposes without persisting",
+        dry["persisted"] is False
+        and dry["proposed"]["version"] == versions_before[-1] + 1
+        and versions_before == versions_after,
+        f"proposed v{dry['proposed']['version']}, history stays {versions_after}",
+    )
+
+
 CRITERIA = (
     ("direct call behind every door", criterion_direct_call),
     ("stale approvals", criterion_stale_preview),
     ("concurrent execution", criterion_concurrency),
     ("reproducible risk", criterion_reproducible_risk),
     ("versions and pause", criterion_versions_and_pause),
+    ("transition and impact", criterion_transition_and_impact),
 )
 
 

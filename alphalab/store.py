@@ -135,6 +135,14 @@ class ResultStore:
         for name in ("paused_at", "pause_reason", "resume_reason", "resumed_at"):
             if name not in account_columns:
                 self._conn.execute(f"ALTER TABLE paper_accounts ADD COLUMN {name} TEXT")
+        risk_policy_columns = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(risk_policies)").fetchall()
+        }
+        if "transition_json" not in risk_policy_columns:
+            self._conn.execute(
+                "ALTER TABLE risk_policies ADD COLUMN transition_json TEXT NOT NULL DEFAULT '{}'"
+            )
         signal_columns = {
             row["name"] for row in self._conn.execute("PRAGMA table_info(signals)").fetchall()
         }
@@ -1189,6 +1197,7 @@ class ResultStore:
         version = int(record["version"])
         limits = dict(record["limits"])
         pause = dict(record["pause"])
+        transition = dict(record.get("transition") or {})
         existing = self.get_risk_policy(policy_id, version)
         if existing is not None:
             same_limits = json.dumps(existing["limits"], sort_keys=True) == json.dumps(
@@ -1197,7 +1206,10 @@ class ResultStore:
             same_pause = json.dumps(existing["pause"], sort_keys=True) == json.dumps(
                 pause, sort_keys=True
             )
-            if same_limits and same_pause:
+            same_transition = json.dumps(existing.get("transition") or {}, sort_keys=True) == json.dumps(
+                transition, sort_keys=True
+            )
+            if same_limits and same_pause and same_transition:
                 return existing
             raise ValueError(
                 f"risk policy {policy_id} v{version} already exists with different content; "
@@ -1208,8 +1220,8 @@ class ResultStore:
             self._conn.execute(
                 """INSERT INTO risk_policies
                    (policy_id, version, scope, scope_id, limits_json, pause_json,
-                    reason, author, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))""",
+                    transition_json, reason, author, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))""",
                 (
                     policy_id,
                     version,
@@ -1217,6 +1229,7 @@ class ResultStore:
                     str(record.get("scope_id") or ""),
                     json.dumps(limits, sort_keys=True),
                     json.dumps(pause, sort_keys=True),
+                    json.dumps(transition, sort_keys=True),
                     str(record.get("reason") or ""),
                     str(record.get("author") or ""),
                     record.get("created_at"),
@@ -1258,6 +1271,7 @@ class ResultStore:
             "scope_id": row["scope_id"],
             "limits": json.loads(row["limits_json"]),
             "pause": json.loads(row["pause_json"]),
+            "transition": json.loads(row["transition_json"] or "{}"),
             "reason": row["reason"],
             "author": row["author"],
             "created_at": row["created_at"],

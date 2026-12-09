@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 SEVERITY_BLOCKING = "blocking"
@@ -29,6 +29,10 @@ SCOPE_ACCOUNT = "account"
 SCOPE_STRATEGY = "strategy"
 
 SCOPES = (SCOPE_ACCOUNT, SCOPE_STRATEGY)
+
+#: The only transition mode: a pre-existing breach may shrink or stay level,
+#: never grow, until the window closes.
+TRANSITION_MODES = ("not_worse",)
 
 DEFAULT_POLICY_ID = "default"
 
@@ -233,6 +237,77 @@ class PauseRules:
 
 
 @dataclass(frozen=True)
+class TransitionRules:
+    """A dated window in which a pre-existing breach may improve but not grow.
+
+    The window belongs to one policy version, so it is itself versioned and
+    auditable: publishing a version with a transition forgives nothing
+    retroactively, and the window cannot be extended without another version.
+    """
+
+    #: Off by default: a rulebook without a transition blocks every breach.
+    enabled: bool = False
+    #: Last day on which the window applies, inclusive (``YYYY-MM-DD``).
+    until: str | None = None
+    #: ``not_worse``: a trade may keep a breach level or shrink it, never enlarge it.
+    mode: str = "not_worse"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise RiskPolicyError("transition.enabled must be true or false")
+        if self.mode not in TRANSITION_MODES:
+            raise RiskPolicyError(f"transition.mode must be one of {TRANSITION_MODES}")
+        if self.until is not None:
+            self._check_until(self.until)
+        if self.enabled and self.until is None:
+            raise RiskPolicyError(
+                "transition.until is required when the transition is enabled: "
+                "a window needs an end date"
+            )
+        if not self.enabled and (self.until is not None or self.mode != "not_worse"):
+            raise RiskPolicyError(
+                "transition is disabled; clear until and mode, or enable the transition"
+            )
+
+    @staticmethod
+    def _check_until(value: Any) -> None:
+        text = str(value or "").strip()
+        try:
+            date.fromisoformat(text)
+        except ValueError as exc:
+            raise RiskPolicyError(
+                f"transition.until must be a date in YYYY-MM-DD form, got {value!r}"
+            ) from exc
+
+    def active_at(self, day: date | None = None) -> bool:
+        """Whether the window covers ``day`` (default: today, UTC). Inclusive."""
+        if not self.enabled or self.until is None:
+            return False
+        target = day or datetime.now(timezone.utc).date()
+        return target <= date.fromisoformat(str(self.until))
+
+    def describe(self) -> str:
+        if not self.enabled:
+            return "no transition window"
+        return (
+            f"transition until {self.until}: an existing breach may improve or stay level, "
+            "but no trade may enlarge it"
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> TransitionRules:
+        if payload is None:
+            return cls()
+        if not isinstance(payload, dict):
+            raise RiskPolicyError("transition must be an object")
+        _reject_unknown(payload, tuple(field_names(cls)), what="transition")
+        return cls(**payload)
+
+
+@dataclass(frozen=True)
 class RiskPolicy:
     """One immutable version of an account's or a strategy's rulebook."""
 
@@ -242,6 +317,7 @@ class RiskPolicy:
     scope_id: str = ""
     limits: RiskLimits = field(default_factory=RiskLimits)
     pause: PauseRules = field(default_factory=PauseRules)
+    transition: TransitionRules = field(default_factory=TransitionRules)
     reason: str = "Baseline policy"
     author: str = "system"
     created_at: str | None = None
@@ -261,6 +337,8 @@ class RiskPolicy:
             raise RiskPolicyError("limits must be a RiskLimits instance")
         if not isinstance(self.pause, PauseRules):
             raise RiskPolicyError("pause must be a PauseRules instance")
+        if not isinstance(self.transition, TransitionRules):
+            raise RiskPolicyError("transition must be a TransitionRules instance")
 
     @property
     def label(self) -> str:
@@ -281,6 +359,7 @@ class RiskPolicy:
             "scope_id": self.scope_id,
             "limits": self.limits.as_dict(),
             "pause": self.pause.as_dict(),
+            "transition": self.transition.as_dict(),
             "reason": self.reason,
             "author": self.author,
             "created_at": created,
@@ -301,6 +380,7 @@ class RiskPolicy:
             scope_id=str(record.get("scope_id") or ""),
             limits=RiskLimits.from_dict(_as_mapping(record.get("limits"))),
             pause=PauseRules.from_dict(_as_mapping(record.get("pause"))),
+            transition=TransitionRules.from_dict(_as_mapping(record.get("transition"))),
             reason=str(record.get("reason") or ""),
             author=str(record.get("author") or ""),
             created_at=record.get("created_at"),
@@ -312,19 +392,26 @@ class RiskPolicy:
             raise RiskPolicyError("reason is required when a policy changes")
         limits_changes = changes.pop("limits", None)
         pause_changes = changes.pop("pause", None)
+        transition_changes = changes.pop("transition", None)
         allowed = ("scope", "scope_id", "policy_id")
         unknown = sorted(set(changes) - set(allowed))
         if unknown:
             raise RiskPolicyError(f"revise does not accept: {', '.join(unknown)}")
         limits = replace(self.limits, **limits_changes) if limits_changes else self.limits
         pause = replace(self.pause, **pause_changes) if pause_changes else self.pause
-        if limits == self.limits and pause == self.pause:
+        transition = (
+            replace(self.transition, **transition_changes)
+            if transition_changes
+            else self.transition
+        )
+        if limits == self.limits and pause == self.pause and transition == self.transition:
             raise RiskPolicyError("the new version changes nothing; edit a limit or leave it as it is")
         return replace(
             self,
             version=self.version + 1,
             limits=limits,
             pause=pause,
+            transition=transition,
             reason=str(reason).strip(),
             author=(author if author is not None else self.author) or "unknown",
             created_at=_now(),
@@ -397,20 +484,27 @@ def policy_from_payload(
         raise RiskPolicyError("policy payload must be an object")
     _reject_unknown(
         payload,
-        ("reason", "author", "limits", "pause", "scope", "scope_id"),
+        ("reason", "author", "limits", "pause", "transition", "scope", "scope_id"),
         what="policy payload",
     )
     starting = base or default_policy()
     limits_payload = _as_mapping(payload.get("limits"))
     pause_payload = _as_mapping(payload.get("pause"))
+    transition_payload = _as_mapping(payload.get("transition"))
     _reject_unknown(limits_payload, tuple(field_names(RiskLimits)), what="limits")
     _reject_unknown(pause_payload, tuple(field_names(PauseRules)), what="pause")
+    _reject_unknown(transition_payload, tuple(field_names(TransitionRules)), what="transition")
     reason = str(payload.get("reason") or "").strip()
     if not reason:
         raise RiskPolicyError("reason is required: explain why the rules change")
     limits = replace(starting.limits, **limits_payload) if limits_payload else starting.limits
     pause = replace(starting.pause, **pause_payload) if pause_payload else starting.pause
-    if limits == starting.limits and pause == starting.pause:
+    transition = (
+        replace(starting.transition, **transition_payload)
+        if transition_payload
+        else starting.transition
+    )
+    if limits == starting.limits and pause == starting.pause and transition == starting.transition:
         raise RiskPolicyError("the new version changes nothing; set at least one limit")
     return RiskPolicy(
         policy_id=starting.policy_id,
@@ -419,6 +513,7 @@ def policy_from_payload(
         scope_id=str(payload.get("scope_id") or starting.scope_id),
         limits=limits,
         pause=pause,
+        transition=transition,
         reason=reason,
         author=str(payload.get("author") or "unknown"),
         created_at=_now(),
@@ -439,6 +534,8 @@ __all__ = [
     "SEVERITY_BLOCKING",
     "SEVERITY_INFO",
     "SEVERITY_WARNING",
+    "TRANSITION_MODES",
+    "TransitionRules",
     "default_policy",
     "policy_from_payload",
     "policy_identity",

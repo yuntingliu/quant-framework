@@ -315,6 +315,7 @@ CREATE TABLE IF NOT EXISTS risk_policies (
     scope_id TEXT NOT NULL DEFAULT '',
     limits_json TEXT NOT NULL,
     pause_json TEXT NOT NULL,
+    transition_json TEXT NOT NULL DEFAULT '{}',
     reason TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),

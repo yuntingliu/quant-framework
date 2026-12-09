@@ -79,6 +79,7 @@ class PaperRiskPolicyRequest(BaseModel):
     author: str = "operator"
     limits: dict = Field(default_factory=dict)
     pause: dict = Field(default_factory=dict)
+    transition: dict = Field(default_factory=dict)
     account_id: str = "paper"
     strategy_id: str | None = None
 

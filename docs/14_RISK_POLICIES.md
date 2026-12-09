@@ -69,6 +69,77 @@ from a flag the caller supplies.
 The account row carries the state: `status`, `paused_at`, `pause_reason`, and
 `resume_reason` / `resumed_at` after an explicit resume.
 
+### Transition windows
+
+Tightening a state limit can leave an account in breach: publishing a 20% cash
+floor while the account holds 15% does not move a single share. The account must
+not be frozen for that — but it must not be allowed to drift further either.
+
+`TransitionRules` adds a dated window to one policy version:
+
+| Field | Meaning |
+| --- | --- |
+| `enabled` | Off by default; a rulebook without a window blocks every breach |
+| `until` | Last day the window applies, inclusive (`YYYY-MM-DD`) |
+| `mode` | `not_worse`: a pre-existing breach may stay level or shrink, never grow |
+
+During the window the evaluator labels each state breach `pre_existing`, compares
+the current value with the projected one, and:
+
+* **allows** a trade that keeps the breach level or shrinks it — as a *warning*
+  naming the window, not as a silent pass;
+* **still blocks** a trade that enlarges the breach, with a message that says the
+  window only permits non-worsening trades;
+* **never relaxes a flow limit**: order value, turnover and liquidity describe an
+  order, not a state, so they stay hard even inside a window;
+* **never relaxes a pause**: a loss rule demanding a pause still blocks.
+
+Concentration is checked **per symbol**, not on the largest weight alone. A trade
+may not move the breach to another name: if position A was the breached one and
+improves while position B rises above the limit, the trade is refused. Otherwise a
+window could hide a new breach behind a stable aggregate.
+
+After `until`, the rule blocks as before with no action needed: the window is a
+property of the immutable policy version, so it expires on its own and cannot be
+extended without publishing a new version with a reason.
+
+The limitation is deliberate and visible: the evaluator only runs on a proposal.
+An account can sit still, or drift with prices, without any check. The window
+therefore has an end date; it is a remediation period, not a permanent exemption.
+
+### Publish-time impact
+
+`POST /api/paper/risk/policy` never refuses a publication because the account is
+already in breach — that would make it impossible to tighten the rule precisely
+when it is needed. Instead the response carries an `impact` block computed against
+the account as it stands now:
+
+```json
+{"evaluated": true, "would_block_trades": true,
+ "limits": {"min_cash_weight": {"current": 0.15, "limit": 0.20, "breached": true},
+            "max_gross_exposure": {"current": 0.85, "limit": 1.0, "breached": false},
+            "max_position_weight": {"current": 0.85, "limit": 1.0, "breached": false}},
+ "breaches": [{"rule": "min_cash_weight", "current": 0.15, "limit": 0.20}]}
+```
+
+Only state limits are compared; a limit that describes a future order cannot be
+judged without one. When the account has no usable equity the block says
+`evaluated: false` with a reason instead of guessing.
+
+### Dry runs and the compliance snapshot
+
+`POST /api/paper/risk/policy/preview` accepts the same payload as publishing,
+validates it the same way, and returns the proposed version plus the impact —
+without saving a policy version. `persisted: false`, and the version history is
+unchanged. This is how a reviewer asks "what would this rule do?" before making
+it the rule.
+
+`GET /api/paper/risk/compliance` answers "does the account comply right now?"
+with the same state-limit comparison plus the pause state and the active
+transition window. It is a **snapshot, not a monitor**: it judges no order, and
+flow limits need an order to be evaluated, which the response says in its
+`note`. Without equity it reports `evaluated: false` rather than a verdict.
+
 ## One evaluation behind every door
 
 `alphalab/execution/risk_guard.py` exposes `evaluate(policy, snapshot, orders)`.
@@ -81,9 +152,15 @@ The evaluator applies the orders to a copy of the snapshot and reports:
   insufficient cash, a stale price, a sell larger than the position, a broken
   board lot, or any configured limit being exceeded;
 * **warning** findings — allowed, such as liquidity that cannot be evaluated
-  because no volume history exists;
+  because no volume history exists, or a pre-existing breach carried through a
+  transition window;
 * **info** findings — research-quality notes such as concentration or the
   projected account.
+
+Every finding carries `pre_existing`, and the verdict carries
+`account_compliant`: both are computed from the account *before* the orders, so a
+reviewer can tell "this order breaks a rule" from "this rule was already broken,
+and this order either improves it or makes it worse".
 
 Missing information is never treated as zero. A symbol without volume history
 produces a visible `liquidity_unevaluated` warning, and a symbol without a price
@@ -160,7 +237,9 @@ co-movement of those holdings; they are not a forecast and not a guarantee.
 | `POST /api/paper/rebalance/preview` | Builds and judges the proposal; returns checks, findings, policy, snapshot and evaluation ids |
 | `POST /api/paper/rebalance/execute` | Requires `preview_id`; refuses a stale preview (`409`) and a blocked proposal (`409`) |
 | `GET /api/paper/risk/policy` | The policy in force plus the full version history |
-| `POST /api/paper/risk/policy` | Publishes the next version (reason required) and activates it |
+| `POST /api/paper/risk/policy` | Publishes the next version (reason required), activates it, and returns the impact on the current account |
+| `POST /api/paper/risk/policy/preview` | Validates a proposed version and returns its impact; writes nothing |
+| `GET /api/paper/risk/compliance` | Point-in-time state of the account against its rulebook, including the transition window |
 | `GET /api/paper/risk/evaluations` | The audit trail, newest first |
 | `POST /api/paper/risk/analysis` | Holdings risk for the current account, replayed from frozen inputs |
 | `POST /api/paper/risk/resume` | Clears a pause explicitly, recording why |
@@ -181,8 +260,9 @@ For a quick look without the interface, the backend serves the same data. Run
 `python -m uvicorn apps.api.main:app --port 8000`, then open `/docs` for an
 interactive reference; the frontend development server is
 `npm --prefix apps/desktop run dev:web`, which proxies `/api` to that port. The
-one-command check of the four acceptance criteria is
-`python scripts/check_paper_risk.py`.
+one-command check of the acceptance criteria — including the transition window,
+the dry run and the compliance snapshot — is `python scripts/check_paper_risk.py`
+(21 verdicts, no test framework needed).
 
 ## Tests
 
@@ -190,6 +270,7 @@ one-command check of the four acceptance criteria is
 | --- | --- |
 | `tests/execution/test_risk_policy.py` | Validation, versioning, immutability, activation precedence |
 | `tests/execution/test_risk_guard.py` | Thresholds, cash, non-finite values, missing prices, existing positions, pause and resume, fingerprints, severity |
+| `tests/execution/test_risk_transition.py` | Pre-existing breaches, transition window, expiry, per-symbol concentration, flow limits staying hard, publish impact |
 | `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, unevaluated gaps, reproducibility |
 | `tests/execution/test_paper_risk_service.py` | The five acceptance criteria end to end at the service layer |
 | `tests/api/test_paper_risk_api.py` | The same guarantees through HTTP, including a direct call that bypasses the UI |

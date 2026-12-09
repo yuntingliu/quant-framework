@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
@@ -225,6 +225,8 @@ class RiskFinding:
     observed: float | None = None
     limit: float | None = None
     symbol: str | None = None
+    #: True when the account was already in breach before the proposed orders.
+    pre_existing: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -234,6 +236,7 @@ class RiskFinding:
             "observed": self.observed,
             "limit": self.limit,
             "symbol": self.symbol,
+            "pre_existing": self.pre_existing,
         }
 
 
@@ -248,6 +251,10 @@ class ProjectedAccount:
     gross_exposure: float = 0.0
     turnover: float = 0.0
     cash_weight: float = 0.0
+    #: Largest single resulting position weight, used by the transition rule.
+    max_position_weight: float = 0.0
+    #: Resulting weight per open position, so a breach can be checked per symbol.
+    position_weights: Mapping[str, float] = field(default_factory=dict)
     positions: tuple[tuple[str, float], ...] = ()
 
     def quantity(self, symbol: str) -> float:
@@ -265,6 +272,7 @@ class ProjectedAccount:
             "gross_exposure": self.gross_exposure,
             "turnover": self.turnover,
             "cash_weight": self.cash_weight,
+            "max_position_weight": self.max_position_weight,
             "positions": [
                 {"symbol": symbol, "quantity": quantity} for symbol, quantity in self.positions
             ],
@@ -282,6 +290,11 @@ class RiskVerdict:
     snapshot: AccountSnapshot
     door: str
     metrics: "AccountRiskMetrics"
+    #: True when no state limit is breached and no loss rule demands a pause.
+    account_compliant: bool = True
+    transition_active: bool = False
+    #: Rule names whose blocking finding the transition window downgraded.
+    transition_downgraded: tuple[str, ...] = ()
 
     @property
     def blocking(self) -> list[RiskFinding]:
@@ -315,6 +328,12 @@ class RiskVerdict:
             "snapshot": self.snapshot.as_dict(),
             "projected": self.projected.as_dict(),
             "metrics": self.metrics.as_dict(),
+            "account_compliant": self.account_compliant,
+            "transition": {
+                "active": self.transition_active,
+                "until": self.policy.transition.until if self.policy.transition.enabled else None,
+                "downgraded": list(self.transition_downgraded),
+            },
             "checks": list(self.checks),
             "findings": [item.as_dict() for item in self.findings],
             "blocking": [item.as_dict() for item in self.blocking],
@@ -360,6 +379,7 @@ class _Report:
         observed: float | None = None,
         limit: float | None = None,
         symbol: str | None = None,
+        pre_existing: bool = False,
     ) -> None:
         self.checks.append(
             {"name": name, "passed": bool(passed), "detail": detail, "severity": severity}
@@ -373,6 +393,7 @@ class _Report:
                     observed=observed,
                     limit=limit,
                     symbol=symbol,
+                    pre_existing=pre_existing,
                 )
             )
 
@@ -435,6 +456,14 @@ def _project(
         market_value += abs(quantity) * float(price)
         positions.append((symbol, quantity))
     equity = cash + market_value
+    max_position_weight = 0.0
+    position_weights: dict[str, float] = {}
+    if equity > 0:
+        for symbol, quantity in positions:
+            price = prices.get(symbol) or snapshot.price(symbol) or 0.0
+            weight = abs(float(quantity)) * float(price) / equity
+            position_weights[symbol] = weight
+            max_position_weight = max(max_position_weight, weight)
     return ProjectedAccount(
         applied=True,
         cash=cash,
@@ -443,12 +472,103 @@ def _project(
         gross_exposure=(market_value / equity) if equity > 0 else 0.0,
         turnover=(notional_total / snapshot.equity) if snapshot.equity > 0 else 0.0,
         cash_weight=(cash / equity) if equity > 0 else 0.0,
+        max_position_weight=max_position_weight,
+        position_weights=position_weights,
         positions=tuple(positions),
     )
 
 
 def _order_notional(item: dict, price: float) -> float:
     return abs(float(item["quantity"])) * float(price)
+
+
+#: Limits that describe a state of the account (not a property of one order).
+#: Only these can be "already breached" before a trade, and only these can be
+#: carried through a transition window. Flow limits stay hard.
+STATE_LIMITS = ("min_cash_weight", "max_gross_exposure", "max_position_weight")
+
+
+def _state_values(snapshot: AccountSnapshot) -> dict[str, float]:
+    """The account's current values for the three state limits."""
+    equity = float(snapshot.equity) if math.isfinite(snapshot.equity) else 0.0
+    cash_weight = (float(snapshot.cash) / equity) if equity > 0 else 0.0
+    worst_weight = 0.0
+    if equity > 0:
+        for item in snapshot.positions:
+            value = item.market_value
+            if value is None:
+                price = snapshot.price(item.symbol)
+                value = abs(float(item.quantity)) * price if price is not None else None
+            if value is None:
+                continue
+            worst_weight = max(worst_weight, abs(float(value)) / equity)
+    return {
+        "min_cash_weight": cash_weight,
+        "max_gross_exposure": float(snapshot.gross_exposure),
+        "max_position_weight": worst_weight,
+    }
+
+
+def _state_breaches(policy: RiskPolicy, values: dict[str, float]) -> dict[str, float]:
+    """Current values that already violate a state limit (never flow limits)."""
+    limits = policy.limits
+    breaches: dict[str, float] = {}
+    if values["min_cash_weight"] < limits.min_cash_weight - 1e-9:
+        breaches["min_cash_weight"] = values["min_cash_weight"]
+    if values["max_gross_exposure"] > limits.max_gross_exposure + 1e-9:
+        breaches["max_gross_exposure"] = values["max_gross_exposure"]
+    if values["max_position_weight"] > limits.max_position_weight + 1e-9:
+        breaches["max_position_weight"] = values["max_position_weight"]
+    return breaches
+
+
+def _breached_position_weights(policy: RiskPolicy, snapshot: AccountSnapshot) -> dict[str, float]:
+    """Current per-symbol weights that already exceed the concentration limit."""
+    equity = float(snapshot.equity) if math.isfinite(snapshot.equity) else 0.0
+    if equity <= 0:
+        return {}
+    breached: dict[str, float] = {}
+    for item in snapshot.positions:
+        value = item.market_value
+        if value is None:
+            price = snapshot.price(item.symbol)
+            value = abs(float(item.quantity)) * price if price is not None else None
+        if value is None:
+            continue
+        weight = abs(float(value)) / equity
+        if weight > policy.limits.max_position_weight + 1e-9:
+            breached[item.symbol] = weight
+    return breached
+
+
+def _transition_permits(
+    rule: str,
+    current: float,
+    projected: ProjectedAccount,
+    *,
+    policy: RiskPolicy,
+    breached_positions: dict[str, float] | None = None,
+) -> bool:
+    """Whether the proposed orders keep every existing breach level or shrink it.
+
+    Concentration is checked per symbol, not on the aggregate: otherwise a trade
+    could shuffle which position is largest and hide a worsening, or create a new
+    breach in a different name while the old one improves.
+    """
+    if rule == "min_cash_weight":
+        return projected.cash_weight >= current - 1e-9
+    if rule == "max_gross_exposure":
+        return projected.gross_exposure <= current + 1e-9
+    if rule == "max_position_weight":
+        limit = policy.limits.max_position_weight
+        for symbol, weight in projected.position_weights.items():
+            if symbol in (breached_positions or {}):
+                if weight > breached_positions[symbol] + 1e-9:
+                    return False
+            elif weight > limit + 1e-9:
+                return False
+        return True
+    return False
 
 
 def evaluate(
@@ -462,6 +582,8 @@ def evaluate(
     report = _Report()
     normalized = _normalize_orders(orders)
     metrics = account_risk_metrics(snapshot)
+    current_values = _state_values(snapshot)
+    current_breaches = _state_breaches(policy, current_values)
 
     report.rule(
         "policy",
@@ -657,6 +779,7 @@ def evaluate(
             "Resulting position above the concentration limit "
             f"{policy.limits.max_position_weight:.2%}: " + "; ".join(weight_failures) + "."
         ),
+        pre_existing="max_position_weight" in current_breaches,
     )
 
     over_gross = projected.gross_exposure > policy.limits.max_gross_exposure + 1e-9
@@ -670,6 +793,7 @@ def evaluate(
         ),
         observed=projected.gross_exposure,
         limit=policy.limits.max_gross_exposure,
+        pre_existing="max_gross_exposure" in current_breaches,
     )
 
     under_cash = projected.cash_weight < policy.limits.min_cash_weight - 1e-9
@@ -683,6 +807,7 @@ def evaluate(
         ),
         observed=projected.cash_weight,
         limit=policy.limits.min_cash_weight,
+        pre_existing="min_cash_weight" in current_breaches,
     )
 
     negative_cash = projected.cash < -1e-6
@@ -695,6 +820,7 @@ def evaluate(
             f"(projected cash {projected.cash:,.2f})."
         ),
         observed=projected.cash,
+        pre_existing=snapshot.cash < -1e-6,
     )
 
     over_turnover = projected.turnover > policy.limits.max_turnover + 1e-9
@@ -791,13 +917,67 @@ def _finish(
     door: str,
     metrics: AccountRiskMetrics,
 ) -> RiskVerdict:
-    findings = sorted(
-        report.findings,
-        key=lambda item: (0 if item.severity == SEVERITY_BLOCKING else 1 if item.severity == SEVERITY_WARNING else 2),
+    current_values = _state_values(snapshot)
+    current_breaches = _state_breaches(policy, current_values)
+    breached_positions = _breached_position_weights(policy, snapshot)
+    transition_active = policy.transition.active_at()
+    findings: list[RiskFinding] = []
+    downgraded: list[str] = []
+    for item in report.findings:
+        permitted = (
+            transition_active
+            and item.pre_existing
+            and item.severity == SEVERITY_BLOCKING
+            and item.rule in current_breaches
+            and _transition_permits(
+                item.rule,
+                current_breaches[item.rule],
+                projected,
+                policy=policy,
+                breached_positions=breached_positions,
+            )
+        )
+        if permitted:
+            findings.append(
+                replace(
+                    item,
+                    severity=SEVERITY_WARNING,
+                    message=(
+                        f"Transition until {policy.transition.until}: this limit was already "
+                        "breached before the order, and this order does not make it worse. "
+                        + item.message
+                    ),
+                )
+            )
+            downgraded.append(item.rule)
+            continue
+        if transition_active and item.pre_existing and item.rule in current_breaches:
+            findings.append(
+                replace(
+                    item,
+                    message=(
+                        item.message
+                        + " The transition until "
+                        + str(policy.transition.until)
+                        + " allows only trades that do not enlarge this existing breach."
+                    ),
+                )
+            )
+            continue
+        findings.append(item)
+
+    findings.sort(
+        key=lambda item: (
+            0
+            if item.severity == SEVERITY_BLOCKING
+            else 1
+            if item.severity == SEVERITY_WARNING
+            else 2
+        )
     )
     preview_id = preview_fingerprint(snapshot, policy, projected)
     return RiskVerdict(
-        allowed=not report.blocking(),
+        allowed=not any(item.severity == SEVERITY_BLOCKING for item in findings),
         findings=tuple(findings),
         checks=tuple(report.checks),
         projected=projected,
@@ -806,6 +986,13 @@ def _finish(
         snapshot=snapshot,
         door=door,
         metrics=metrics,
+        account_compliant=(
+            not current_breaches
+            and snapshot.status != "paused"
+            and not pause_breaches(policy, metrics)
+        ),
+        transition_active=transition_active,
+        transition_downgraded=tuple(sorted(set(downgraded))),
     )
 
 
@@ -821,6 +1008,7 @@ def preview_fingerprint(
     body = {
         "snapshot": snapshot.fingerprint(),
         "policy": [policy.policy_id, policy.version],
+        "transition": policy.transition.as_dict(),
         "applied": projected.applied,
         "cash": _round(projected.cash, 4),
         "equity": _round(projected.equity, 4),
