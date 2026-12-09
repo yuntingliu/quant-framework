@@ -5,6 +5,7 @@ import {
   api,
   type PaperRebalancePreview,
   type PaperRiskAnalysis,
+  type PaperRiskCompliance,
 } from "../../lib/api"
 import { useDataProfile } from "../../lib/data-profile"
 
@@ -22,11 +23,18 @@ function fixed(value: number | null | undefined, digits = 2): string {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "n/a"
 }
 
+function complianceLabel(value: PaperRiskCompliance): string {
+  if (value.compliant) return "within the rulebook"
+  if (value.paused) return "paused"
+  return `${value.breaches.length} limit(s) breached`
+}
+
 export function RiskConsoleWidget() {
   const [profile] = useDataProfile()
   const [strategies, setStrategies] = useState<Array<{ id: string; name: string }>>([])
   const [strategyId, setStrategyId] = useState("sdk-v1-default")
   const [preview, setPreview] = useState<PaperRebalancePreview | null>(null)
+  const [compliance, setCompliance] = useState<PaperRiskCompliance | null>(null)
   const [analysis, setAnalysis] = useState<PaperRiskAnalysis | null>(null)
   const [analysisError, setAnalysisError] = useState("")
   const [error, setError] = useState("")
@@ -50,13 +58,23 @@ export function RiskConsoleWidget() {
     setLoading(true)
     setError("")
     try {
-      setPreview(await api.post<PaperRebalancePreview>("/paper/rebalance/preview", {
-        strategy_id: strategyId,
-        profile,
-        account_id: "paper",
-      }))
+      const [nextPreview, nextCompliance] = await Promise.all([
+        api.post<PaperRebalancePreview>("/paper/rebalance/preview", {
+          strategy_id: strategyId,
+          profile,
+          account_id: "paper",
+        }),
+        // Compliance is account-level and independent of the preview: a failure
+        // here must not blank the checks that did load.
+        api
+          .get<PaperRiskCompliance>("/paper/risk/compliance?account_id=paper")
+          .catch(() => null),
+      ])
+      setPreview(nextPreview)
+      setCompliance(nextCompliance)
     } catch (loadError) {
       setPreview(null)
+      setCompliance(null)
       setError(loadError instanceof Error ? loadError.message : String(loadError))
     } finally {
       setLoading(false)
@@ -126,6 +144,38 @@ export function RiskConsoleWidget() {
           <span>
             {percent(preview.metrics.drawdown)} / {percent(preview.metrics.daily_return)}
           </span>
+        </div>
+      )}
+      {compliance && (
+        <div className="risk-list">
+          <div className="risk-row">
+            {compliance.compliant ? (
+              <CheckCircle2 size={16} className="ok" />
+            ) : (
+              <AlertTriangle size={16} className="invalid" />
+            )}
+            <strong>account compliance</strong>
+            <span>{complianceLabel(compliance)}</span>
+          </div>
+          {compliance.transition.active && (
+            <div className="risk-row">
+              <AlertTriangle size={16} className="warn" />
+              <strong>transition window</strong>
+              <span>
+                until {compliance.transition.until}: existing breaches may stay level
+                or shrink, never grow
+              </span>
+            </div>
+          )}
+          {compliance.breaches.map((item) => (
+            <div className="risk-row" key={`breach-${item.rule}`}>
+              <AlertTriangle size={16} className="invalid" />
+              <strong>{item.rule.replace(/_/g, " ")}</strong>
+              <span>
+                {percent(item.current)} / {percent(item.limit)}
+              </span>
+            </div>
+          ))}
         </div>
       )}
       <div className="risk-list">

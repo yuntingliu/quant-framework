@@ -590,6 +590,7 @@ export interface PaperRiskFinding {
   observed: number | null
   limit: number | null
   symbol: string | null
+  pre_existing?: boolean
 }
 
 export interface PaperRiskPolicy {
@@ -604,6 +605,27 @@ export interface PaperRiskPolicy {
   resume_condition: string
   limits: Record<string, number | null>
   pause: Record<string, number | boolean | null>
+  transition: { enabled: boolean; until: string | null; mode: string }
+}
+
+export interface PaperRiskLimitState {
+  current: number
+  limit: number
+  breached: boolean
+}
+
+export interface PaperRiskCompliance {
+  account_id: string
+  as_of: string | null
+  evaluated: boolean
+  compliant: boolean
+  paused: boolean
+  pause_reason: string | null
+  limits: Record<string, PaperRiskLimitState>
+  breaches: Array<{ rule: string; current: number; limit: number }>
+  transition: { active: boolean; until: string | null; describe: string }
+  policy: PaperRiskPolicy
+  note: string
 }
 
 export interface PaperRiskAnalysis {
@@ -669,6 +691,8 @@ export interface PaperRebalancePreview {
   warnings?: PaperRiskFinding[]
   info?: PaperRiskFinding[]
   policy?: PaperRiskPolicy
+  account_compliant?: boolean
+  transition?: { active: boolean; until: string | null; downgraded: string[] }
   snapshot_id?: string
   evaluation_id?: string
   metrics?: {
