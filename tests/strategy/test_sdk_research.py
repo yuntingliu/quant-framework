@@ -170,6 +170,52 @@ def test_optimizer_enforces_turnover_and_rejects_infeasible_requests() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("max_turnover", "expected"),
+    [(0.0, (False, False)), (0.8, (False, True)), (None, (True, True))],
+)
+def test_gross_capacity_suggestions_respect_turnover(max_turnover, expected) -> None:
+    arguments = dict(
+        method="equal_weight", symbols=["A", "B"], current_weights={},
+        target_gross=1.0, max_weight=0.4, max_turnover=max_turnover,
+    )
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(**arguments)
+
+    error = excinfo.value
+    assert error.code == "CONSTRAINTS_INFEASIBLE"
+    assert tuple(item["sufficient"] for item in error.suggestions) == expected
+    assert [item["option"] for item in error.suggestions] == [1, 2]
+    for item in error.suggestions:
+        adjusted = {**arguments, item["constraint_id"]: item["suggested"]}
+        if item["sufficient"]:
+            result = optimize_portfolio(**adjusted)
+            assert sum(result.weights.values()) == pytest.approx(adjusted["target_gross"])
+        else:
+            with pytest.raises(PortfolioOptimizationError):
+                optimize_portfolio(**adjusted)
+
+
+def test_gross_capacity_suggestions_respect_group_cap() -> None:
+    _, data = _constraint_inputs()
+    rules = PortfolioConstraintSet(constraints=(
+        GroupWeightConstraint(
+            id="tech_cap", classification="test_scheme:1", groups=("TECH",), upper=0.8,
+        ),
+    ))
+    arguments = dict(
+        method="equal_weight", symbols=["A", "B"], target_gross=1.0, max_weight=0.4,
+        constraints=rules, constraint_data=data,
+    )
+    with pytest.raises(PortfolioOptimizationError) as excinfo:
+        optimize_portfolio(**arguments)
+    cap, gross = excinfo.value.suggestions
+    assert cap["sufficient"] is False
+    assert gross["sufficient"] is True
+    result = optimize_portfolio(**{**arguments, "target_gross": gross["suggested"]})
+    assert sum(result.weights.values()) == pytest.approx(0.8)
+
+
 def test_zero_turnover_preserves_existing_unequal_weights() -> None:
     result = optimize_portfolio(
         method="equal_weight", symbols=["A", "B"],

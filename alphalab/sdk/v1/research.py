@@ -271,28 +271,43 @@ def optimize_portfolio(
     if not asset_count:
         raise PortfolioOptimizationError("portfolio requires at least one symbol")
     if asset_count * max_weight + 1e-12 < target_gross:
+        current = _aligned_current_weights(current_weights, asset_names)
+        suggestions = (
+            _suggestion(
+                "max_weight", "max_weight", max_weight, target_gross / asset_count, +1,
+                sufficient=False,
+            ),
+            _suggestion(
+                "target_gross", "target_gross", target_gross, asset_count * max_weight, -1,
+                sufficient=False,
+            ),
+        )
+        for option, suggestion in enumerate(suggestions, start=1):
+            suggestion["option"] = option
+            suggested_gross = (
+                suggestion["suggested"] if option == 2 else target_gross
+            )
+            suggested_cap = (
+                suggestion["suggested"] if option == 1 else max_weight
+            )
+            suggestion["sufficient"] = (
+                not requires_constraint_covariance
+                and _gross_capacity_witness(
+                    asset_names, current, constraint_set, data,
+                    target_gross=suggested_gross, max_weight=suggested_cap,
+                    max_turnover=max_turnover,
+                )
+            )
+        note = (
+            "each option is sufficient on its own"
+            if all(item["sufficient"] for item in suggestions)
+            else "options without a verified feasible portfolio are not sufficient on their own"
+        )
         raise PortfolioOptimizationError(
-            "target_gross is infeasible for the number of symbols and max_weight",
+            f"target_gross is infeasible for the number of symbols and max_weight; {note}",
             code="CONSTRAINTS_INFEASIBLE",
             conflicting_constraints=("max_weight", "target_gross"),
-            suggestions=(
-                _suggestion(
-                    "max_weight",
-                    "max_weight",
-                    max_weight,
-                    target_gross / asset_count,
-                    +1,
-                    sufficient=not requires_constraint_covariance,
-                ),
-                _suggestion(
-                    "target_gross",
-                    "target_gross",
-                    target_gross,
-                    asset_count * max_weight,
-                    -1,
-                    sufficient=not requires_constraint_covariance,
-                ),
-            ),
+            suggestions=suggestions,
         )
     capacity_error = _risk_budget_capacity_error(constraint_set, data, asset_names)
     if capacity_error is not None:
@@ -790,7 +805,7 @@ def _suggestion(
 
     ``sufficient`` says whether the adjustment, with the other limits of its
     option, makes every rule feasible.  It is False when risk budgets were not
-    part of the check.
+    part of the check or feasibility has not been established.
     """
 
     # Round outward to 0.01 percentage point so the suggested limit is sufficient.
@@ -818,6 +833,45 @@ def _describe_suggestions(suggestions: Sequence[Mapping[str, Any]]) -> str:
             f"{name} {item['bound']} {item['current']:g} -> {item['suggested']:g}"
         )
     return " | ".join(f"option {key}: " + "; ".join(parts) for key, parts in sorted(options.items()))
+
+
+def _gross_capacity_witness(
+    asset_names: Sequence[str],
+    current: pd.Series,
+    constraint_set: PortfolioConstraintSet | None,
+    data: PortfolioConstraintData | None,
+    *,
+    target_gross: float,
+    max_weight: float,
+    max_turnover: float | None,
+) -> bool:
+    """Certify a capacity adjustment only with an explicitly feasible target.
+
+    At the exact capacity boundary all candidate weights must be equal.
+    Rounding an adjustment outward may create slack; if this witness fails,
+    feasibility remains unverified rather than falsely being guaranteed.
+    Risk budgets are excluded by the caller.
+    """
+
+    if target_gross <= 0:
+        return False
+    weights = np.full(len(asset_names), target_gross / len(asset_names), dtype=float)
+    if weights[0] > max_weight + 1e-12:
+        return False
+    if max_turnover is not None and _turnover(weights, asset_names, current) > max_turnover + 1e-7:
+        return False
+    if constraint_set is None:
+        return True
+    assert data is not None
+    try:
+        checks = evaluate_constraints(
+            constraint_set, data, dict(zip(asset_names, weights)),
+            layer="strategy", stage="optimizer",
+        )
+    except PortfolioConstraintError:
+        # Missing or stale inputs cannot establish sufficiency.
+        return False
+    return all(check.status == "pass" for check in checks)
 
 
 def _options_note(problem: _ConstraintProblem) -> str:
