@@ -468,6 +468,13 @@ checks as paper execution inside the daily event engine.
    latest signal has changed. An additional key used to recover that receipt also stays bound
    to it. Manual `POST /api/paper/orders` accepts an
    `idempotency_key` and optional limit price. Reuse the key after a lost acknowledgement.
+   A manual order with `signal_id` keeps the signal and strategy attribution and uses that
+   strategy's sleeve. For a manual buy, `max_weight` also caps the projected post-order weight
+   of that symbol in the strategy sleeve. The response and stored report identify this as
+   `maximum_weight_scope: "post_manual_position"` and return the projected
+   `maximum_weight_value`. A manual sell remains available to reduce exposure and reports
+   `maximum_weight_scope: "risk_reducing_sell"`. Automated rebalances validate the frozen
+   signal targets and report `maximum_weight_scope: "signal_targets"`.
    Give intentionally distinct identical manual orders different keys. A key is scoped to the
    account and operation. Reusing it for different instructions returns HTTP 409.
 5. Read the frozen receipt at `GET /api/paper/reports/{request_key}?account_id=...`.

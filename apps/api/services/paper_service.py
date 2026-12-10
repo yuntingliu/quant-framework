@@ -239,6 +239,51 @@ def run_paper(
             account["equity"] = account["cash"] + account["market_value"]
             account["total_return"] = account["equity"] / account["initial_cash"] - 1
             gross, maximum = sum(targets.values()), max(targets.values(), default=0)
+            max_weight_scope = "signal_targets" if signal else None
+            max_weight_value = maximum if signal else None
+            max_weight_passed = maximum <= weight_limit + 1e-9
+            max_weight_detail = f"{maximum} <= {weight_limit}"
+            if manual and signal:
+                max_weight_scope = (
+                    "risk_reducing_sell"
+                    if manual["action"] == "sell"
+                    else "post_manual_position"
+                )
+                price = quotes.get(manual["symbol"], {}).get("price") or marks.get(manual["symbol"])
+                equity = book["cash"] + sum(
+                    quantity * marks.get(symbol, 0)
+                    for symbol, quantity in book["holdings"].items()
+                )
+                quantity = math.floor(manual["quantity"] / RULES["lot_size"]) * RULES[
+                    "lot_size"
+                ]
+                if price and equity > 0:
+                    held_value = book["holdings"].get(manual["symbol"], 0) * marks.get(
+                        manual["symbol"], price
+                    )
+                    sign = 1 if manual["action"] == "buy" else -1
+                    max_weight_value = max(0, held_value + sign * quantity * price) / equity
+                    max_weight_passed = (
+                        manual["action"] == "sell"
+                        or max_weight_value <= weight_limit + 1e-9
+                    )
+                    max_weight_detail = (
+                        "risk_reducing_sell"
+                        if manual["action"] == "sell"
+                        else f"{max_weight_value} <= {weight_limit}"
+                    )
+                elif manual["action"] == "buy" and price:
+                    max_weight_value = None
+                    max_weight_passed = False
+                    max_weight_detail = "non_positive_sleeve_equity"
+                else:
+                    max_weight_value = None
+                    max_weight_passed = True
+                    max_weight_detail = (
+                        "risk_reducing_sell"
+                        if manual["action"] == "sell"
+                        else "missing_price"
+                    )
             checks = [
                 {"name": name, "passed": passed, "detail": detail}
                 for name, passed, detail in (
@@ -249,7 +294,7 @@ def run_paper(
                         str(len(targets)),
                     ),
                     ("gross_target", gross <= 1 + 1e-9, str(gross)),
-                    ("max_weight", maximum <= weight_limit + 1e-9, str(weight_limit)),
+                    ("max_weight", max_weight_passed, max_weight_detail),
                     ("signal_date", not signal or str(signal["signal_date"])[:10] < date, date),
                 )
             ]
@@ -330,6 +375,8 @@ def run_paper(
                 "preview_id": token,
                 "gross_target": gross,
                 "maximum_target": maximum,
+                "maximum_weight_scope": max_weight_scope,
+                "maximum_weight_value": max_weight_value,
                 "maximum_weight_limit": weight_limit,
                 "capital_comparison": comparisons,
                 "turnover": sum(o["notional"] for o in orders) / account["equity"]
