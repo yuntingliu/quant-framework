@@ -53,7 +53,7 @@ from `evaluated_rules` instead of reporting a pass.
 | Rule | Checks | Default level |
 | --- | --- | --- |
 | `coverage.fields` | Required field coverage over scoped bar keys, canonical rows, and symbol coverage | `blocked` at zero, `warning` below complete |
-| `coverage.dates` | Each dataset's stored date range against the requested bounds, 7-day tolerance | `blocked` |
+| `coverage.dates` | Each dataset's stored date range against the requested bounds; 7 days for daily data, one annual reporting deadline (121 days) for quarterly statements | `blocked` |
 | `keys.duplicates` | Duplicate primary keys inside the scope | `blocked` |
 | `schema.partitions` | Partition columns against the dataset contract; emits a schema fingerprint | `blocked` when a key column is missing, otherwise `warning` |
 | `pit.available_date` | Canonical `available_date` against the later first disclosure of both statements | `blocked` when availability precedes disclosure, `warning` after 31 days |
@@ -174,8 +174,10 @@ report.
 - Repair scheduling reuses the existing single-worker sync manager. The unified
   plan, queue, and concurrency work in issue #13 is not a prerequisite for
   planning, but complete scheduling semantics depend on it.
-- The Data Workbench does not render readiness reports yet; the API, CLI, and
-  tool surfaces are the current interfaces.
+- The Data Workbench now shows a readiness panel: it runs only on an explicit
+  click, requires an explicit symbol list, and shows the status, counts,
+  findings, and repair progress. The API, CLI, and tool surfaces remain the
+  primary interfaces for automation.
 - Readiness judges data availability, not strategy outcomes. A repaired but
   still empty result (zero trades or a flat return) remains a research finding
   to investigate; it is never treated as proof that the data is complete.
@@ -184,8 +186,43 @@ report.
 
 - `tests/dataio/test_research_readiness.py` seeds missing fields, late
   disclosure, revisions, future constituents, old partitions, duplicate keys,
-  budget exhaustion, scope isolation, and deterministic reports.
+  budget exhaustion, scope isolation, deterministic reports, a malformed
+  partition, an adjustment jump, and the reporting lag of quarterly data.
 - `tests/dataio/test_gap_repair.py` covers plan minimality, scope clamping,
-  verification of a successful job, stop-on-failure, and request shape.
+  warning opt-in, verification of a successful job, stop-on-failure, timeouts,
+  refused concurrent syncs, and interrupted runs.
 - `tests/api/test_readiness_api.py` covers persistence, history, confirmation,
   background repair, and explicit errors.
+
+## Real-data check
+
+A partial RiceQuant sync (six symbols, 2023-01-01 to 2024-06-30; bars, market
+state, daily factors and index membership for all six, statements for five)
+produced the intended end-to-end sequence:
+
+```text
+BEFORE  blocked  counts={blocked:1, warning:4, not_evaluated:0}
+        blocked: no canonical fundamentals for 601318.SH
+        warnings: 20 revised statement rows, 4 late disclosures,
+                  one >20% adjustment-ratio jump, warm-up roe coverage
+PLAN    fundamentals  601318.SH  2023-01-01..2024-06-30
+REPAIR  succeeded   step resolved=true (verified against stored data)
+AFTER   warning  counts={blocked:0, warning:4, not_evaluated:0}
+```
+
+That run found two defects the synthetic fixtures had not reached, both fixed
+with regression tests:
+
+- The adjustment-jump evidence read a `__date` column through `itertuples`,
+  where pandas renames leading-underscore fields, so any real dividend or split
+  crashed the rule.
+- Date coverage applied the 7-day daily tolerance to canonical fundamentals,
+  whose stored range legitimately lags a research window by the annual reporting
+  deadline. A correct quarterly dataset was reported as blocked, and a repair
+  that had actually succeeded was then judged failed. Quarterly datasets now use
+  the 121-day reporting lag.
+
+The remaining warnings are real data properties, not defects: the vendor keeps
+statement revisions, some disclosures arrive after their reporting deadline, a
+dividend changes the adjusted/raw ratio, and the first synced quarters lack the
+prior-year history that `roe` needs.
