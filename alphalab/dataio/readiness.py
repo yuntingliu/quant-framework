@@ -387,6 +387,11 @@ class _Context:
             self._disclosures = (
                 pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
             )
+            required = {"symbol", "quarter", "info_date", "if_adjusted"}
+            if not self._disclosures.empty and not required.issubset(self._disclosures.columns):
+                # A malformed partition is reported by schema.partitions; PIT
+                # rules treat the staging as unavailable instead of raising.
+                self._disclosures = pd.DataFrame()
         return self._disclosures
 
 
@@ -689,19 +694,31 @@ def _rule_schema_partitions(ctx: _Context) -> list[Finding]:
     return findings
 
 
-def _disclosure_join(ctx: _Context) -> pd.DataFrame | None:
+_CANONICAL_JOIN_COLUMNS = ("symbol", "quarter", "available_date")
+_DISCLOSURE_JOIN_COLUMNS = ("symbol", "quarter", "info_date", "if_adjusted")
+
+
+def _disclosure_join(ctx: _Context) -> tuple[pd.DataFrame | None, str | None]:
     """Canonical rows joined to the earliest original disclosure per statement.
 
     A canonical row is only usable when both statements it depends on were
     disclosed, so the reference date is the later of the two first disclosures.
+    A malformed partition returns a reason instead of raising, so one bad
+    dataset does not hide the rest of the report.
     """
 
     canonical = ctx.canonical()
     if canonical.empty:
-        return None
+        return None, "No canonical fundamentals exist in the requested scope"
+    missing = [name for name in _CANONICAL_JOIN_COLUMNS if name not in canonical.columns]
+    if missing:
+        return None, f"Canonical fundamentals are missing columns {missing}"
     disclosures = ctx.disclosures()
     if disclosures.empty:
-        return None
+        return None, "Statement staging is unavailable, so disclosure timing cannot be verified"
+    missing = [name for name in _DISCLOSURE_JOIN_COLUMNS if name not in disclosures.columns]
+    if missing:
+        return None, f"Statement staging is missing columns {missing}"
     frame = disclosures.copy()
     frame["info_date"] = pd.to_datetime(frame["info_date"], errors="coerce")
     frame["quarter"] = frame["quarter"].astype(str).str.lower()
@@ -720,19 +737,19 @@ def _disclosure_join(ctx: _Context) -> pd.DataFrame | None:
     rows["quarter"] = rows["quarter"].astype(str).str.lower()
     rows["available_date"] = pd.to_datetime(rows["available_date"], errors="coerce")
     merged = rows.merge(first, on=["symbol", "quarter"], how="left")
-    return merged
+    return merged, None
 
 
 def _rule_pit_available_date(ctx: _Context) -> list[Finding] | None:
     if "canonical.fundamentals" not in ctx.scope.fields:
         return None
-    merged = _disclosure_join(ctx)
+    merged, reason = _disclosure_join(ctx)
     if merged is None:
         return [
             Finding(
                 "pit.available_date",
                 "not_evaluated",
-                "Statement staging is unavailable, so disclosure timing cannot be verified",
+                reason or "Statement staging is unavailable, so disclosure timing cannot be verified",
                 {"canonical_rows": len(ctx.canonical())},
             )
         ]
@@ -785,9 +802,18 @@ def _rule_pit_available_date(ctx: _Context) -> list[Finding] | None:
 def _rule_pit_first_disclosure(ctx: _Context) -> list[Finding] | None:
     if "canonical.fundamentals" not in ctx.scope.fields:
         return None
-    merged = _disclosure_join(ctx)
+    merged, reason = _disclosure_join(ctx)
     if merged is None:
-        return []
+        if not reason:
+            return []
+        return [
+            Finding(
+                "pit.first_disclosure",
+                "not_evaluated",
+                reason,
+                {"canonical_rows": len(ctx.canonical())},
+            )
+        ]
     comparable = merged.dropna(subset=["available_date", "original_date"])
     lag_one_day = comparable.loc[
         comparable["available_date"].gt(

@@ -247,6 +247,23 @@ def test_duplicate_keys_are_blocked(tmp_path: Path) -> None:
     assert findings and findings[0]["level"] == "blocked"
 
 
+def test_malformed_canonical_partition_still_returns_a_report(tmp_path: Path) -> None:
+    store = _market(tmp_path)
+    files = DataCatalog(tmp_path).files("canonical.fundamentals")
+    assert files
+    for path in files:
+        frame = pd.read_parquet(path).drop(columns=["quarter"])
+        frame.to_parquet(path, index=False)
+
+    report = evaluate(_scope(), store=store)
+
+    pit = [item for item in _findings(report) if item["rule"] == "pit.available_date"]
+    assert pit and pit[0]["level"] == "not_evaluated"
+    assert "quarter" in pit[0]["message"]
+    assert "schema.partitions" in _rules(report)
+    assert report.status == "blocked"
+
+
 def test_scan_budget_turns_into_not_evaluated(tmp_path: Path) -> None:
     store = _market(tmp_path)
     report = evaluate(_scope(max_rows=10), store=store)
