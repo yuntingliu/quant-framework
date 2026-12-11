@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from alphalab import ResultStore
 from alphalab.dataio.catalog import DataCatalog
+from alphalab.dataio.runtime import RuntimeStore
 from alphalab.utils.build_info import build_info
 from apps.api.auth import HttpBasicAuthMiddleware
 from apps.api.config import LOADED_ENV_FILES
@@ -37,10 +39,20 @@ from apps.api.routers import (
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "build" / "web"
 
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # A repair running when the service stopped cannot finish; mark it so the
+    # record does not stay "running" forever.
+    RuntimeStore().operations.mark_interrupted_repairs()
+    yield
+
+
 app = FastAPI(
     title="AlphaLab Barebone API",
     description="Provider-first quant framework workstation API",
     version="0.7.0",
+    lifespan=_lifespan,
 )
 app.state.loaded_env_files = tuple(str(path) for path in LOADED_ENV_FILES)
 

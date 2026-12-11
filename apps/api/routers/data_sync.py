@@ -56,6 +56,17 @@ class RecipeExecutionRequest(BaseModel):
     confirm_python_execution: bool = False
 
 
+class ReadinessRequest(BaseModel):
+    project_id: str = Field(min_length=1, max_length=64)
+    symbols: list[str] = Field(min_length=1, max_length=5000)
+    start: str
+    end: str
+    as_of: str | None = None
+    fields: dict[str, list[str]] = Field(default_factory=dict)
+    indexes: list[str] = Field(default_factory=list, max_length=20)
+    max_rows: int = Field(default=2_000_000, ge=1)
+
+
 @router.get("/health")
 def health() -> dict:
     return data_sync_service.get_health()
@@ -262,6 +273,63 @@ def validate(request: ValidateRequest) -> dict | list[dict]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/readiness")
+def readiness(request: ReadinessRequest) -> dict:
+    try:
+        return data_sync_service.evaluate_readiness(request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/readiness")
+def readiness_history(
+    project_id: str | None = None,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    return {"reports": data_sync_service.readiness_reports(project_id, limit)}
+
+
+@router.get("/readiness/{report_id}")
+def readiness_report(report_id: str) -> dict:
+    payload = data_sync_service.readiness_report(report_id)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="readiness report not found")
+    return payload
+
+
+@router.post("/readiness/{report_id}/repair", status_code=status.HTTP_202_ACCEPTED)
+def repair_readiness(
+    report_id: str,
+    confirm_repair: bool = Query(default=False),
+    include_warnings: bool = Query(default=False),
+) -> dict:
+    _confirmed(confirm_repair, "Running a data repair requires confirmation")
+    try:
+        return data_sync_service.start_repair(
+            report_id, include_warnings=include_warnings
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="readiness report not found") from exc
+
+
+@router.get("/repairs/{repair_id}")
+def repair(repair_id: str) -> dict:
+    payload = data_sync_service.repair_run(repair_id)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="repair run not found")
+    return payload
+
+
+@router.get("/repairs")
+def repair_history(
+    report_id: str | None = None,
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    return {"repairs": data_sync_service.repair_runs(report_id, limit)}
 
 
 def _confirmed(value: bool, message: str) -> None:

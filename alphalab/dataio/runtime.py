@@ -114,6 +114,28 @@ CREATE TABLE IF NOT EXISTS data_recipe_templates (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS readiness_reports (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    rule_version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    scope_json TEXT NOT NULL,
+    report_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_readiness_project
+    ON readiness_reports(project_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS repair_runs (
+    id TEXT PRIMARY KEY,
+    report_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    plan_json TEXT NOT NULL,
+    result_json TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_repair_report
+    ON repair_runs(report_id, created_at DESC);
 """
 
 
@@ -467,6 +489,121 @@ class OperationsStore:
                 (run_id, dataset, report["status"], json.dumps(report), _now()),
             )
         return run_id
+
+    def record_readiness(self, report: dict) -> str:
+        """Persist one scoped readiness report and return its identifier."""
+
+        report_id = str(report.get("report_id") or uuid4().hex[:16])
+        payload = {**report, "report_id": report_id}
+        scope = payload.get("scope") if isinstance(payload.get("scope"), dict) else {}
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO readiness_reports
+                   (id, project_id, rule_version, status, scope_json, report_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    report_id,
+                    str(scope.get("project_id") or ""),
+                    str(payload.get("rule_version") or ""),
+                    str(payload.get("status") or "partial"),
+                    json.dumps(scope, sort_keys=True),
+                    json.dumps(payload, sort_keys=True),
+                    _now(),
+                ),
+            )
+        return report_id
+
+    def get_readiness(self, report_id: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT report_json FROM readiness_reports WHERE id=?",
+                (str(report_id),),
+            ).fetchone()
+        return json.loads(row["report_json"]) if row else None
+
+    def list_readiness(self, project_id: str | None = None, limit: int = 20) -> list[dict]:
+        query = "SELECT report_json FROM readiness_reports"
+        params: tuple[Any, ...]
+        if project_id:
+            query += " WHERE project_id=?"
+            params = (str(project_id), int(limit))
+        else:
+            params = (int(limit),)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [json.loads(row["report_json"]) for row in rows]
+
+    def create_repair(self, report_id: str, plan: dict, *, status: str = "running") -> str:
+        repair_id = uuid4().hex[:16]
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO repair_runs
+                   (id, report_id, status, plan_json, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (repair_id, str(report_id), status, json.dumps(plan, sort_keys=True), _now()),
+            )
+        return repair_id
+
+    def update_repair(
+        self,
+        repair_id: str,
+        *,
+        status: str,
+        result: dict | None = None,
+        finished: bool = False,
+    ) -> None:
+        values: dict[str, Any] = {"status": status}
+        if result is not None:
+            values["result_json"] = json.dumps(result, sort_keys=True)
+        if finished:
+            values["finished_at"] = _now()
+        assignments = ", ".join(f"{name}=?" for name in values)
+        with self._connect() as connection:
+            connection.execute(
+                f"UPDATE repair_runs SET {assignments} WHERE id=?",
+                (*values.values(), str(repair_id)),
+            )
+
+    def mark_interrupted_repairs(self) -> int:
+        """Mark repair runs left active by a restart as interrupted."""
+
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """UPDATE repair_runs SET status='interrupted', finished_at=?
+                   WHERE status='running'""",
+                (_now(),),
+            )
+            return int(cursor.rowcount)
+
+    def get_repair(self, repair_id: str) -> dict | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM repair_runs WHERE id=?",
+                (str(repair_id),),
+            ).fetchone()
+        return self._repair_dict(row) if row else None
+
+    def list_repairs(self, report_id: str | None = None, limit: int = 20) -> list[dict]:
+        query = "SELECT * FROM repair_runs"
+        params: tuple[Any, ...]
+        if report_id:
+            query += " WHERE report_id=?"
+            params = (str(report_id), int(limit))
+        else:
+            params = (int(limit),)
+        query += " ORDER BY created_at DESC LIMIT ?"
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [self._repair_dict(row) for row in rows]
+
+    @staticmethod
+    def _repair_dict(row: sqlite3.Row) -> dict:
+        item = dict(row)
+        item["plan"] = json.loads(item.pop("plan_json"))
+        raw_result = item.pop("result_json")
+        item["result"] = json.loads(raw_result) if raw_result else None
+        return item
 
     def get_recipe_draft(self, project_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
