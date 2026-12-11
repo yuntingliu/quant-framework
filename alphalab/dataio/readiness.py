@@ -583,9 +583,22 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
     return findings
 
 
+# Quarterly statements are only stored once their report is disclosed, so a
+# canonical range legitimately lags the requested research range by up to one
+# annual reporting deadline plus the publication lag.
+_REPORTING_LAG_DAYS = max(_QUARTER_DEADLINES.values()) + DISCLOSURE_LAG_DAYS
+
+
+def _date_tolerance(dataset: str) -> int:
+    if dataset == "canonical.fundamentals" or dataset.startswith("rq.financials."):
+        return _REPORTING_LAG_DAYS
+    return _DATE_TOLERANCE_DAYS
+
+
 def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
     findings: list[Finding] = []
     for dataset in ctx.scope.datasets:
+        tolerance = _date_tolerance(dataset)
         status = ctx.store.catalog.status(dataset)
         if status["status"] != "ready":
             findings.append(
@@ -610,7 +623,7 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                 )
             )
             continue
-        if start > ctx.start + timedelta(days=_DATE_TOLERANCE_DAYS):
+        if start > ctx.start + timedelta(days=tolerance):
             findings.append(
                 Finding(
                     "coverage.dates",
@@ -620,7 +633,7 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                     _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
                 )
             )
-        if end < ctx.end - timedelta(days=_DATE_TOLERANCE_DAYS):
+        if end < ctx.end - timedelta(days=tolerance):
             findings.append(
                 Finding(
                     "coverage.dates",
@@ -999,11 +1012,13 @@ def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
                     "rows": len(jumps),
                     "samples": [
                         {
-                            "symbol": str(row.symbol),
-                            "date": f"{row.__date:%Y-%m-%d}",
-                            "ratio_change": round(float(row.change), 4),
+                            "symbol": str(record["symbol"]),
+                            "date": pd.Timestamp(record["__date"]).strftime("%Y-%m-%d"),
+                            "ratio_change": round(float(record["change"]), 4),
                         }
-                        for row in jumps.head(5).itertuples()
+                        for record in jumps.head(5)[["symbol", "__date", "change"]].to_dict(
+                            "records"
+                        )
                     ],
                 },
             )

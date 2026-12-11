@@ -264,6 +264,37 @@ def test_malformed_canonical_partition_still_returns_a_report(tmp_path: Path) ->
     assert report.status == "blocked"
 
 
+def test_adjustment_jump_is_reported_with_samples(tmp_path: Path) -> None:
+    store = _market(tmp_path)
+    bars = store.read("rq.bars")
+    mask = bars["symbol"].eq("000001.SZ") & bars["date"].eq(pd.Timestamp("2023-06-01"))
+    bars.loc[mask, "close"] = 13.0
+    store.write("rq.bars", bars)
+
+    report = evaluate(_scope(), store=store)
+
+    findings = [item for item in _findings(report) if item["rule"] == "prices.adjustment"]
+    assert findings and findings[0]["level"] == "warning"
+    sample = findings[0]["evidence"]["samples"][0]
+    assert sample["date"] == "2023-06-01"
+    assert sample["ratio_change"] > 0.2
+
+
+def test_quarterly_range_may_lag_the_research_window(tmp_path: Path) -> None:
+    store = _market(tmp_path)
+
+    report = evaluate(_scope(end="2024-05-31"), store=store)
+
+    dates = [
+        item
+        for item in _findings(report)
+        if item["rule"] == "coverage.dates"
+        and item["evidence"].get("dataset") == "canonical.fundamentals"
+    ]
+    assert dates == []
+    assert report.status == "ready", _findings(report)
+
+
 def test_scan_budget_turns_into_not_evaluated(tmp_path: Path) -> None:
     store = _market(tmp_path)
     report = evaluate(_scope(max_rows=10), store=store)
