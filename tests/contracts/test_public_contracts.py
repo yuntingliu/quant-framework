@@ -42,7 +42,10 @@ def test_frontend_has_six_views_over_one_sdk_source():
     )
     for mode in MODES:
         assert f'{mode}: createWorkbenchPreset("{mode}"' in presets
-        assert f'{mode}: ["{mode}.workbench"]' in modes
+        # The mode must start with its own workbench; a mode may also offer
+        # additional widgets (Validation lists the Risk Console next to its
+        # workbench), so the exact list is not part of this contract.
+        assert f'{mode}: ["{mode}.workbench"' in modes
         assert f'"{mode}.workbench"' in components
     for removed in ('"selection.workbench":', '"backtest.workbench":', '"python.workbench":'):
         assert removed not in components
