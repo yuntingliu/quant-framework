@@ -1121,28 +1121,33 @@ class AccountRiskMetrics:
 
 
 def account_risk_metrics(snapshot: AccountSnapshot) -> AccountRiskMetrics:
-    """Drawdown and last-day move from the stored NAV series.
+    """Drawdown and last-day move from the NAV series and the inception equity.
 
-    With no NAV history the drawdown is zero: an account that has never been
-    valued cannot be described as being in drawdown. That is stated in the
-    analysis assumptions rather than silently assumed.
+    The high-water mark is anchored at the account's initial equity as well as its
+    recorded NAV and current equity. Without that anchor, a loss that predates the
+    first NAV row would read as a zero drawdown and the pause rule could never fire.
+    Deposits and withdrawals are not modelled: the paper account has none.
     """
     equity = _finite(snapshot.equity)
     current = float(equity) if equity is not None else 0.0
+    initial = _finite(snapshot.initial_cash)
+    baseline = float(initial) if initial is not None and initial > 0 else 0.0
     series = [(str(date), float(value)) for date, value in snapshot.nav if _finite(value) is not None]
-    if not series:
-        return AccountRiskMetrics(
-            equity=current,
-            high_water=current,
-            drawdown=0.0,
-            daily_return=None,
-            observations=0,
-        )
     values = [value for _, value in series]
     if current > 0:
         values.append(current)
+    if baseline > 0:
+        values.append(baseline)
     high_water = max(values) if values else current
     drawdown = 0.0 if high_water <= 0 else max(0.0, 1.0 - current / high_water)
+    if not series:
+        return AccountRiskMetrics(
+            equity=current,
+            high_water=high_water,
+            drawdown=drawdown,
+            daily_return=None,
+            observations=0,
+        )
     daily_return = None
     if len(series) >= 2 and series[-2][1] > 0:
         daily_return = series[-1][1] / series[-2][1] - 1.0

@@ -245,6 +245,39 @@ def test_a_loss_breach_is_blocking_even_before_the_pause_is_persisted():
     assert any(item.rule == "pause_trigger" for item in verdict.blocking)
 
 
+def test_a_loss_since_inception_is_a_drawdown_without_nav_history():
+    """The reviewer's case: no NAV row, but 20% below the account's initial equity."""
+    lost = snapshot(cash=800_000.0)
+    metrics = account_risk_metrics(lost)
+
+    assert metrics.observations == 0
+    assert metrics.high_water == pytest.approx(1_000_000.0)
+    assert metrics.drawdown == pytest.approx(0.2)
+
+    breaches = pause_breaches(with_pause(), metrics)
+    assert breaches and "20.00%" in breaches[0]
+
+    verdict = evaluate(with_pause(), lost, [buy()])
+    assert not verdict.allowed
+    assert any(item.rule == "pause_trigger" for item in verdict.blocking)
+
+
+def test_an_account_at_its_inception_equity_has_no_drawdown():
+    metrics = account_risk_metrics(snapshot(cash=1_000_000.0))
+
+    assert metrics.observations == 0
+    assert metrics.high_water == pytest.approx(1_000_000.0)
+    assert metrics.drawdown == pytest.approx(0.0)
+    assert pause_breaches(with_pause(), metrics) == []
+
+
+def test_a_gain_raises_the_high_water_above_the_inception_equity():
+    metrics = account_risk_metrics(snapshot(cash=1_200_000.0))
+
+    assert metrics.high_water == pytest.approx(1_200_000.0)
+    assert metrics.drawdown == pytest.approx(0.0)
+
+
 def test_resume_conditions_are_evaluated_from_the_rules_not_the_clock():
     metrics = account_risk_metrics(
         snapshot(cash=950_000.0, nav=(("2026-01-02", 1_000_000.0), ("2026-07-10", 950_000.0)))

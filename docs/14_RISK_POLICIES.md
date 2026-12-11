@@ -75,6 +75,13 @@ the pause). The breach is blocking even before the pause is stored, and the
 resume decision is evaluated from the rules and the stored pause start — never
 from a flag the caller supplies.
 
+The drawdown is measured against a high-water mark anchored at the account's
+**initial equity** as well as its recorded NAV and current equity. Without that
+anchor, a loss since inception would read as zero before the first NAV row and
+the drawdown rule could never fire — a fail-open. Deposits and withdrawals are
+not modelled: the paper account has none, so the initial equity is a sound
+baseline.
+
 The account row carries the state: `status`, `paused_at`, `pause_reason`, and
 `resume_reason` / `resumed_at` after an explicit resume.
 
