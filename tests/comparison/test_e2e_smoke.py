@@ -172,11 +172,7 @@ def test_opt_in_live_model_smoke_captures_tokens_cost_and_redacts_key(tmp_path):
     assert profile is not None, "Set CONEXUS_MODEL_BASE_URL, CONEXUS_MODEL_ID, and CONEXUS_MODEL_API_KEY"
 
     runner = ComparisonRunner()
-    adapters = {
-        Config.A: create_adapter(Config.A, max_tokens=64, max_live_turns=1),
-        Config.B: create_adapter(Config.B, max_tokens=192, max_live_turns=2),
-        Config.C: create_adapter(Config.C, max_tokens=192, max_live_turns=2),
-    }
+    adapters = {cfg: create_adapter(cfg, max_tokens=1024, max_live_turns=6) for cfg in (Config.A, Config.B, Config.C)}
     records = runner.run(
         [Config.A, Config.B, Config.C],
         task_subset=["data-coverage-gap-scope"],
@@ -185,8 +181,8 @@ def test_opt_in_live_model_smoke_captures_tokens_cost_and_redacts_key(tmp_path):
         seed=1,
         use_doubles=False,
         budget_opt_in=True,
-        total_budget_usd=0.02,
-        limits=Limits(time_s=60, max_tool_calls=6),
+        total_budget_usd=0.05,
+        limits=Limits(time_s=90, max_tool_calls=6, max_attempts=2),
         adapters=adapters,
         artifact_dir=str(tmp_path),
         model_profile=profile,

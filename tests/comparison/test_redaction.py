@@ -9,14 +9,14 @@ def test_redaction_removes_sensitive_keys_tokens_and_paths():
         "token": "abc123",
         "path": "C:\\Users\\x\\secret.txt",
         "msg": "Bearer sk-test123456789012345",
-        "gemini": "key AIzaSyDummyKeyValueForRedactionTest12345",
+        "gemini": "key AIzaSyDummyKeyValueForRedactionTest12345 and AQ.Ab8R_DummyKeyValue1234567890",
         "nested": {"api_key": "key-1", "items": [{"password": "pw"}, "ok"]},
     }
     r = redact_obj(obj)
     assert r["token"] == "<redacted>"
     assert r["path"] == "<abs-path>"
     assert r["msg"] == "Bearer <redacted>"
-    assert r["gemini"] == "key <redacted>"
+    assert r["gemini"] == "key <redacted> and <redacted>"
     assert r["nested"]["api_key"] == "<redacted>"
     assert r["nested"]["items"][0]["password"] == "<redacted>"
     assert r["nested"]["items"][1] == "ok"

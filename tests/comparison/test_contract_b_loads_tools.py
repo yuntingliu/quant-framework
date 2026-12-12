@@ -183,3 +183,22 @@ def test_opencode_adapter_core_compiles_and_imports_cleanly():
     assert mod.OpenCodeAdapter is OpenCodeAdapter
     assert mod.ToolBridge is ToolBridge
     assert mod.create_adapter is create_adapter
+
+
+def test_prompts_are_untruncated_and_tool_schemas_preserve_command_enums():
+    from apps.api.services.comparison.adapters import (
+        _load_skill_and_prompts,
+        _tool_schemas,
+        load_tool_jsons,
+    )
+
+    for cfg in (Config.B, Config.C):
+        prompt = _load_skill_and_prompts(cfg)
+        assert "data.validate" in prompt
+        assert "data.query" in prompt
+
+    schemas = _tool_schemas(load_tool_jsons())
+    by_name = {item["function"]["name"]: item["function"]["parameters"] for item in schemas}
+    assert "data.validate" in by_name["alphalab_project_run"]["properties"]["command"]["enum"]
+    assert "files.read" in by_name["alphalab_project_files"]["properties"]["command"]["enum"]
+    assert "default" not in by_name["alphalab_project_run"]["properties"]["confirm_python_execution"]

@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from apps.api.services.comparison import Adapter, ComparisonRunner, Config, Limits
+from apps.api.services.comparison import Adapter, ComparisonRunner, Config, Limits, Task, TaskLoader
 
 
 def run_one(adapter, **kwargs):
@@ -203,3 +203,23 @@ def test_blocking_stop_does_not_hang_runner_and_still_persists_record(tmp_path):
     assert elapsed < 2.5
     assert (tmp_path / f"{rec.trial_id}.json").is_file()
     assert any(err.get("kind") == "stop_timeout" for err in rec.results["infrastructure_errors"])
+
+
+def test_task_max_wall_seconds_enforced_when_limits_omitted(hanging_adapter):
+    task = Task(
+        task_id="fast-wall-cap",
+        category="data_diagnostics",
+        budget={"max_wall_seconds": 0.2, "max_tool_calls": 4, "max_attempts": 1},
+    )
+    runner = ComparisonRunner(TaskLoader([task]))
+    records = runner.run(
+        [Config.A],
+        repetitions=1,
+        use_doubles=True,
+        adapters={Config.A: hanging_adapter},
+    )
+    assert len(records) == 1
+    rec = records[0]
+    assert rec.conditions["limits"]["time_s"] == pytest.approx(0.2)
+    assert rec.execution["status"] == "timeout"
+    assert rec.results["errors"][0]["code"] == "TIMEOUT"

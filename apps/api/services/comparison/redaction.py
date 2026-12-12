@@ -26,6 +26,7 @@ _PRESERVE_HEX_KEYS = {
     "evidence_sha256",
     "permissions_sha256",
     "assets_sha256",
+    "config_fingerprint_sha256",
     "git_commit",
     "commit_sha",
     "head_sha",
@@ -42,6 +43,7 @@ def redact_text(value: str) -> str:
     text = re.sub(r"\b[a-fA-F0-9]{32,}\b", "<redacted>", text)
     text = re.sub(r"sk-[A-Za-z0-9]{20,}", "<redacted>", text)
     text = re.sub(r"AIza[0-9A-Za-z\-_]{30,}", "<redacted>", text)
+    text = re.sub(r"\bAQ\.[A-Za-z0-9\-_]{20,}", "<redacted>", text)
     return text
 
 

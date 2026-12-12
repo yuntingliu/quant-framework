@@ -90,7 +90,7 @@ def test_spending_over_the_budget_fails_the_trial():
 
 def test_event_cost_is_tracked_against_the_budget(make_adapter):
     adapter = make_adapter(events=[{"type": "usage", "cost_usd": 0.25}, {"type": "usage", "cost_usd": 0.25}])
-    rec = run_one(adapter, use_doubles=False, budget_opt_in=True, total_budget_usd=1.0)
+    rec = run_one(adapter, use_doubles=False, budget_opt_in=True, total_budget_usd=1.0, limits=Limits(cost_usd=1.0))
     assert rec.execution["status"] == "completed"
     assert rec.budget["spent_usd"] == pytest.approx(0.5)
     assert rec.budget["within_budget"] is True
@@ -159,6 +159,7 @@ def test_total_budget_accumulates_across_trials_and_stops_scheduling():
         use_doubles=False,
         budget_opt_in=True,
         total_budget_usd=1.0,
+        limits=Limits(cost_usd=1.0),
         adapters={Config.A: SpendingAdapter(cost_usd=0.6)},
     )
     assert len(records) == 2
@@ -181,6 +182,7 @@ def test_exact_total_budget_exhaustion_stops_subsequent_trials():
         use_doubles=False,
         budget_opt_in=True,
         total_budget_usd=1.0,
+        limits=Limits(cost_usd=1.0),
         adapters={Config.A: SpendingAdapter(cost_usd=0.5)},
     )
     assert len(records) == 2
@@ -221,3 +223,38 @@ def test_precharged_event_cost_is_not_double_counted():
     assert rec.resources["cost_usd"] == pytest.approx(0.4)
     assert rec.budget["spent_usd"] == pytest.approx(0.4)
     assert rec.budget["within_budget"] is True
+
+
+def test_task_budget_cost_and_attempts_are_inherited_and_enforced(make_adapter):
+    # Built-in task declares max_model_cost_usd=0.4 and max_attempts=1.
+    rec_cost = run_one(SpendingAdapter(cost_usd=0.45), use_doubles=False, budget_opt_in=True, total_budget_usd=5.0)
+    assert rec_cost.conditions["limits"]["cost_usd"] == pytest.approx(0.4)
+    assert rec_cost.conditions["limits"]["max_attempts"] == 1
+    assert rec_cost.execution["status"] == "failed"
+    assert rec_cost.results["errors"][0]["code"] == "LIMIT_EXCEEDED"
+
+    rec_event_cost = run_one(
+        make_adapter(events=[{"type": "usage", "cost_usd": 0.45}]),
+        use_doubles=False,
+        budget_opt_in=True,
+        total_budget_usd=5.0,
+    )
+    assert rec_event_cost.execution["status"] == "failed"
+    assert rec_event_cost.results["errors"][0]["code"] == "LIMIT_EXCEEDED"
+
+    rec_retry = run_one(make_adapter(events=[{"type": "retry"}]))
+    assert rec_retry.execution["status"] == "failed"
+    assert rec_retry.execution["attempts"] == 2
+    assert rec_retry.results["errors"][0]["code"] == "LIMIT_EXCEEDED"
+
+
+def test_limits_override_task_max_attempts(make_adapter):
+    ok_rec = run_one(make_adapter(events=[{"type": "retry"}]), limits=Limits(max_attempts=2))
+    assert ok_rec.execution["status"] == "completed"
+    assert ok_rec.execution["attempts"] == 2
+    assert ok_rec.conditions["limits"]["max_attempts"] == 2
+
+    fail_rec = run_one(make_adapter(events=[{"type": "retry"}, {"type": "retry"}]), limits=Limits(max_attempts=2))
+    assert fail_rec.execution["status"] == "failed"
+    assert fail_rec.execution["attempts"] == 3
+    assert fail_rec.results["errors"][0]["code"] == "LIMIT_EXCEEDED"
