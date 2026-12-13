@@ -141,18 +141,23 @@ test('the actual Agent entry point keeps JSON startup, readiness and shutdown wi
     export const createModelCompletion = profile => async () => ({ content: profile.model });
     export const compileHarnessWorkspace = () => ({});
     export const createLocalHost = async options => {
-      const hooks = {}, routes = {};
-      const close = async () => { await hooks.onClose() };
+      const hooks = Object.create(null), routes = {};
+      const trigger = async (name, ...args) => {
+        let value = args[2];
+        for (const hook of hooks[name] ?? []) value = await hook(...args.slice(0, 2), value) ?? value;
+        return value;
+      };
+      const close = async () => { await trigger('onClose') };
       return { close, app: {
         listeningOrigin: 'http://127.0.0.1:18555',
         post(path, handler) { routes[path] = handler },
-        addHook(name, handler) { hooks[name] = handler },
+        addHook(name, handler) { (hooks[name] ??= []).push(handler) },
         async listen() {
-          const health = await hooks.preSerialization({ routeOptions: { url: '/health' } }, {}, { ok: true });
+          const health = await trigger('preSerialization', { routeOptions: { url: '/health' } }, {}, { ok: true });
           let ready = true;
-          try { await hooks.preHandler({ method: 'POST', routeOptions: { url: '/api/public/harnesses/alphalab-research-agent/runs' } }) }
+          try { await trigger('preHandler', { method: 'POST', routeOptions: { url: '/api/public/harnesses/alphalab-research-agent/runs' } }) }
           catch (error) { if (error.statusCode !== 503) throw error; ready = false }
-          const model = ready ? (await options.complete({ signal: new AbortController().signal })).content : null;
+          const model = ready ? (await options.complete({ messages: [], signal: new AbortController().signal })).content : null;
           const search = await capability({ input: { query: 'synthetic query' } });
           let status;
           await routes['/api/alphalab/search/test']({ headers: {}, body: { provider: 'off' } }, {
@@ -167,7 +172,7 @@ test('the actual Agent entry point keeps JSON startup, readiness and shutdown wi
   const script = `
     import { registerHooks } from 'node:module';
     const core = ${JSON.stringify('data:text/javascript,' + encodeURIComponent(core))};
-    const workspace = 'data:text/javascript,export const researchCanvas = async () => ({})';
+    const workspace = 'data:text/javascript,export const researchCanvas = async () => ({ nodes: [] })';
     registerHooks({ resolve(specifier, context, next) {
       if (specifier.endsWith('/build/conexus/apps/local-host/src/index.mjs')) return { url: core, shortCircuit: true };
       if (specifier === './research-canvas.mjs') return { url: workspace, shortCircuit: true };

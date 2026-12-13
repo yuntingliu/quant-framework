@@ -1,3 +1,5 @@
+import { researchCompletion } from './research-completion.mjs'
+import { researchAuthorization, installResearchAuthorization } from './research-authorization.mjs'
 import { researchCanvas } from './research-canvas.mjs'
 import { createJsonAgentConfiguration } from './configuration-runtime.mjs'
 import { createCoordinatedAgentConfiguration, validateBackendContract, ConfigurationBackendError } from './configuration-backend.mjs'
@@ -50,10 +52,12 @@ async function serve() {
   })
   const workspace = await researchCanvas(resolve(sourceRoot, 'integrations/conexus/alphalab-research-agent'), { model, slug })
   const release = compileHarnessWorkspace({ workspace, harnessNodeId: 'alphalab-research-harness-v1' })
+  const authorization = researchAuthorization(runtime.adapter, workspace.nodes.filter(node => node.type === 'tool').map(node => node.data))
   const token = process.env.CONEXUS_LOCAL_TOKEN
-  const host = await createLocalHost({ projectRoot, release, slug, token, model, runtimeAdapter: runtime.adapter,
-    complete: configuration.complete,
+  const host = await createLocalHost({ projectRoot, release, slug, token, model, runtimeAdapter: authorization.adapter,
+    complete: researchCompletion(configuration.complete),
   })
+  installResearchAuthorization(host, authorization)
   host.app.post('/api/alphalab/search/test', async (request, reply) => {
     const expected = Buffer.from(`Bearer ${token}`)
     const received = Buffer.from(request.headers.authorization || '')

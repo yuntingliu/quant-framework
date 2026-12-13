@@ -176,7 +176,7 @@ production does, while eight concurrent reads race 30 Python publications. It
 does not bypass leases or launch a separate heavy Python authority owner for
 each read; isolated owner startup remains subject to its bounded deadline.
 
-### Verification record and remaining release blocker
+### Historical hosted verification
 
 The [combined hosted matrix](https://github.com/KE2702/quant-framework/actions/runs/43174461137)
 tested source `99cdb9d0cc12095786f662d67a04f0e49f27ff3d`. Ubuntu x64 passed
@@ -212,3 +212,18 @@ two kinds of evidence do not certify an end-to-end real-bundle SQLite cutover.
 Native Electron `file:` transfer authorization, real macOS deployment and physical
 power-loss certification remain outside the demonstrated coverage. This record
 was appended after the verified implementation, without changing tested code.
+
+The later [corrected matrix](https://github.com/KE2702/quant-framework/actions/runs/43190444897)
+passed 1,752 Windows x64 Python cases with three documented skips and 348
+Node cases. Ubuntu passed 375 focused Python and 46 Node cases. The
+[final UI run](https://github.com/KE2702/quant-framework/actions/runs/43193672955)
+passed 49 interactive tests on each platform. These are historical snapshots.
+Check the source tree and current dependency audits when qualifying a release.
+
+The local Agent test file `tests/api/test_committed_configuration_local_agent.py`
+exercises the built core with a disposable committed store, real API and
+launcher processes, and synthetic providers. It distinguishes the model,
+search, report and transfer workflow from the RQData worker connection case.
+Record both outcomes separately when reproducing. The managed SQLite test
+does not validate live provider connectivity, packaged Electron, macOS
+deployment, or physical power-loss guarantees.

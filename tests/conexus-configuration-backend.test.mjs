@@ -196,7 +196,7 @@ test('production JSON entry advertises the exact Python decision using substitut
       if (specifier.endsWith('/build/conexus/apps/local-host/src/index.mjs')) return {
         url: ${JSON.stringify('data:text/javascript,' + encodeURIComponent(core))}, shortCircuit: true };
       if (specifier === './research-canvas.mjs') return {
-        url: 'data:text/javascript,export const researchCanvas = async () => ({})', shortCircuit: true };
+        url: 'data:text/javascript,export const researchCanvas = async () => ({ nodes: [] })', shortCircuit: true };
       return next(specifier, context);
     } });
     await import(${JSON.stringify(new URL('../integrations/conexus/local-host.mjs', import.meta.url).href)});

@@ -1,10 +1,12 @@
-/** Explicit inactive managed composition. Never imported by normal startup. */
+/** Owned Agent process for explicit SQLite composition and committed installations. */
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readAgentHandoff, installAgentAuthentication } from './configuration-agent-auth.mjs'
 import { createCoordinatedAgentConfiguration } from './configuration-backend.mjs'
 import { openConfigurationAuthority, readAuthorityRecord } from './configuration-authority.mjs'
 import { researchCanvas } from './research-canvas.mjs'
+import { researchCompletion } from './research-completion.mjs'
+import { installResearchAuthorization, researchAuthorization } from './research-authorization.mjs'
 
 let configuration, runtime, host, authentication, authority, closing
 let retired
@@ -36,9 +38,11 @@ try {
       capabilities: { 'web.search': configuration.webSearch } })
     const workspace = await researchCanvas(resolve(sourceRoot, 'integrations/conexus/alphalab-research-agent'), { model, slug })
     const release = core.compileHarnessWorkspace({ workspace, harnessNodeId: 'alphalab-research-harness-v1' })
+    const authorization = researchAuthorization(runtime.adapter, workspace.nodes.filter(node => node.type === 'tool').map(node => node.data))
     host = await core.createLocalHost({ projectRoot, release, slug, token: handoff.token, model,
-      runtimeAdapter: runtime.adapter, complete: configuration.complete })
+      runtimeAdapter: authorization.adapter, complete: researchCompletion(configuration.complete) })
     authentication = installAgentAuthentication(host.app, handoff, configuration, slug)
+    installResearchAuthorization(host, authorization, { readApprovalRun: authentication.readApprovalRun })
     // Managed readiness hooks begin. Authentication runs before private reads.
     const configuredNow = async () => {
       try { return await configuration.modelConfigured() === true }

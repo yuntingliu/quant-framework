@@ -1,6 +1,7 @@
 /** Private stdin launch agreement; neither health nor public identity is proof.
  * Used only by the explicit managed host, never by production local-host.mjs.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { inspect } from 'node:util'
 import { validateBackendContract, ConfigurationBackendError } from './configuration-backend.mjs'
@@ -114,6 +115,9 @@ export function installAgentAuthentication(app, handoff, configuration, slug) {
   if (JSON.stringify(configuration.identity) !== JSON.stringify({ backend: handoff.contract.backend,
     decision_id: handoff.contract.decision_id, installation_id: handoff.contract.installation_id })) throw new ConfigurationBackendError()
   const equal = (a, b) => a.length === b.length && timingSafeEqual(a, b)
+  const approvalRoute = '/api/public/runs/:id/interactions/:interaction/answer'
+  const authenticatedAnswers = new WeakSet()
+  const approvalRead = new AsyncLocalStorage()
   // A monotonic high-water mark is constant-size replay state. Only an
   // authenticated request can advance it; no unauthenticated allocation.
   let lastSequence = 0, closed = false, sessions = new WeakMap()
@@ -121,6 +125,14 @@ export function installAgentAuthentication(app, handoff, configuration, slug) {
     const route = request.routeOptions?.url || request.raw?.url || ''
     const health = route === '/health'
     if (!health && !route.startsWith('/api/public/')) return
+    // The approval hook checks the original Run bearer with the core's GET
+    // handler. Admit only that one in-process read after an owned answer.
+    const read = approvalRead.getStore()
+    if (!closed && read && !read.used && request.method === 'GET'
+      && route === '/api/public/runs/:id' && request.raw.url === read.url) {
+      read.used = true
+      return
+    }
     const socket = request.raw?.socket, sequence = sessions.get(socket)
     if (closed || !socket || socket.destroyed || sequence === undefined
       || request.headers['x-alphalab-proof-sequence'] !== String(sequence)) {
@@ -130,6 +142,7 @@ export function installAgentAuthentication(app, handoff, configuration, slug) {
     if (health && ((request.method ?? request.raw?.method) !== 'GET' || request.raw?.url !== '/health')) {
       return reply.code(401).send({ error: 'Authentication required.' })
     }
+    if (request.method === 'POST' && route === approvalRoute) authenticatedAnswers.add(request)
   })
   app.addContentTypeParser(AGENT_CONTENT_TYPE, { parseAs: 'buffer', bodyLimit: LIMIT }, (_request, raw, done) => {
     try { done(null, parseAgentMessage(raw)) } catch {
@@ -172,5 +185,15 @@ export function installAgentAuthentication(app, handoff, configuration, slug) {
       })
     } catch { return reply.code(503).send({ error: 'Search test unavailable.' }) }
   })
-  return Object.freeze({ close() { closed = true; sessions = new WeakMap() } })
+  return Object.freeze({
+    async readApprovalRun(request) {
+      if (closed || !authenticatedAnswers.delete(request)) throw new ConfigurationBackendError()
+      const url = `/api/public/runs/${encodeURIComponent(request.params.id)}`
+      // Fastify dispatches its lazy injection when the thenable is awaited.
+      // Await inside the context so only that dispatch sees the grant.
+      return approvalRead.run({ url, used: false }, async () => await app.inject({ method: 'GET', url,
+        headers: { authorization: request.headers.authorization ?? '' } }))
+    },
+    close() { closed = true; sessions = new WeakMap() },
+  })
 }
