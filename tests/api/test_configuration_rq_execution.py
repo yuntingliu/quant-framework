@@ -8,10 +8,12 @@ import json
 import multiprocessing
 import os
 import pickle
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -52,7 +54,9 @@ class IsolatedSDK:
         if self.directory:
             directory = Path(self.directory)
             directory.mkdir(exist_ok=True)
-            (directory / (str(os.getpid()) + ".json")).write_text(
+            marker = directory / (str(os.getpid()) + ".json")
+            pending = marker.with_suffix(".tmp")
+            pending.write_text(
                 json.dumps(
                     {
                         "pid": os.getpid(),
@@ -62,6 +66,7 @@ class IsolatedSDK:
                     }
                 )
             )
+            pending.replace(marker)
         if self.crash:
             os._exit(27)  # Only a process created by this test's execution binding.
         if self.fail:
@@ -237,6 +242,28 @@ def wait_marker(directory):
             return json.loads(markers[0].read_text())
         time.sleep(0.03)
     raise AssertionError("Test-owned SDK did not initialize")
+
+
+@pytest.fixture
+def execution_deadline(monkeypatch):
+    from alphalab.dataio import configuration_execution
+    from apps.api.services import configuration_data_service
+
+    expired = threading.Event()
+    outcomes = []
+    execute = configuration_data_service.execute_captured_rq
+
+    def observe(*args, **kwargs):
+        result = execute(*args, **kwargs)
+        outcomes.append(result.get("reason"))
+        return result
+
+    # Advance only the parent's deadline clock, after the SDK confirms that
+    # the child is executing. Spawn/import cost must not decide this test.
+    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + (3601 if expired.is_set() else 0))
+    monkeypatch.setattr(configuration_execution, "time", clock)
+    monkeypatch.setattr(configuration_data_service, "execute_captured_rq", observe)
+    return expired, outcomes
 
 
 def assert_private(value):
@@ -459,7 +486,7 @@ def recipe(context):
 
 @pytest.mark.parametrize("failure", ["sdk-error", "crash", "timeout", "cancel"])
 def test_worker_failures_cancel_and_timeout_are_sanitized_and_cleaned(
-    configured, tmp_path, failure, caplog, capfd
+    configured, tmp_path, failure, caplog, capfd, execution_deadline
 ):
     _, _, owner, _ = configured
     directory = tmp_path / "failure-marker"
@@ -470,16 +497,19 @@ def test_worker_failures_cancel_and_timeout_are_sanitized_and_cleaned(
         crash=failure == "crash",
         hold=failure in {"timeout", "cancel"},
     )
-    with ConfigurationDataServices(
-        owner, sdk_factory=factory, timeout_seconds=6 if failure == "timeout" else 15
-    ) as data:
+    expired, outcomes = execution_deadline
+    with ConfigurationDataServices(owner, sdk_factory=factory) as data:
         queued = data.manager.submit(request())
         if failure in {"cancel", "timeout"}:
             wait_marker(directory)
         if failure == "cancel":
             data.manager.cancel(queued["id"])
+        if failure == "timeout":
+            expired.set()
         result = wait_job(data, queued["id"])
         assert result["status"] == ("cancelled" if failure == "cancel" else "failed")
+        if failure in {"cancel", "timeout"}:
+            assert outcomes == ["cancelled" if failure == "cancel" else "timeout"]
         assert_private(result)
         assert_private(caplog.text)
         output = capfd.readouterr()
@@ -582,20 +612,25 @@ def test_missing_or_stale_owner_is_rejected_and_normal_json_factory_does_not_mou
 
 
 @pytest.mark.parametrize("operation", ["cancel", "timeout"])
-def test_recipe_cancellation_and_timeout_clean_owned_processes(configured, tmp_path, operation):
+def test_recipe_cancellation_and_timeout_clean_owned_processes(
+    configured, tmp_path, operation, execution_deadline
+):
     _, _, owner, _ = configured
     directory = tmp_path / "recipe-control"
+    expired, outcomes = execution_deadline
     with ConfigurationDataServices(
         owner,
         sdk_factory=partial(IsolatedSDK, str(directory), hold=True),
-        timeout_seconds=6 if operation == "timeout" else 15,
     ) as data:
         queued = data.manager.submit_recipe(RECIPE, project_id="test")
         wait_marker(directory)
         if operation == "cancel":
             data.manager.cancel(queued["id"])
+        else:
+            expired.set()
         result = wait_job(data, queued["id"])
         assert result["status"] == ("cancelled" if operation == "cancel" else "failed")
+        assert outcomes[-1] == ("cancelled" if operation == "cancel" else "timeout")
         assert_private(result)
 
 
@@ -644,6 +679,50 @@ def test_explicit_environment_intent_uses_only_authorized_snapshot(configured, t
     with ConfigurationDataServices(owner, sdk_factory=IsolatedSDK) as empty:
         with pytest.raises(ConfigurationStoreError):
             empty.connection_test()
+
+
+def test_connection_receives_reply_when_worker_exits_just_after_poll(configured, monkeypatch):
+    from multiprocessing.connection import _ConnectionBase
+    from multiprocessing.context import SpawnProcess
+
+    _, _, owner, _ = configured
+    start, poll, recv = SpawnProcess.start, _ConnectionBase.poll, _ConnectionBase.recv_bytes
+    workers = []
+    replies = set()
+    raced = False
+
+    def start_worker(process):
+        start(process)
+        if process.name == "alphalab-captured-rq":
+            workers.append(process)
+
+    def observe_ready(pipe, *args, **kwargs):
+        value = recv(pipe, *args, **kwargs)
+        if value == b"ready":
+            replies.add(pipe)
+        return value
+
+    def poll_at_exit(pipe, timeout=0.0):
+        nonlocal raced
+        ready = poll(pipe, timeout)
+        if ready and pipe in replies and not raced:
+            assert len(workers) == 1
+            worker = workers[0]
+            worker.join(timeout=5)
+            assert worker.exitcode == 0
+            # Simulate the prior wait expiring just before the result arrives.
+            # The next poll can still read the real spawned child's response.
+            raced = True
+            return False
+        return ready
+
+    monkeypatch.setattr(SpawnProcess, "start", start_worker)
+    monkeypatch.setattr(_ConnectionBase, "recv_bytes", observe_ready)
+    monkeypatch.setattr(_ConnectionBase, "poll", poll_at_exit)
+    with ConfigurationDataServices(owner, sdk_factory=IsolatedSDK) as data:
+        response = data.connection_test()
+        assert raced and response["connected"] is True
+        assert_private(response)
 
 
 def test_recipe_api_uses_same_authority_and_keeps_plan_non_mutating(configured):

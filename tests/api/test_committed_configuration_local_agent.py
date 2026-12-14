@@ -38,9 +38,10 @@ TRANSFER = {
 }
 
 # Keep the production launcher and API lifespan. The harness wires a fake SDK
-# and a bounded stdin stop signal into the real Uvicorn Server.
+# and a test-owned stop file into the real Uvicorn Server. A blocked buffered
+# stdin reader in this Windows harness can stall Python's spawned worker.
 LAUNCH = """
-import os, sys, threading
+import os, sys, threading, time
 from pathlib import Path
 import uvicorn
 from alphalab.local_agent import serve_with_local_agent
@@ -52,9 +53,18 @@ class TestServer(uvicorn.Server):
             "sdk_factory": ActivationSDK, "timeout_seconds": 30,
         }
         def watch():
-            if sys.stdin.buffer.read(1) == b"x":
-                os._exit(23)
-            self.should_exit = True
+            stop = Path(__file__).with_name("verification-stop")
+            while not self.should_exit:
+                try:
+                    command = stop.read_bytes()
+                except FileNotFoundError:
+                    command = b""
+                if command == b"x":
+                    os._exit(23)
+                if command == b"g":
+                    self.should_exit = True
+                    return
+                time.sleep(0.05)
         threading.Thread(target=watch, daemon=True).start()
         return super().run(*args, **kwargs)
 
@@ -239,12 +249,14 @@ globalThis.fetch = (input, options) => {
     ).strip()
     launcher = root / "verification-launcher.py"
     launcher.write_text(LAUNCH, encoding="utf-8")
+    stop = root / "verification-stop"
+    stop.unlink(missing_ok=True)
     with (root / "verification-api.log").open("a", encoding="utf-8") as log:
         child = subprocess.Popen(
             [sys.executable, "-B", str(launcher), str(port)],
             cwd=ROOT,
             env=env,
-            stdin=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
         )
@@ -268,18 +280,14 @@ globalThis.fetch = (input, options) => {
                 health = public(client.get("/api/health", timeout=15))
                 assert health["configuration"]["backend"] == "sqlite"
                 yield client
-            if crash:
-                child.stdin.write(b"x")
-                child.stdin.flush()
-            child.stdin.close()
+            stop.write_bytes(b"x" if crash else b"g")
             assert child.wait(timeout=35) == (23 if crash else 0)
         finally:
-            if not child.stdin.closed:
-                child.stdin.close()
             if child.poll() is None:
                 try:
+                    stop.write_bytes(b"g")
                     child.wait(timeout=30)
-                except subprocess.TimeoutExpired:
+                except (OSError, subprocess.TimeoutExpired):
                     child.kill()
                     child.wait(timeout=10)
 

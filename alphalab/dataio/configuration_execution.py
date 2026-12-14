@@ -531,7 +531,9 @@ def execute_captured_rq(
                         if cancelled is not None and cancelled():
                             return {"ok": False, "reason": "cancelled"}
                         return value
-                elif not process.is_alive():
+                # The child can send its last message and exit after the timed
+                # poll expires. Check for pending bytes again before failing.
+                elif not process.is_alive() and not parent.poll():
                     return {"ok": False, "reason": "worker_failed"}
             return {"ok": False, "reason": "timeout"}
         finally:
