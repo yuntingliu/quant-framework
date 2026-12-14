@@ -61,9 +61,11 @@ export default defineConfig({
   base: './',
   plugins: [react(), ...electronPlugins],
   resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
-    },
+    alias: [
+      { find: '@', replacement: path.resolve(__dirname, './src') },
+      // Monaco imports an embedded sanitizer that npm overrides cannot update.
+      { find: /^\.\/dompurify\/dompurify\.js$/, replacement: 'dompurify' },
+    ],
   },
   server: {
     host: '127.0.0.1',
