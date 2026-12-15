@@ -4,13 +4,22 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from alphalab.dataio import DataLoadError
-from alphalab.strategy.experiments import ExperimentSpec
+from alphalab.strategy.experiments import ExperimentSpec, RollingCalendar
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from alphalab.strategy.source import StrategySourceError
 from apps.api.services import experiment_service
 
 router = APIRouter(prefix="/api/experiments", tags=["experiments"])
+
+
+@router.post("/walk-forward-plan")
+def plan_walk_forward(calendar: RollingCalendar) -> dict:
+    """Preview explicit windows and the trial budget before freezing the protocol."""
+    try:
+        return calendar.plan()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/{experiment_id}/cancel", status_code=202)
@@ -108,6 +117,21 @@ def walk_forward_results(experiment_id: str) -> dict:
         if record is None:
             raise HTTPException(status_code=404, detail="experiment not found")
         return experiment_service.walk_forward_results(record, repository.path)
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        repository.close()
+
+
+@router.get("/{experiment_id}/walk-forward-comparison")
+def compare_walk_forward(experiment_id: str, fixed_id: str) -> dict:
+    repository = StrategyRepository()
+    try:
+        rolling = repository.get_experiment(experiment_id)
+        fixed = repository.get_experiment(fixed_id)
+        if rolling is None or fixed is None:
+            raise HTTPException(status_code=404, detail="experiment not found")
+        return experiment_service.compare_walk_forward(rolling, fixed, repository)
     except DataLoadError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
