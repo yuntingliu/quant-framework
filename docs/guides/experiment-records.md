@@ -242,6 +242,111 @@ Strategies and validation still execute trusted local Python. These checks do
 not certify arbitrary user features, external data access or intraday publication
 timing. The experiment continues to report `out_of_sample_verified=false`.
 
+## Compare rolling selection with a fixed rule
+
+Run `python examples/rolling_comparison.py` from the repository root with the
+app extra installed. The example writes prices, frozen inputs, the experiment
+database, `inputs.json`, `comparison.json` and a self-contained
+`comparison.html` report to a new directory under `outputs/`.
+It uses the normal job manager and backtest engine. The example needs no
+provider account. Use `--help` to change the calendar within 2024.
+
+The example records both protocols before starting either one. It uses a
+single synthetic stock. A close above the trailing moving average targets
+95% exposure at the next open, otherwise the target is cash. Both arms use
+the same commission (0.025%) and slippage (0.020%) on traded value.
+
+| Training | Validation | Held-out test |
+| --- | --- | --- |
+| January–February | March | April |
+| February–March | April | May |
+| March–April | May | June |
+
+Both eligible candidates (10 and 20 trading days) advance from training.
+The higher validation total return determines the next month's window.
+The control always uses 20 days. Each test begins with cash and can use
+earlier prices to warm up its signal. Results measure independent test
+windows. The comparison omits position transitions between windows.
+Synthetic returns illustrate the procedure and carry no market evidence.
+
+### Use the bundled historical sample
+
+From a checkout containing `data/manifest.json` and `data/market/bars.parquet`, run
+
+```bash
+python examples/rolling_comparison.py --market sample --windows 5 10 20 --train-top-k 2 --fixed-window 20 --end 2024-12-31
+```
+
+This uses the first three stocks in the sample manifest (600519.SH,
+002594.SZ and 000858.SZ). At each close the strategy selects stocks trading
+above their trailing average and targets equal weights capped at 95% per stock.
+Training ranks the three windows over two months. Up to two advance to one
+month of validation. The winner trades the next test month. Ties use the
+original candidate order. The nine April–December tests reserve 54 rolling
+and 27 control trials, including both selection stages.
+
+The example uses adjusted prices as execution proxies, estimates daily
+price bands at ±10% of the previous adjusted close and assumes no suspensions
+or special treatment. These assumptions and the small, fixed universe limit
+interpretation. Historical results cannot establish future performance.
+
+Open `comparison.html` locally to inspect daily wealth, drawdowns, selection
+scores and the effect of omitting one test period. The export button saves
+the test table as CSV. To rebuild the reports without executing strategies,
+substitute the actual output directory below.
+
+```bash
+python examples/rolling_comparison.py --report-only outputs/rolling-RUN_ID
+```
+
+### Plan windows
+
+Send this JSON to `POST /api/experiments/walk-forward-plan` to preview the
+dates and budget without creating a run.
+
+```json
+{
+  "start": "2024-01-01", "end": "2024-06-30",
+  "training_months": 2, "validation_months": 1,
+  "test_months": 1, "step_months": 1,
+  "candidate_count": 2, "train_top_k": 2
+}
+```
+
+Start on the first day of a month. Only complete months up to the inclusive
+end date enter the plan. The step must be at least the test length. Plans
+require two or more folds and at most 1,000 trials. Copy the returned
+`walk_forward` and `max_trials` into the experiment creation request. For the
+fixed run, set both counts to 1 and supply one preselected candidate from
+the same grid. The default pair reserves 15 and 9 trials respectively.
+
+### Read the paired result
+
+After completing both experiments, request
+`GET /api/experiments/{rolling_id}/walk-forward-comparison?fixed_id={fixed_id}`.
+The response includes the candidate mapping, validation scores, selected
+parameters, held-out result IDs, fold returns, win count and compounded
+returns. Multiply the rolling minus fixed difference by 100 for percentage
+points. Compounding uses only the observed held-out days.
+
+`daily` stores paired returns, wealth from one initial unit and drawdowns
+relative to the running peak including initial capital. `risk` includes
+maximum drawdown, its first trough date and daily sample volatility.
+Activity counts days with nonzero traded weight and sums gross traded
+weights across trades. A missing ledger yields null. `leave_one_out`
+compounds both arms again without each test period, keeping the original
+selections. `best_relative_fold` maximizes the rolling minus fixed return.
+The 95% interval concerns the mean daily paired difference. It uses 2,000
+fixed-seed circular moving-block resamples of the concatenated observations
+and returns null bounds below 30 days. Treat it as descriptive, especially
+when gaps or independent resets separate folds.
+
+HTTP 409 identifies incomparable inputs or insufficient evidence. Both runs
+must agree on the project, base strategy, validation code, environment, settings,
+snapshot, recipe, windows and observed test dates. Execution defaults must
+match across candidates. Arbitrary strategy code can still change behavior
+at runtime. Inspect the recorded trials before interpreting a comparison.
+
 ## Replay a frozen experiment
 
 Call `POST /api/experiments/{id}/replay` with an empty body after a snapshot-backed
