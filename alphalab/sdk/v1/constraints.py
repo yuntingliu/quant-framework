@@ -950,7 +950,8 @@ def constraint_data_from_frames(
 
     Classifications are the ``daily_factors`` fields named ``<source>:<level>``,
     whose values are numeric group codes; each symbol takes its latest code on
-    or before ``as_of``.  Benchmarks are the ``index_components`` indexes that
+    or before ``as_of``, and two rows for one symbol on that date raise
+    ``CONSTRAINT_DATA_DUPLICATE``.  Benchmarks are the ``index_components`` indexes that
     carry a ``weight`` column; each uses its latest weighted snapshot on or
     before ``as_of``.
 
@@ -974,6 +975,17 @@ def constraint_data_from_frames(
                 ["date", "symbol"], kind="mergesort"
             )
             latest = rows.drop_duplicates("symbol", keep="last")
+            # Two rows for one symbol on its latest date would let row order
+            # pick the group, so the snapshot is rejected instead.
+            current = rows.merge(latest[["symbol", "date"]], on=["symbol", "date"])
+            repeated = sorted(current.loc[current["symbol"].duplicated(), "symbol"].astype(str))
+            if repeated:
+                raise PortfolioConstraintError(
+                    "CONSTRAINT_DATA_DUPLICATE",
+                    f"classification {classification} lists {repeated[0]} more than once on "
+                    f"{latest.loc[latest['symbol'].eq(repeated[0]), 'date'].iloc[0].date().isoformat()}",
+                    subject=repeated[0],
+                )
             classifications[classification] = ClassificationSnapshot(
                 classification=classification,
                 effective_date=latest["date"].max(),

@@ -916,3 +916,41 @@ def test_frames_date_each_classification_code_by_symbol() -> None:
     assert snapshot.effective_date == dt.date(2024, 2, 29)
     assert snapshot.date_of("AAA.SZ") == dt.date(2024, 1, 31)
     assert snapshot.date_of("BBB.SZ") == dt.date(2024, 2, 29)
+
+
+@pytest.mark.parametrize("codes", [[1.0, 2.0], [2.0, 1.0]])
+def test_frames_reject_two_codes_for_one_symbol_on_its_latest_date(codes) -> None:
+    # Review case: with AAA and BBB at 40% each and group 1 capped at 60%,
+    # the last of AAA's two codes decided whether group 1 held 40% or 80%.
+    from alphalab.sdk.v1.constraints import PortfolioConstraintError, constraint_data_from_frames
+
+    factors = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2025-01-07"] * 3),
+            "symbol": ["BBB.SZ", "AAA.SZ", "AAA.SZ"],
+            "field": ["citics_2019:1"] * 3,
+            "value": [1.0, *codes],
+        }
+    )
+    with pytest.raises(PortfolioConstraintError) as excinfo:
+        constraint_data_from_frames("2025-01-07", daily_factors=factors)
+    assert excinfo.value.code == "CONSTRAINT_DATA_DUPLICATE"
+    assert excinfo.value.subject == "AAA.SZ"
+
+
+def test_frames_let_a_newer_code_supersede_older_duplicates() -> None:
+    # Duplicates on an earlier date do not matter once a newer code exists.
+    from alphalab.sdk.v1.constraints import constraint_data_from_frames
+
+    factors = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2025-01-06", "2025-01-06", "2025-01-07", "2025-01-07"]),
+            "symbol": ["AAA.SZ", "AAA.SZ", "AAA.SZ", "BBB.SZ"],
+            "field": ["citics_2019:1"] * 4,
+            "value": [1.0, 2.0, 2.0, 1.0],
+        }
+    )
+    snapshot = constraint_data_from_frames("2025-01-07", daily_factors=factors).classifications[
+        "citics_2019:1"
+    ]
+    assert snapshot.groups == {"AAA.SZ": "2", "BBB.SZ": "1"}
