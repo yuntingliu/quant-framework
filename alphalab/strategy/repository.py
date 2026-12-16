@@ -885,6 +885,9 @@ class StrategyRepository(ProjectStrategies):
                         "date": dates[-1],
                         "index_symbol": index_symbol,
                         "symbol": symbol,
+                        # Weighted like synced index snapshots, so strategies with
+                        # benchmark-deviation constraints can be probed.
+                        "weight": 1.0 / 3.0,
                     }
                     for index_symbol in index_component_ids
                     for symbol in ("TEST_A", "TEST_B", "511260")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -17,6 +18,7 @@ import pandas as pd
 
 from alphalab.dataio import DataLoadError, MissingDataError
 from alphalab.dataio.runtime import RuntimeStore
+from alphalab.sdk.v1.constraints import PortfolioConstraintError
 from alphalab.store import ResultStore
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from apps.api.services import strategy_service, validation_service
@@ -48,7 +50,25 @@ def _is_dataset_busy(error: Exception) -> bool:
     return "dataset is locked" in summary or "dataset is already being written" in summary
 
 
+def _error_details(error: Exception) -> dict:
+    """Structured, bounded failure details (constraint violations, optimizer errors)."""
+
+    details = getattr(error, "details", None)
+    if details is None and isinstance(error, PortfolioConstraintError):
+        details = error.to_dict()
+    if not isinstance(details, dict):
+        return {}
+    value = {**details, "as_of": getattr(error, "as_of", None) or details.get("as_of")}
+    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+    if len(encoded.encode("utf-8")) > 64_000:
+        return {key: value.get(key) for key in ("code", "message", "stage", "as_of")}
+    return json.loads(encoded)
+
+
 def _error_code(error: Exception) -> str:
+    details = _error_details(error)
+    if details.get("code"):
+        return str(details["code"])
     if isinstance(error, MissingDataError):
         return "INSUFFICIENT_MARKET_STATE"
     if isinstance(error, DataLoadError):
@@ -121,6 +141,9 @@ def _public_job(job: dict) -> dict:
         "limit_down_rejection_count": int(result.get("limit_down_rejection_count") or 0),
         "capacity_rejection_count": int(result.get("capacity_rejection_count") or 0),
         "cash_rejection_count": int(result.get("cash_rejection_count") or 0),
+        "portfolio_constraint_rejection_count": int(
+            result.get("portfolio_constraint_rejection_count") or 0
+        ),
         "job_id": job.get("id"),
         "id": job.get("id"),
         "result_id": job.get("result_id") if status == "succeeded" else None,
@@ -298,7 +321,7 @@ class BacktestJobManager:
                     error=summary,
                     error_code=code,
                     error_summary=summary,
-                    error_details={},
+                    error_details=_error_details(exc),
                     log_reference=log_reference,
                 )
             return

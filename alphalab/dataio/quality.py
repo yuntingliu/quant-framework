@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -11,6 +12,13 @@ import pandas as pd
 
 from alphalab.dataio.catalog import DATASETS
 from alphalab.dataio.runtime import RuntimeStore
+
+# Daily-factor fields named "<source>:<level>" are dated classification
+# snapshots (portfolio-constraint contract section 14.4), synced at snapshot
+# dates rather than every session.  Mirrors the identifier pattern in
+# alphalab/sdk/v1/constraints.py; a test keeps the two in step.
+CLASSIFICATION_FIELD_PATTERN = re.compile(r"^[a-z][a-z0-9_]*:[1-9]$")
+INDEX_WEIGHT_SUM_TOLERANCE = 1e-3
 
 
 @dataclass(frozen=True)
@@ -316,6 +324,47 @@ def _validate_market_state(
     return issues, metrics
 
 
+def _index_weight_issues(frame: pd.DataFrame) -> list[QualityIssue]:
+    """Check weighted index snapshots: fractions that sum to one, for every member."""
+
+    weights = pd.to_numeric(frame["weight"], errors="coerce")
+    weighted_keys = frame.loc[weights.notna(), ["date", "index_symbol"]].drop_duplicates()
+    if weighted_keys.empty:
+        return []
+    issues: list[QualityIssue] = []
+    invalid = weights.notna() & (~np.isfinite(weights) | weights.lt(0))
+    if invalid.any():
+        issues.append(
+            QualityIssue(
+                "invalid_index_weights",
+                f"{int(invalid.sum())} index weights are negative or non-finite",
+            )
+        )
+    snapshots = frame.assign(weight=weights).merge(weighted_keys, on=["date", "index_symbol"])
+    unweighted = snapshots.loc[snapshots["weight"].isna()]
+    if not unweighted.empty:
+        issues.append(
+            QualityIssue(
+                "missing_index_weights",
+                f"{len(unweighted)} members of weighted index snapshots have no weight",
+            )
+        )
+    totals = snapshots.groupby(["index_symbol", "date"])["weight"].sum(min_count=1)
+    outside = totals.loc[(totals - 1.0).abs() > INDEX_WEIGHT_SUM_TOLERANCE]
+    if not outside.empty:
+        examples = ", ".join(
+            f"{index}@{pd.Timestamp(date):%Y-%m-%d}={total:.4f}"
+            for (index, date), total in outside.head(5).items()
+        )
+        issues.append(
+            QualityIssue(
+                "index_weight_sum",
+                f"Index weights must sum to 1 +/- {INDEX_WEIGHT_SUM_TOLERANCE:g}: {examples}",
+            )
+        )
+    return issues
+
+
 def _validate_daily_factors(
     store: RuntimeStore,
     *,
@@ -378,7 +427,11 @@ def _validate_daily_factors(
         field: float(len(values & required_keys) / len(required_keys)) if required_keys else 0.0
         for field, values in sorted(field_keys.items())
     }
-    incomplete = {field: value for field, value in coverage.items() if value < 1.0}
+    incomplete = {
+        field: value
+        for field, value in coverage.items()
+        if value < 1.0 and not CLASSIFICATION_FIELD_PATTERN.match(field)
+    }
     if fail_on_gap and incomplete:
         details = ", ".join(f"{field}={value:.2%}" for field, value in incomplete.items())
         issues.append(
@@ -517,6 +570,8 @@ def _validate_compact(
                             + ", ".join(sorted(stale)),
                         )
                     )
+            if "weight" in frame:
+                issues.extend(_index_weight_issues(dated))
     elif dataset.startswith("rq.financials."):
         required = {"quarter", "symbol", "info_date", "if_adjusted"}
         missing_financials = sorted(required - set(frame))

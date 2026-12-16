@@ -104,6 +104,7 @@ const CONTEXT_METHODS = [
   ["fundamental", "fundamental(field, *, symbols=None)", "读取点时可用的基本面字段"],
   ["daily_factor", "daily_factor(field, *, symbols=None)", "读取截至当前时点的日频 RQ 因子"],
   ["index_components", "index_components(index_symbol)", "读取截至当前时点的历史指数成分"],
+  ["constraint_data", "constraint_data()", "读取截至当前时点的组合约束资料（行业分类、指数权重）；仅在 @portfolio 中可用"],
   ["factor", "factor(factor_id, **parameters)", "调用项目内已注册因子"],
   ["combine_factors", "combine_factors(weights, *, normalization='rank', parameters=None)", "标准化并合成多个因子"],
   ["instruments", "instruments(*, asset_type=None)", "读取当前可用证券主数据"],

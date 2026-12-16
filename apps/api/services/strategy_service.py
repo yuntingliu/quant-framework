@@ -36,6 +36,10 @@ from alphalab.strategy.factor_templates import (
     instantiate_factor_template,
     list_factor_templates,
 )
+from alphalab.strategy.portfolio_constraints import (
+    constraint_requirements,
+    project_constraint_set,
+)
 from alphalab.strategy.repository import (
     DEFAULT_PROJECT_ID,
     StrategyRepository,
@@ -804,7 +808,10 @@ def run_project_backtest(
         if package is None:
             raise KeyError(f"{project_id}@{revision}")
         pinned_revision = int(package["revision"])
-        runtime_datasets = _runtime_datasets_for_backtest(package)
+        runtime_datasets = _runtime_datasets_for_backtest(
+            package,
+            settings if settings is not None else selected_project.get("settings"),
+        )
         engine = _engine(profile)
         with ExitStack() as data_locks:
             if profile == "runtime":
@@ -1007,14 +1014,21 @@ def _compact_run_diagnostics(diagnostics: Mapping[str, Any]) -> dict[str, Any]:
             "execution_data_fill",
             "execution_summary",
             "execution_fidelity",
+            "portfolio_constraints",
             "signal_evidence",
         )
         if key in diagnostics
     } | {"delisting_settlement_count": len(diagnostics.get("delisting_settlements") or ())}
 
 
-def _runtime_datasets_for_backtest(package: Mapping[str, Any]) -> tuple[str, ...]:
-    requirements = package.get("data_requirements") or {}
+def _runtime_datasets_for_backtest(
+    package: Mapping[str, Any],
+    settings: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    requirements = dict(package.get("data_requirements") or {})
+    # Project-layer portfolio constraints load data the strategy may not declare.
+    for key, values in constraint_requirements([project_constraint_set(settings)]).items():
+        requirements[key] = [*(requirements.get(key) or ()), *values]
     datasets = {
         "rq.instruments",
         "rq.bars",
