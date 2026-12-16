@@ -219,7 +219,11 @@ options resolve the linear conflict only; a solver failure with a risk budget
 names it as the suspect. One risk-budget conflict is exact and found before
 solving: when a budget's subjects cover every candidate and
 `subjects x upper < 1`, it cannot hold, because contributions sum to 1, and
-the optimizer suggests raising the upper to at least `1/n`.
+the optimizer suggests raising the upper to at least `1/n`. Another is the
+gross capacity: when `n x max_weight < target_gross`, the two options (raise
+the cap, lower the gross) both force equal weights, so each is marked
+sufficient only if that equal-weight portfolio passes the turnover limit and
+the active rules.
 
 ## What a Run records
 

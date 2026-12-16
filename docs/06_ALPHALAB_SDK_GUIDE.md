@@ -288,7 +288,7 @@ def constrained(context, signal, state):
 
 - Pass `constraints` and `constraint_data` together. Every method enforces the rules; `equal_weight` and `hrp` move to the nearest weights that satisfy them. `diagnostics` records every check, the limits the allocation sits on (`binding_constraints`), and how risk models were estimated.
 - Use `pct_change(fill_method=None)`: the core computes risk budgets the same way, and pandas' default fills a missing price with a zero return.
-- If the rules cannot hold together, `PortfolioOptimizationError` has `code="CONSTRAINTS_INFEASIBLE"`, the conflicting rules, and adjustment options such as "raise `tech_cap` to 35%" or "raise `max_turnover` to 10%". An option with `sufficient: true` resolves the conflict alone. One with `sufficient: false` is necessary but may not be enough: with risk budgets active, options cover the linear limits only. Nothing is changed automatically. The preview and the failed backtest show them.
+- If the rules cannot hold together, `PortfolioOptimizationError` has `code="CONSTRAINTS_INFEASIBLE"`, the conflicting rules, and adjustment options such as "raise `tech_cap` to 35%" or "raise `max_turnover` to 10%". An option with `sufficient: true` resolves the conflict alone. One with `sufficient: false` is necessary but may not be enough: with risk budgets active, options cover the linear limits only, and when `max_weight` times the number of symbols is below `target_gross`, raising the cap or lowering the gross is marked sufficient only if the resulting equal-weight portfolio also meets the turnover limit and every other rule. Nothing is changed automatically. The preview and the failed backtest show them.
 - The core re-checks every target. A target that breaks a project or strategy rule fails the backtest with the failing checks. At execution, a plan that a price limit or suspension would leave further from a rule, or newly in breach, is not booked; the backtest continues and records it under the "组合约束" tab.
 
 - Groups are the provider's industry codes written as strings. The level-1 code table is in section 14.4 of `docs/02_STRATEGY_SDK_V1_CONTRACT.md`; naming codes with constants keeps rules readable.
@@ -350,7 +350,7 @@ INDEX_WEIGHTS = True                             # official month-end index weig
 ```
 
 - Classifications are written to `rq.daily_factors` under a field of the same name, at each index snapshot date, for the synchronized stocks and for every member of `INDEX_SYMBOLS`, so industry-level benchmark deviation works when only part of the market is synchronized. RQData keeps dated history for `citics_2019`, `citics`, and `gildata`; `citics_2019` values before December 2019 are assigned retroactively by the provider.
-- Index weights are added as a `weight` column on month-end `rq.index_components` snapshots for `INDEX_SYMBOLS`. Every member must have a weight, and the weights must sum to 1 within 0.001.
+- Index weights are added as a `weight` column on month-end `rq.index_components` snapshots for `INDEX_SYMBOLS`. Every member must have a weight, and the weights must sum to 1 within 0.001. The synchronization fails if RQData returns no weights, leaves a member without one, or dates them after the month end.
 - Turning on `INDEX_WEIGHTS` does not add weights to dates that were already synchronized. Run one synchronization with `FORCE = True` for those dates.
 
 <!-- alphalab-sdk-topic:validation -->

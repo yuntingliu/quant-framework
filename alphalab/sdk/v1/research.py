@@ -301,7 +301,7 @@ def optimize_portfolio(
         note = (
             "each option is sufficient on its own"
             if all(item["sufficient"] for item in suggestions)
-            else "options without a verified feasible portfolio are not sufficient on their own"
+            else "an option without a verified feasible portfolio is not shown to be sufficient"
         )
         raise PortfolioOptimizationError(
             f"target_gross is infeasible for the number of symbols and max_weight; {note}",

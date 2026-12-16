@@ -54,7 +54,9 @@ dated industry codes to `rq.daily_factors` under a field of the same name, and
 `INDEX_WEIGHTS = True` adds the official month-end `weight` column to
 `rq.index_components`. Both are off by default. Classification fields are
 snapshots and are exempt from the daily-factor gap check; weighted index
-snapshots must sum to 1 within 0.001 for every member. Enabling weights does not
+snapshots must sum to 1 within 0.001 for every member, and a month-end
+response that is empty, misses a member, or is dated after the month end fails
+the sync. Enabling weights does not
 backfill dates already synced; run one synchronization with `FORCE = True`. See
 section 14.4 of the [Strategy SDK contract](02_STRATEGY_SDK_V1_CONTRACT.md).
 

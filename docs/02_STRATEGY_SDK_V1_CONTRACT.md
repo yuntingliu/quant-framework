@@ -888,7 +888,9 @@ members outside the universe alongside the universe's daily factors.
 **Industry classification.** A classification is identified as
 `"<source>:<level>"`, for example `"citics_2019:1"`, and its groups are the
 provider's numeric industry codes written as strings (`"62"`). Each symbol takes
-its latest code on or before `as_of`; the snapshot's effective date is the
+its latest code on or before `as_of`; two rows for one symbol on that date
+fail with `CONSTRAINT_DATA_DUPLICATE`, whatever their codes, so row order
+never picks a group. The snapshot's effective date is the
 latest of those dates, and `symbol_dates` records the date of every symbol
 whose code is older (for example after a partial sync, or for a member that
 has left the index). Entries equal to the effective date are dropped, so a
@@ -963,7 +965,11 @@ missing one fails with `CONSTRAINT_DATA_INVALID` naming the member, and the
 adapter never renormalizes. Benchmark members outside the strategy
 universe keep their benchmark weight, so they contribute negative active
 weight. Turning on `INDEX_WEIGHTS` does not add weights to dates synced
-earlier; those dates need one sync with `FORCE = True`.
+earlier; those dates need one sync with `FORCE = True`. When `INDEX_WEIGHTS`
+requests a month-end snapshot, the sync fails before publishing if the
+response is empty or leaves a member without a weight, or if a dated response
+carries more than one date or a date after the snapshot date. An earlier date
+is accepted, since a month end can fall on a non-trading day.
 
 **Returns for risk budgets.** The core derives adjusted daily returns from the
 loaded bars with `returns_from_bars(bars)`: simple returns of the adjusted
@@ -1000,7 +1006,7 @@ benchmark members with positive weight. The first problem raises
 | `CONSTRAINT_DATA_MISSING` | A required classification, benchmark, or return window is absent |
 | `CONSTRAINT_DATA_FUTURE` | Any record has an effective date later than `as_of` |
 | `CONSTRAINT_DATA_STALE` | A benchmark snapshot exceeds `max_staleness_days`, or a security's classification code exceeds `classification_max_staleness_days` |
-| `CONSTRAINT_DATA_DUPLICATE` | A symbol appears twice in one snapshot |
+| `CONSTRAINT_DATA_DUPLICATE` | A symbol appears twice in one snapshot, including two classification rows for one symbol on its latest date |
 | `CONSTRAINT_DATA_INVALID` | Malformed symbols or dates, negative or non-finite weights, benchmark weights outside the sum band, or the reserved group assigned by a provider |
 | `CONSTRAINT_DATA_VERSION_INVALID` | `data_version` does not match the snapshot contents |
 | `UNCLASSIFIED_SECURITY` | A security with non-zero weight has no group and `missing_policy="reject"` |
@@ -1187,10 +1193,24 @@ combined relaxation; each further option is the smallest relaxation that leaves
 one limit of option 1 unchanged. Each suggestion records `option`,
 `constraint_id`, `subject`, `bound`, `current`, `suggested` (rounded outward to
 0.01 percentage point), `change`, and `sufficient`. None is applied.
-Without risk budgets, every option suffices on its own (`sufficient: true`).
+Without risk budgets, every option of this diagnosis suffices on its own
+(`sufficient: true`).
 With risk budgets active, the options resolve the conflict among the linear
 limits only: `sufficient` is false, and the message names the risk budgets that
 were not checked.
+
+**Gross capacity.** Before solving, the optimizer checks that the $n$
+candidates can reach `target_gross` under the single-name cap: when
+$n \times$ `max_weight` $<$ `target_gross`, no weights exist. It reports
+`CONSTRAINTS_INFEASIBLE` with two options: raise `max_weight` to
+`target_gross` $/ n$, or lower `target_gross` to $n \times$ `max_weight`. At
+that boundary every candidate holds the same weight, so an option is
+`sufficient: true` only when that equal-weight portfolio also meets
+`max_turnover` and every active rule; `sufficient: false` means it was not
+shown to be enough. With risk budgets active, both are `sufficient: false`.
+Two stocks bought from cash with `max_weight` 0.4, `target_gross` 1 and
+`max_turnover` 0 get two options (0.5 and 0.8), both `sufficient: false`:
+either portfolio still has to trade.
 
 **Risk-budget capacity.** Risk contributions sum to one. When a risk budget's
 subjects cover every candidate, at most $n$ of them (those holding a
