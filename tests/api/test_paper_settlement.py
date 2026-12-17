@@ -755,3 +755,39 @@ def test_manual_order_max_weight_scope_enforces_buys_and_allows_sells(desk, monk
     ).json()
     unlinked_check = check_by_name(unlinked_report, "max_weight")
     assert unlinked_check["passed"] is True and unlinked_check["detail"] == "unlinked_manual"
+
+
+def test_account_id_normalization_and_lightweight_quote_consistency(desk, monkeypatch):
+    client, _, market, signals = desk
+    post(client, "accounts", account_id="  DeskA ", initial_cash=20_000)
+    receipt = settle(client, account_id="DeskA", signal_id=signals["a"])
+    assert receipt["account_id"] == "deska"
+
+    # All GET endpoints normalize account_id the same way as POST endpoints.
+    assert client.get(
+        "/api/paper/reports/" + receipt["request_key"], params={"account_id": " DeskA "}
+    ).json() == receipt
+    assert len(client.get("/api/paper/orders", params={"account_id": "DeskA"}).json()) == 1
+    assert len(client.get("/api/paper/fills", params={"account_id": "DeskA"}).json()) == 1
+    summary = client.get("/api/paper/account", params={"account_id": "DeskA"}).json()
+    assert summary["account"]["id"] == "deska"
+    rec = client.get("/api/paper/reconciliation", params={"account_id": "DeskA"}).json()
+    assert rec["balanced"] and sleeve_id("example", "a") in rec["sleeves"]
+    assert client.get("/api/paper/reconciliation", params={"account_id": "   "}).status_code == 422
+
+    # Missing signal_id on manual orders reports "signal not found", not "symbol not found".
+    missing = client.post(
+        "/api/paper/orders",
+        json={"symbol": SYMBOL, "action": "buy", "quantity": 100, "signal_id": "missing"},
+    )
+    assert missing.status_code == 404 and missing.json()["detail"] == "signal not found"
+
+    # include_state=False handles missing or invalid raw_close consistently with include_state=True.
+    class MissingRawMarket(Market):
+        def get_bars(self, *args, **kwargs):
+            return pd.DataFrame([dict(symbol=SYMBOL, date=SESSION, close=10.0)])
+
+    monkeypatch.setattr(paper_service, "_engine", lambda profile: MissingRawMarket())
+    _, fast_quotes = paper_service.session_quotes("runtime", [SYMBOL], include_state=False)
+    _, full_quotes = paper_service.session_quotes("runtime", [SYMBOL], include_state=True)
+    assert fast_quotes[SYMBOL]["price"] is None and full_quotes[SYMBOL]["price"] is None

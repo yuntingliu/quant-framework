@@ -40,9 +40,17 @@ def _paper_http_errors(*, not_found: str | None = None):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+def _normalize_account_id(account_id: str) -> str:
+    normalized = account_id.strip().lower()
+    if not normalized:
+        raise HTTPException(status_code=422, detail="account_id is required")
+    return normalized
+
+
 @router.get("/orders")
 def orders(limit: int = 100, account_id: str | None = None) -> list[dict]:
-    return list_paper_orders(limit=limit, account_id=account_id)
+    normalized = _normalize_account_id(account_id) if account_id is not None else None
+    return list_paper_orders(limit=limit, account_id=normalized)
 
 
 @router.post("/accounts")
@@ -50,16 +58,16 @@ def open_account(request: PaperAccountRequest) -> dict:
     allocations = {sleeve_id(a.project_id, a.strategy_key): a.capital for a in request.allocations}
     if len(allocations) != len(request.allocations):
         raise HTTPException(status_code=422, detail="duplicate strategy allocation")
+    account_id = _normalize_account_id(request.account_id)
     with _paper_http_errors(), closing(ResultStore()) as store:
-        return configure_account(
-            store, request.account_id.strip().lower(), request.initial_cash, allocations
-        )
+        return configure_account(store, account_id, request.initial_cash, allocations)
 
 
 @router.get("/reports/{request_key}")
 def execution_report(request_key: str, account_id: str = "paper") -> dict:
+    normalized = _normalize_account_id(account_id)
     with closing(ResultStore()) as store, store.paper_transaction(read_only=True) as conn:
-        receipt = load_receipt(conn, account_id, request_key)
+        receipt = load_receipt(conn, normalized, request_key)
     if receipt is None:
         raise HTTPException(status_code=404, detail="execution report not found")
     return receipt
@@ -67,10 +75,11 @@ def execution_report(request_key: str, account_id: str = "paper") -> dict:
 
 @router.get("/reconciliation")
 def reconcile(account_id: str = "paper") -> dict:
+    normalized = _normalize_account_id(account_id)
     with closing(ResultStore()) as store:
-        store.ensure_paper_account(account_id)
+        store.ensure_paper_account(normalized)
         with store.paper_transaction(read_only=True) as conn:
-            return allocation_state(conn, account_id)
+            return allocation_state(conn, normalized)
 
 
 @router.post("/signals")
@@ -111,13 +120,14 @@ def freeze_signal(request: PaperSignalRequest) -> dict:
 
 @router.get("/account")
 def account(account_id: str = "paper", profile: Literal["runtime"] = "runtime") -> dict:
+    normalized = _normalize_account_id(account_id)
     with _paper_http_errors():
-        return paper_account_summary(account_id, profile)
+        return paper_account_summary(normalized, profile)
 
 
 @router.get("/fills")
 def fills(account_id: str = "paper", limit: int = 100) -> list[dict]:
-    return list_paper_fills(account_id, limit)
+    return list_paper_fills(_normalize_account_id(account_id), limit)
 
 
 @router.post("/rebalance/preview")

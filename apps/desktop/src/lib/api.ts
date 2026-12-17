@@ -536,10 +536,13 @@ export interface PaperOrder {
   symbol: string
   action: string
   quantity: number
-  fill_price: number | ''
-  commission: number | ''
+  fill_price: number | "" | null
+  commission: number | ""
   status: string
   submitted_at: string
+  maximum_weight_scope?: string | null
+  maximum_weight_value?: number | null
+  maximum_weight_limit?: number
 }
 
 export interface PaperPosition {
@@ -600,6 +603,9 @@ export interface PaperRebalancePreview {
   turnover: number
   gross_target: number
   maximum_target: number
+  maximum_weight_scope?: string | null
+  maximum_weight_value?: number | null
+  maximum_weight_limit?: number
   orders: Array<{
     symbol: string
     action: "buy" | "sell"
@@ -609,7 +615,7 @@ export interface PaperRebalancePreview {
     commission: number
     target_weight: number
   }>
-  disclaimer: string
+  disclaimer?: string
 }
 
 function electronBridge(): ElectronApiBridge | undefined {

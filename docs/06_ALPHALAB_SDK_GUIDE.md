@@ -498,9 +498,10 @@ checks as paper execution inside the daily event engine.
    the `reserve` sleeve with no project weight cap and report `maximum_weight_scope: null`.
    Give intentionally distinct identical manual orders different keys. A key is scoped to the
    account and operation. Reusing it for different instructions returns HTTP 409.
-5. Read the frozen receipt at `GET /api/paper/reports/{request_key}?account_id=...`.
-   It stores the quote snapshot, its hash, capital, source identity, risk checks, rule parameters
-   and order/fill IDs. `GET /api/paper/orders` includes rejected and unfilled orders.
+5. Read the frozen receipt at `GET /api/paper/reports/{request_key}?account_id=...`, and inspect
+   marked account equity/positions/NAV via `GET /api/paper/account?account_id=...`.
+   The receipt stores the quote snapshot, its hash, capital, source identity, risk checks, rule
+   parameters and order/fill IDs. `GET /api/paper/orders` includes rejected and unfilled orders.
    `GET /api/paper/fills` returns booked fills. Filter both endpoints by `account_id`.
    `GET /api/paper/reconciliation` checks each order's account, symbol, side, quantity,
    notional and costs against its fills

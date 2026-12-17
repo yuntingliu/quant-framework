@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+import zlib
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -19,17 +20,18 @@ import pandas as pd
 from alphalab.utils.paths import APP_DATA_DIR, RUNTIME_APP_DIR
 
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-_SCHEMA_SQL: str | None = None
-_SCHEMA_VERSION = 1
+_SCHEMA_CACHE: tuple[str, int] | None = None
 _SEED_DB = APP_DATA_DIR / "alphalab.db"
 _DEFAULT_DB = RUNTIME_APP_DIR / "alphalab.db"
 
 
-def _schema_sql() -> str:
-    global _SCHEMA_SQL
-    if _SCHEMA_SQL is None:
-        _SCHEMA_SQL = _SCHEMA_PATH.read_text(encoding="utf-8")
-    return _SCHEMA_SQL
+def _schema_sql_and_version() -> tuple[str, int]:
+    global _SCHEMA_CACHE
+    if _SCHEMA_CACHE is None:
+        sql = _SCHEMA_PATH.read_text(encoding="utf-8")
+        version = (zlib.crc32(sql.encode("utf-8")) & 0x7FFFFFFF) or 1
+        _SCHEMA_CACHE = (sql, version)
+    return _SCHEMA_CACHE
 
 
 def _uuid() -> str:
@@ -89,11 +91,12 @@ class ResultStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout = 30000")
         self._lock = threading.RLock()
-        if self._conn.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA_VERSION:
-            self._conn.executescript(_schema_sql())
+        schema_sql, schema_version = _schema_sql_and_version()
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] != schema_version:
+            self._conn.executescript(schema_sql)
             with self.paper_transaction():
                 self._migrate()
-                self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+                self._conn.execute(f"PRAGMA user_version = {schema_version}")
 
     def _migrate(self) -> None:
         backtest_columns = {

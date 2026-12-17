@@ -13,6 +13,7 @@ from alphalab.dataio import MissingDataError
 from alphalab.execution.ledger import RESERVE, allocation_state, sleeve_id
 from alphalab.execution.settlement import (
     RULES,
+    _finite_float,
     fingerprint,
     market_quotes,
     quote_order,
@@ -50,10 +51,13 @@ def session_quotes(profile, symbols, *, include_state: bool = True):
     if bars["symbol"].duplicated().any():
         raise ValueError("duplicate execution quotes")
     if not include_state:
+        raw_values = (
+            bars["raw_close"].tolist() if "raw_close" in bars.columns else [None] * len(bars)
+        )
         prices = {}
-        for symbol, raw in zip(bars["symbol"].tolist(), bars["raw_close"].tolist()):
-            val = float(raw) if pd.notna(raw) and math.isfinite(float(raw)) and float(raw) > 0 else None
-            prices[str(symbol)] = {"price": val}
+        for symbol, raw in zip(bars["symbol"].tolist(), raw_values):
+            val = _finite_float(raw)
+            prices[str(symbol)] = {"price": val if (val is not None and val > 0) else None}
         return date, prices
     state = engine.get_market_state(symbols, date, date, fields=["is_suspended"], use_cache=False)
     if not state.empty:
@@ -205,7 +209,9 @@ def _load_session_context(conn, store, account_id, sleeve, profile, targets, man
         if sleeve_buy_qty:
             bought_today[symbol] = sleeve_buy_qty
     account = store.paper_account(account_id)
-    account["market_value"] = sum(p["quantity"] * marks[p["symbol"]] for p in positions)
+    account["market_value"] = sum(
+        p["quantity"] * (marks.get(p["symbol"]) or 0) for p in positions
+    )
     account["equity"] = account["cash"] + account["market_value"]
     account["total_return"] = account["equity"] / account["initial_cash"] - 1
     return date, quotes, marks, positions, books, book, used, bought_today, account
@@ -445,7 +451,9 @@ def run_paper(
                     account_id,
                     account["cash"],
                     positions
-                    and sorted((p["symbol"], p["quantity"], marks[p["symbol"]]) for p in positions),
+                    and sorted(
+                        (p["symbol"], p["quantity"], marks.get(p["symbol"])) for p in positions
+                    ),
                     {k: [b["capital"], b["cash"], b["holdings"]] for k, b in books.items()},
                     order_count,
                     used,
