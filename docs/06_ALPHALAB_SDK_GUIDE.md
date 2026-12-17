@@ -464,19 +464,31 @@ checks as paper execution inside the daily event engine.
    capacity loss and the reason for each unfilled quantity.
 4. `POST /api/paper/rebalance/execute` with the same fields, the returned `preview_id` and
    `confirm: true`. A new rebalance with a missing or stale preview ID returns HTTP 409.
-   Retry a settled request with the same key to retrieve its receipt, even if the market or
-   latest signal has changed. An additional key used to recover that receipt also stays bound
-   to it. Manual `POST /api/paper/orders` accepts an
-   `idempotency_key` and optional limit price. Reuse the key after a lost acknowledgement.
-   A manual order with `signal_id` keeps the signal and strategy attribution and uses that
-   strategy's sleeve. For a manual buy, `max_weight` also caps the projected single-symbol
-   weight in that sleeve. The check uses the current session quote, existing marked holdings,
-   requested whole-lot quantity and current sleeve equity. An order exceeding the limit is
-   rejected. The response and stored report identify this as
-   `maximum_weight_scope: "post_manual_position"` and return the projected
-   `maximum_weight_value`. The `max_weight` check does not block manual sells, which can reduce
-   exposure and report `maximum_weight_scope: "risk_reducing_sell"`. Automated rebalances
-   validate the frozen signal targets and report `maximum_weight_scope: "signal_targets"`.
+   Each execution runs inside a single SQLite `BEGIN IMMEDIATE` write transaction covering
+   position marks, orders, fills, cash and position updates, first-fill reserve allocation in
+   `paper_allocations`, ledger reconciliation and receipt storage in `paper_receipts`. If the
+   process fails or crashes before commit (including after writing fills in the open
+   transaction), SQLite rolls back the entire transaction so the next request with the same
+   key and preview runs cleanly once with no duplicate fills or partial allocations. If the
+   process fails after commit (a lost acknowledgement), retrying with the same key replays the
+   stored receipt unchanged, even if the market or latest signal has changed. An additional
+   key used to recover that receipt also stays bound to it. Partially filled orders are
+   terminal for that attempt: the unfilled remainder expires, the original partial-fill outcome
+   is recorded against the key, and retrying the same key returns that receipt unchanged rather
+   than resuming the remainder or creating a second order. To trade any remainder later, submit
+   a new request (a new `idempotency_key` for manual orders, or a fresh preview for a new
+   rebalance signal). Manual `POST /api/paper/orders` accepts an `idempotency_key` and
+   optional limit price. Reuse the key after a lost acknowledgement. A manual order with
+   `signal_id` keeps the signal and strategy attribution and uses that strategy's sleeve. For
+   a manual buy, `max_weight` also caps the projected single-symbol weight in that sleeve. The
+   check uses the current session quote, existing marked holdings, requested whole-lot quantity
+   and current sleeve equity. An order exceeding the limit is rejected. The response and stored
+   report identify this as `maximum_weight_scope: "post_manual_position"` and return the
+   projected `maximum_weight_value`. The `max_weight` check does not block manual sells, which
+   can reduce exposure and report `maximum_weight_scope: "risk_reducing_sell"`. Automated
+   rebalances validate the frozen signal targets and report
+   `maximum_weight_scope: "signal_targets"`. Unlinked manual orders (without `signal_id`) use
+   the `reserve` sleeve with no project weight cap and report `maximum_weight_scope: null`.
    Give intentionally distinct identical manual orders different keys. A key is scoped to the
    account and operation. Reusing it for different instructions returns HTTP 409.
 5. Read the frozen receipt at `GET /api/paper/reports/{request_key}?account_id=...`.

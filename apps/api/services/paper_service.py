@@ -242,7 +242,12 @@ def run_paper(
             max_weight_scope = "signal_targets" if signal else None
             max_weight_value = maximum if signal else None
             max_weight_passed = maximum <= weight_limit + 1e-9
-            max_weight_detail = f"{maximum} <= {weight_limit}"
+            comparator = "<=" if max_weight_passed else ">"
+            max_weight_detail = (
+                "unlinked_manual"
+                if manual and not signal
+                else f"{maximum} {comparator} {weight_limit}"
+            )
             if manual and signal:
                 max_weight_scope = (
                     "risk_reducing_sell"
@@ -254,7 +259,7 @@ def run_paper(
                     quantity * marks.get(symbol, 0)
                     for symbol, quantity in book["holdings"].items()
                 )
-                quantity = math.floor(manual["quantity"] / RULES["lot_size"]) * RULES[
+                quantity = math.floor(manual["quantity"] / RULES["lot_size"] + 1e-10) * RULES[
                     "lot_size"
                 ]
                 if price and equity > 0:
@@ -267,10 +272,11 @@ def run_paper(
                         manual["action"] == "sell"
                         or max_weight_value <= weight_limit + 1e-9
                     )
+                    comparator = "<=" if max_weight_passed else ">"
                     max_weight_detail = (
                         "risk_reducing_sell"
                         if manual["action"] == "sell"
-                        else f"{max_weight_value} <= {weight_limit}"
+                        else f"{max_weight_value} {comparator} {weight_limit}"
                     )
                 elif manual["action"] == "buy" and price:
                     max_weight_value = None

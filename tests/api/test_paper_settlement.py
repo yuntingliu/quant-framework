@@ -1,7 +1,12 @@
 """Acceptance cases for issue 21 using one account DB and deterministic session bars."""
 
+import os
+import sqlite3
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -34,13 +39,15 @@ class Market:
         self.suspended = False
 
     def get_latest_date(self):
-        return SESSION
+        return self.row["date"]
 
     def get_bars(self, *args, **kwargs):
         return pd.DataFrame([self.row])
 
     def get_market_state(self, *args, **kwargs):
-        return pd.DataFrame([dict(symbol=SYMBOL, date=SESSION, is_suspended=self.suspended)])
+        return pd.DataFrame(
+            [dict(symbol=SYMBOL, date=self.row["date"], is_suspended=self.suspended)]
+        )
 
 
 @pytest.fixture
@@ -371,7 +378,6 @@ def test_atomic_rollback_and_immutable_report(desk):
         store.ensure_paper_account()
         conn.execute("""CREATE TRIGGER fail_receipt BEFORE INSERT ON paper_receipts
                         BEGIN SELECT RAISE(ABORT, 'lost write'); END""")
-    import sqlite3
 
     with pytest.raises(sqlite3.IntegrityError, match="lost write"):
         post(client, "rebalance/execute", **request)
@@ -427,3 +433,316 @@ def test_capture_real_sdk_portfolio_and_pin_source(desk, monkeypatch):
     with closing(connect()) as store:
         frozen = store.get_signal(result["signal_id"])
         assert frozen["signal_date"] == latest
+
+
+def test_atomic_rollback_on_allocation_failure_and_partial_retry_boundary(desk):
+    client, connect, market, signals = desk
+    post(client, "accounts", account_id="atomic", initial_cash=20_000)
+    payload = dict(account_id="atomic", signal_id=signals["a"], idempotency_key="partial-1")
+    preview = post(client, "rebalance/preview", **payload)
+    assert preview["orders"][0]["status"] == "partial"
+    assert preview["orders"][0]["fill_quantity"] == 1000
+    assert preview["orders"][0]["reason"] == "capacity"
+
+    with closing(connect()) as store, store.paper_transaction() as conn:
+        conn.execute("""CREATE TRIGGER fail_allocation BEFORE INSERT ON paper_allocations
+                        BEGIN SELECT RAISE(ABORT, 'lost allocation'); END""")
+
+    with pytest.raises(sqlite3.IntegrityError, match="lost allocation"):
+        post(client, "rebalance/execute", **payload, confirm=True, preview_id=preview["preview_id"])
+
+    with closing(connect()) as store, store.paper_transaction() as conn:
+        cash = conn.execute("SELECT cash FROM paper_accounts WHERE id='atomic'").fetchone()[0]
+        assert cash == 20_000
+        for table in (
+            "orders",
+            "paper_fills",
+            "paper_positions",
+            "paper_allocations",
+            "paper_receipts",
+            "paper_nav",
+        ):
+            count = conn.execute(f"SELECT count(*) FROM {table} WHERE account_id='atomic'")
+            assert count.fetchone()[0] == 0
+        conn.execute("DROP TRIGGER fail_allocation")
+
+    receipt = post(
+        client, "rebalance/execute", **payload, confirm=True, preview_id=preview["preview_id"]
+    )
+    assert receipt["status"] == "partial"
+    assert receipt["orders"][0]["fill_quantity"] == 1000
+    assert receipt["orders"][0]["reason"] == "capacity"
+    assert receipt["reconciliation"]["balanced"]
+    assert receipt["reconciliation"]["sleeves"][sleeve_id("example", "a")]["capital"] == 20_000
+
+    # Retrying a committed partial fill replays the original receipt even if capacity improves.
+    market.row.update(volume=100_000.0, amount=1_000_000.0)
+    replay = post(
+        client, "rebalance/execute", **payload, confirm=True, preview_id=preview["preview_id"]
+    )
+    assert replay == receipt
+    assert len(client.get("/api/paper/orders", params={"account_id": "atomic"}).json()) == 1
+    assert len(client.get("/api/paper/fills", params={"account_id": "atomic"}).json()) == 1
+    assert client.get("/api/paper/reconciliation", params={"account_id": "atomic"}).json()[
+        "balanced"
+    ]
+
+
+def test_process_crash_between_fill_write_and_receipt_write_then_retry(tmp_path, monkeypatch):
+    db = tmp_path / "crash.db"
+    market = Market()
+    monkeypatch.setattr(paper_service, "_engine", lambda profile: market)
+    monkeypatch.setattr(paper_service, "max_weight", lambda conn, project: 1.0)
+    monkeypatch.setattr(paper_service, "ResultStore", lambda: ResultStore(db))
+
+    with closing(ResultStore(db)) as store:
+        store.ensure_paper_account("crash", initial_cash=20_000)
+        store.ensure_backtest_subject("example", "example")
+        signal_id = store.save_signal(
+            "example",
+            "2025-01-02",
+            {SYMBOL: 1.0},
+            profile="runtime",
+            strategy_key="a",
+            source_sha256="a" * 64,
+            revision=1,
+        )
+
+    preview = paper_service.run_paper(
+        account_id="crash",
+        profile="runtime",
+        signal_id=signal_id,
+        idempotency_key="crash-retry",
+    )
+    assert preview["orders"][0]["status"] == "partial"
+    assert preview["orders"][0]["fill_quantity"] == 1000
+
+    worker = "\n".join(
+        [
+            "import os, pandas as pd",
+            "from alphalab import ResultStore",
+            "from apps.api.services import paper_service",
+            f"DB = {str(db)!r}",
+            f"SIGNAL_ID = {signal_id!r}",
+            f"PREVIEW_ID = {preview['preview_id']!r}",
+            "class M:",
+            f"    def get_latest_date(self): return {SESSION!r}",
+            "    def get_bars(self, *a, **k): return pd.DataFrame([dict(",
+            f"        symbol={SYMBOL!r}, date={SESSION!r}, raw_close=10.0, close=10.0,",
+            "        volume=10000.0, amount=100000.0, limit_up=11.0, limit_down=9.0)])",
+            "    def get_market_state(self, *a, **k): return pd.DataFrame([dict(",
+            f"        symbol={SYMBOL!r}, date={SESSION!r}, is_suspended=False)])",
+            "orig = ResultStore.apply_paper_orders",
+            "def crash_after_fill(self, *a, **k):",
+            "    booked = orig(self, *a, **k)",
+            "    assert self._conn.in_transaction",
+            "    assert self._conn.execute(",
+            "        \"SELECT count(*) FROM paper_fills WHERE account_id='crash'\"",
+            "    ).fetchone()[0] == 1",
+            "    os._exit(99)",
+            "ResultStore.apply_paper_orders = crash_after_fill",
+            "paper_service.ResultStore = lambda: ResultStore(DB)",
+            "paper_service._engine = lambda profile: M()",
+            "paper_service.max_weight = lambda conn, project: 1.0",
+            "paper_service.run_paper(",
+            "    account_id='crash', profile='runtime', signal_id=SIGNAL_ID,",
+            "    preview_id=PREVIEW_ID, idempotency_key='crash-retry',",
+            "    confirm=True, execute=True)",
+        ]
+    )
+    repo_root = str(Path(__file__).resolve().parents[2])
+    env = {**os.environ, "PYTHONPATH": repo_root}
+    proc = subprocess.run(
+        [sys.executable, "-c", worker],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 99, proc.stderr
+
+    with closing(ResultStore(db)) as store, store.paper_transaction() as conn:
+        cash = conn.execute("SELECT cash FROM paper_accounts WHERE id='crash'").fetchone()[0]
+        assert cash == 20_000
+        for table in (
+            "orders",
+            "paper_fills",
+            "paper_positions",
+            "paper_allocations",
+            "paper_receipts",
+            "paper_nav",
+        ):
+            count = conn.execute(f"SELECT count(*) FROM {table} WHERE account_id='crash'")
+            assert count.fetchone()[0] == 0
+        assert allocation_state(conn, "crash")["balanced"]
+
+    receipt = paper_service.run_paper(
+        account_id="crash",
+        profile="runtime",
+        signal_id=signal_id,
+        preview_id=preview["preview_id"],
+        idempotency_key="crash-retry",
+        confirm=True,
+        execute=True,
+    )
+    assert receipt["status"] == "partial"
+    assert receipt["orders"][0]["fill_quantity"] == 1000
+    assert receipt["orders"][0]["reason"] == "capacity"
+    assert receipt["reconciliation"]["balanced"]
+
+    # After commit, retrying the same key replays the partial receipt instead of resuming.
+    market.row.update(volume=100_000.0, amount=1_000_000.0)
+    replay = paper_service.run_paper(
+        account_id="crash",
+        profile="runtime",
+        signal_id=signal_id,
+        preview_id=preview["preview_id"],
+        idempotency_key="crash-retry",
+        confirm=True,
+        execute=True,
+    )
+    assert replay == receipt
+    with closing(ResultStore(db)) as store, store.paper_transaction() as conn:
+        assert conn.execute("SELECT count(*) FROM orders WHERE account_id='crash'").fetchone()[0] == 1
+        assert (
+            conn.execute("SELECT count(*) FROM paper_fills WHERE account_id='crash'").fetchone()[0]
+            == 1
+        )
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM paper_allocations WHERE account_id='crash'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert allocation_state(conn, "crash")["balanced"]
+
+
+def test_manual_order_max_weight_scope_enforces_buys_and_allows_sells(desk, monkeypatch):
+    client, connect, market, _ = desk
+    monkeypatch.setattr(paper_service, "max_weight", lambda conn, project: 0.10)
+    post(client, "accounts", account_id="capped", initial_cash=10_000)
+    with closing(connect()) as store:
+        signal_5pct = store.save_signal(
+            "example",
+            "2025-01-02",
+            {SYMBOL: 0.05},
+            profile="runtime",
+            strategy_key="c",
+            source_sha256="c" * 64,
+            revision=1,
+        )
+
+    # Automated rebalance validates the frozen 5% signal target against the 10% limit.
+    preview = post(client, "rebalance/preview", account_id="capped", signal_id=signal_5pct)
+    assert preview["allowed"] is True
+    assert preview["maximum_weight_scope"] == "signal_targets"
+    assert preview["maximum_weight_value"] == pytest.approx(0.05)
+    assert preview["maximum_weight_limit"] == pytest.approx(0.10)
+    rebalance_check = next(c for c in preview["checks"] if c["name"] == "max_weight")
+    assert rebalance_check["passed"] is True and rebalance_check["detail"] == "0.05 <= 0.1"
+
+    # A manual buy linked to the 5% signal cannot exceed the 10% sleeve limit (20% > 10%).
+    oversized = post(
+        client,
+        "orders",
+        account_id="capped",
+        signal_id=signal_5pct,
+        symbol=SYMBOL,
+        action="buy",
+        quantity=200,
+        idempotency_key="manual-buy-too-big",
+    )
+    assert oversized["status"] == "rejected"
+    assert oversized["reason"] == "max_weight"
+    assert oversized["fill_quantity"] == 0
+    assert oversized["maximum_weight_scope"] == "post_manual_position"
+    assert oversized["maximum_weight_value"] == pytest.approx(0.20)
+    assert oversized["maximum_weight_limit"] == pytest.approx(0.10)
+    oversized_report = client.get(
+        "/api/paper/reports/" + oversized["request_key"], params={"account_id": "capped"}
+    ).json()
+    oversized_check = next(c for c in oversized_report["checks"] if c["name"] == "max_weight")
+    assert oversized_check["passed"] is False and oversized_check["detail"] == "0.2 > 0.1"
+    assert set(
+        client.get("/api/paper/reconciliation", params={"account_id": "capped"}).json()["sleeves"]
+    ) == {"reserve"}
+
+    # A 10% manual buy passes and claims the sleeve; adding another 10% is blocked.
+    allowed_buy = post(
+        client,
+        "orders",
+        account_id="capped",
+        signal_id=signal_5pct,
+        symbol=SYMBOL,
+        action="buy",
+        quantity=100,
+        idempotency_key="manual-buy-ok",
+    )
+    assert allowed_buy["status"] == "filled"
+    assert allowed_buy["fill_quantity"] == 100
+    assert allowed_buy["maximum_weight_scope"] == "post_manual_position"
+    assert allowed_buy["maximum_weight_value"] == pytest.approx(0.10)
+
+    second_buy = post(
+        client,
+        "orders",
+        account_id="capped",
+        signal_id=signal_5pct,
+        symbol=SYMBOL,
+        action="buy",
+        quantity=100,
+        idempotency_key="manual-buy-second",
+    )
+    assert second_buy["status"] == "rejected"
+    assert second_buy["reason"] == "max_weight"
+    assert second_buy["fill_quantity"] == 0
+    assert second_buy["maximum_weight_value"] > 0.10
+
+    # On the next session, even if appreciation pushes the position above 10%, a manual sell
+    # linked to the signal remains allowed to reduce exposure.
+    market.row.update(
+        date="2025-01-06", raw_close=15.0, close=15.0, limit_up=16.5, limit_down=13.5
+    )
+    sell = post(
+        client,
+        "orders",
+        account_id="capped",
+        signal_id=signal_5pct,
+        symbol=SYMBOL,
+        action="sell",
+        quantity=100,
+        idempotency_key="manual-sell-reduce",
+    )
+    assert sell["status"] == "filled"
+    assert sell["fill_quantity"] == 100
+    assert sell["maximum_weight_scope"] == "risk_reducing_sell"
+    assert sell["maximum_weight_value"] == pytest.approx(0.0)
+    sell_report = client.get(
+        "/api/paper/reports/" + sell["request_key"], params={"account_id": "capped"}
+    ).json()
+    sell_check = next(c for c in sell_report["checks"] if c["name"] == "max_weight")
+    assert sell_check["passed"] is True and sell_check["detail"] == "risk_reducing_sell"
+    assert client.get("/api/paper/reconciliation", params={"account_id": "capped"}).json()[
+        "balanced"
+    ]
+
+    # Unlinked manual orders have no project signal limit and report unlinked_manual.
+    post(client, "accounts", account_id="unlinked", initial_cash=10_000)
+    unlinked = post(
+        client,
+        "orders",
+        account_id="unlinked",
+        symbol=SYMBOL,
+        action="buy",
+        quantity=200,
+        idempotency_key="manual-unlinked",
+    )
+    assert unlinked["status"] == "filled"
+    assert unlinked["maximum_weight_scope"] is None
+    assert unlinked["maximum_weight_value"] is None
+    unlinked_report = client.get(
+        "/api/paper/reports/" + unlinked["request_key"], params={"account_id": "unlinked"}
+    ).json()
+    unlinked_check = next(c for c in unlinked_report["checks"] if c["name"] == "max_weight")
+    assert unlinked_check["passed"] is True and unlinked_check["detail"] == "unlinked_manual"
