@@ -257,6 +257,7 @@ CREATE TABLE IF NOT EXISTS orders (
 
 CREATE INDEX IF NOT EXISTS idx_orders_signal ON orders(signal_id);
 CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders(symbol);
+CREATE INDEX IF NOT EXISTS idx_orders_account ON orders(account_id, submitted_at DESC);
 
 CREATE TABLE IF NOT EXISTS paper_accounts (
     id TEXT PRIMARY KEY,
@@ -296,6 +297,8 @@ CREATE TABLE IF NOT EXISTS paper_fills (
 
 CREATE INDEX IF NOT EXISTS idx_paper_fills_account
     ON paper_fills(account_id, filled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_paper_fills_order
+    ON paper_fills(order_id);
 
 CREATE TABLE IF NOT EXISTS paper_allocations (
     account_id TEXT NOT NULL REFERENCES paper_accounts(id),
@@ -318,6 +321,9 @@ CREATE TABLE IF NOT EXISTS paper_order_details (
     reason TEXT,
     breakdown_json TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_paper_order_details_session
+    ON paper_order_details(session, sleeve);
 
 CREATE TABLE IF NOT EXISTS paper_receipts (
     account_id TEXT NOT NULL REFERENCES paper_accounts(id),

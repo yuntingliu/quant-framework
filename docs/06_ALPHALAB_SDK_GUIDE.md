@@ -412,7 +412,14 @@ Historical constituent caches are monthly. Saved `execution_data_fill` rules est
 
 ### Whole-lot paper execution and account reconciliation
 
-Run the offline classroom example from the checkout with the Python app dependencies installed.
+Core modules by layer:
+
+- `alphalab/execution/settlement.py`: `cn-mainboard-v1` whole-lot sizing, fees, capacity, and tradability gates.
+- `alphalab/execution/ledger.py`: per-strategy sleeve replay, account allocation setup, and ledger reconciliation.
+- `apps/api/services/paper_service.py`: signal resolution, preview fingerprinting, risk checks, and atomic settlement.
+- `apps/api/routers/paper.py`: HTTP endpoints under `/api/paper/*`.
+
+Run the offline classroom example from the repository root with the Python app dependencies installed:
 
 ```shell
 python -m examples.paper_reconciliation

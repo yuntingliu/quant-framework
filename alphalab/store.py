@@ -19,8 +19,17 @@ import pandas as pd
 from alphalab.utils.paths import APP_DATA_DIR, RUNTIME_APP_DIR
 
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+_SCHEMA_SQL: str | None = None
+_SCHEMA_VERSION = 1
 _SEED_DB = APP_DATA_DIR / "alphalab.db"
 _DEFAULT_DB = RUNTIME_APP_DIR / "alphalab.db"
+
+
+def _schema_sql() -> str:
+    global _SCHEMA_SQL
+    if _SCHEMA_SQL is None:
+        _SCHEMA_SQL = _SCHEMA_PATH.read_text(encoding="utf-8")
+    return _SCHEMA_SQL
 
 
 def _uuid() -> str:
@@ -80,9 +89,11 @@ class ResultStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout = 30000")
         self._lock = threading.RLock()
-        self._conn.executescript(_SCHEMA_PATH.read_text(encoding="utf-8"))
-        with self.paper_transaction():
-            self._migrate()
+        if self._conn.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA_VERSION:
+            self._conn.executescript(_schema_sql())
+            with self.paper_transaction():
+                self._migrate()
+                self._conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
     def _migrate(self) -> None:
         backtest_columns = {
@@ -275,14 +286,14 @@ class ResultStore:
         self._conn.close()
 
     @contextmanager
-    def paper_transaction(self):
-        """Serialize account reads, settlement and receipt across SQLite connections."""
+    def paper_transaction(self, *, read_only: bool = False):
+        """Serialize writes (BEGIN IMMEDIATE) or open a lock-free read snapshot (BEGIN DEFERRED)."""
         with self._lock:
             if self._conn.in_transaction:
                 yield self._conn
                 return
             with self._conn:
-                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute("BEGIN DEFERRED" if read_only else "BEGIN IMMEDIATE")
                 yield self._conn
 
     def _write(self, fn) -> None:
@@ -797,6 +808,13 @@ class ResultStore:
         initial_cash: float = 1_000_000.0,
         name: str = "AlphaLab Paper",
     ) -> dict:
+        row = self._conn.execute(
+            "SELECT * FROM paper_accounts WHERE id = ?",
+            (account_id,),
+        ).fetchone()
+        if row is not None:
+            return dict(row)
+
         def work() -> None:
             self._conn.execute(
                 """INSERT OR IGNORE INTO paper_accounts

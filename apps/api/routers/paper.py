@@ -58,7 +58,7 @@ def open_account(request: PaperAccountRequest) -> dict:
 
 @router.get("/reports/{request_key}")
 def execution_report(request_key: str, account_id: str = "paper") -> dict:
-    with closing(ResultStore()) as store, store.paper_transaction() as conn:
+    with closing(ResultStore()) as store, store.paper_transaction(read_only=True) as conn:
         receipt = load_receipt(conn, account_id, request_key)
     if receipt is None:
         raise HTTPException(status_code=404, detail="execution report not found")
@@ -67,9 +67,10 @@ def execution_report(request_key: str, account_id: str = "paper") -> dict:
 
 @router.get("/reconciliation")
 def reconcile(account_id: str = "paper") -> dict:
-    with closing(ResultStore()) as store, store.paper_transaction() as conn:
+    with closing(ResultStore()) as store:
         store.ensure_paper_account(account_id)
-        return allocation_state(conn, account_id)
+        with store.paper_transaction(read_only=True) as conn:
+            return allocation_state(conn, account_id)
 
 
 @router.post("/signals")
@@ -133,7 +134,7 @@ def execute(request: PaperRebalanceRequest) -> dict:
 
 @router.post("/orders")
 def submit_order(request: PaperOrderRequest) -> dict:
-    with _paper_http_errors(not_found="symbol not found"):
+    with _paper_http_errors(not_found="signal not found"):
         return create_paper_order(
             request.symbol,
             request.action,

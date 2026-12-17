@@ -1,4 +1,4 @@
-"""Offline issue 21 walkthrough. Run from the checkout: python -m examples.paper_reconciliation."""
+"""Offline issue 21 walkthrough. Run from the repository root: python -m examples.paper_reconciliation."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def demo(root):
         )
         store.ensure_backtest_subject(project, project)
         for key in strategy_ids:
-            # Two explicit teaching fixtures. Production signals pin the SDK package via POST /signals.
+            # Two explicit teaching fixtures. Production signals pin the SDK package via POST /api/paper/signals.
             source = json.dumps({"strategy": key, "target_weights": {symbol: 0.1}}, sort_keys=True)
             signals.append(
                 store.save_signal(

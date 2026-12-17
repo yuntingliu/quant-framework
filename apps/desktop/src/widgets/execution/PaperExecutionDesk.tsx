@@ -32,6 +32,16 @@ export function PaperExecutionDeskWidget() {
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
 
+  const refreshPortfolio = useCallback(async () => {
+    setError("")
+    const [orderRows, accountPayload] = await Promise.all([
+      api.get<PaperOrder[]>("/paper/orders?account_id=paper"),
+      api.get<PaperAccountPayload>(`/paper/account?profile=${profile}`),
+    ])
+    setOrders(orderRows)
+    setAccount(accountPayload)
+  }, [profile])
+
   const refresh = useCallback(async () => {
     setError("")
     const [templates, symbolPayload, orderRows, accountPayload] = await Promise.all([
@@ -92,7 +102,7 @@ export function PaperExecutionDeskWidget() {
       })
       setMessage(`Paper rebalance: ${result.status}`)
       setPreview(null)
-      await refresh()
+      await refreshPortfolio()
     } catch (executeError) {
       setError(executeError instanceof Error ? executeError.message : String(executeError))
     } finally {
@@ -118,7 +128,7 @@ export function PaperExecutionDeskWidget() {
       })
       pendingManual.current = null
       setMessage(`Manual paper order: ${order.status}`)
-      await refresh()
+      await refreshPortfolio()
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : String(submitError))
     } finally {

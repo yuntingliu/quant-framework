@@ -35,6 +35,8 @@ def fingerprint(value) -> str:
 def _finite_float(value) -> float | None:
     if value is None or value is pd.NA:
         return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) else None
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -51,7 +53,9 @@ def whole_lots(quantity: float) -> int:
     return math.floor(quantity / RULES["lot_size"] + 1e-10)
 
 
-def _order_costs(side: str, lots: int, price: float, volume: float) -> tuple[float, float, float, float]:
+def _order_costs(
+    side: str, lots: int, price: float, volume: float
+) -> tuple[float, float, float, float]:
     qty = lots * RULES["lot_size"]
     notional = qty * price
     commission = max(RULES["minimum_commission"], notional * RULES["commission_rate"])
@@ -63,10 +67,21 @@ def _order_costs(side: str, lots: int, price: float, volume: float) -> tuple[flo
 
 def _max_affordable_buy_lots(max_lots: int, price: float, volume: float, cash: float) -> int:
     lot = RULES["lot_size"]
+    min_comm = RULES["minimum_commission"]
+    comm_rate = RULES["commission_rate"]
+    transfer_rate = RULES["transfer_rate"]
+    impact_rate = RULES["impact_rate"]
     low, high = 0, max_lots
     while low < high:
         mid = (low + high + 1) // 2
-        if mid * lot * price + sum(_order_costs("buy", mid, price, volume)) <= cash:
+        qty = mid * lot
+        notional = qty * price
+        fees = (
+            max(min_comm, notional * comm_rate)
+            + notional * transfer_rate
+            + notional * impact_rate * math.sqrt(qty / volume)
+        )
+        if notional + fees <= cash:
             low = mid
         else:
             high = mid - 1
@@ -159,7 +174,7 @@ def quote_order(symbol, side, requested, quote, cash, held, *, used=0, blocked=N
 
 
 def _desired_orders(targets, quotes, holdings, marks, carried, equity):
-    """Build (symbol, side, requested_shares) instructions ordered sells-first, then alphabetically."""
+    """Build (symbol, side, requested_shares) instructions ordered sells-first, alphabetically."""
     orders = []
     for symbol in sorted(set(targets) | set(holdings) | set(carried)):
         target = targets.get(symbol, 0)
@@ -205,7 +220,9 @@ def target_plan(
     bought_today = bought_today or {}
 
     results = []
-    for symbol, side, requested in _desired_orders(targets, quotes, quantities, marks, carried, equity):
+    for symbol, side, requested in _desired_orders(
+        targets, quotes, quantities, marks, carried, equity
+    ):
         sellable = max(0, quantities.get(symbol, 0) - bought_today.get(symbol, 0))
         item = quote_order(
             symbol,
@@ -258,6 +275,55 @@ def target_plan(
     }
 
 
+def _evaluate_rejection(
+    suspended,
+    limit_up: float | None,
+    limit_down: float | None,
+    raw_price: float | None,
+    price: float | None,
+    volume: float | None,
+    amount: float | None,
+    *,
+    side: str,
+    strict_execution_data: bool,
+) -> str | None:
+    """Evaluate tradability rejection from pre-extracted scalars with zero DataFrame overhead."""
+    is_na_suspended = suspended is None or suspended is pd.NA or (
+        isinstance(suspended, float) and math.isnan(suspended)
+    )
+    if strict_execution_data and is_na_suspended:
+        return "market_state"
+    if not is_na_suspended and bool(suspended):
+        return "suspension"
+
+    no_price_limit = limit_up == 0.0 and limit_down == 0.0
+    single_zero = (limit_up == 0.0 or limit_down == 0.0) and not no_price_limit
+    limit_value = limit_up if side == "buy" else limit_down
+
+    if strict_execution_data and not no_price_limit:
+        if single_zero or not (limit_value is not None and limit_value > 0):
+            return "market_state"
+
+    if not no_price_limit and limit_value is not None and limit_value > 0:
+        if not (raw_price is not None and raw_price > 0):
+            return "market_state" if strict_execution_data else None
+        if side == "buy" and raw_price >= limit_value - 1e-12:
+            return "limit_up"
+        if side == "sell" and raw_price <= limit_value + 1e-12:
+            return "limit_down"
+
+    if not (
+        price is not None
+        and price > 0
+        and volume is not None
+        and volume > 0
+        and amount is not None
+        and amount > 0
+    ):
+        return "capacity"
+    return None
+
+
 def trade_rejection_reason(
     rows: pd.DataFrame,
     symbol: str,
@@ -272,53 +338,74 @@ def trade_rejection_reason(
     row = rows.loc[symbol]
     if isinstance(row, pd.DataFrame):
         row = row.iloc[-1]
-
-    suspended = row.get("is_suspended", pd.NA)
-    if strict_execution_data and pd.isna(suspended):
-        return "market_state"
-    if pd.notna(suspended) and bool(suspended):
-        return "suspension"
-
-    limit_up = _finite_float(row.get("limit_up"))
-    limit_down = _finite_float(row.get("limit_down"))
-    no_price_limit = limit_up == 0.0 and limit_down == 0.0
-    single_zero = (limit_up == 0.0 or limit_down == 0.0) and not no_price_limit
-    limit_value = limit_up if side == "buy" else limit_down
-
-    if strict_execution_data and not no_price_limit:
-        if single_zero or not _positive(limit_value):
-            return "market_state"
-
-    if not no_price_limit and _positive(limit_value):
-        raw_price = _finite_float(row.get(f"raw_{field}"))
-        if not _positive(raw_price):
-            return "market_state" if strict_execution_data else None
-        if side == "buy" and raw_price >= limit_value - 1e-12:
-            return "limit_up"
-        if side == "sell" and raw_price <= limit_value + 1e-12:
-            return "limit_down"
-
-    if not all(_positive(_finite_float(row.get(col))) for col in (field, "volume", "amount")):
-        return "capacity"
-    return None
+    return _evaluate_rejection(
+        row.get("is_suspended", pd.NA),
+        _finite_float(row.get("limit_up")),
+        _finite_float(row.get("limit_down")),
+        _finite_float(row.get(f"raw_{field}")),
+        _finite_float(row.get(field)),
+        _finite_float(row.get("volume")),
+        _finite_float(row.get("amount")),
+        side=side,
+        strict_execution_data=strict_execution_data,
+    )
 
 
-def market_quotes(rows, field="close"):
-    """Use the same strict state gate as the SDK, and raw prices for cash settlement."""
-    quotes = {}
-    for symbol, row in rows.iterrows():
-        price = _finite_float(row.get(f"raw_{field}"))
-        quotes[str(symbol)] = {
-            "price": price if _positive(price) else None,
-            "volume": _finite_float(row.get("volume")),
-            "amount": _finite_float(row.get("amount")),
-            "buy_block": trade_rejection_reason(
-                rows, symbol, field, side="buy", strict_execution_data=True
+def _column_values(rows: pd.DataFrame, column: str, length: int, default=None) -> list:
+    return rows[column].tolist() if column in rows.columns else [default] * length
+
+
+def market_quotes(rows: pd.DataFrame, field: str = "close") -> dict[str, dict]:
+    """Build per-symbol settlement quotes and strict tradability gates in a single columnar pass."""
+    length = len(rows)
+    if length == 0:
+        return {}
+    symbols = rows.index.tolist()
+    raw_prices = _column_values(rows, f"raw_{field}", length)
+    prices = _column_values(rows, field, length)
+    volumes = _column_values(rows, "volume", length)
+    amounts = _column_values(rows, "amount", length)
+    limits_up = _column_values(rows, "limit_up", length)
+    limits_down = _column_values(rows, "limit_down", length)
+    suspended_vals = _column_values(rows, "is_suspended", length, pd.NA)
+
+    quotes: dict[str, dict] = {}
+    for sym, raw_v, px_v, vol_v, amt_v, up_v, dn_v, susp_v in zip(
+        symbols, raw_prices, prices, volumes, amounts, limits_up, limits_down, suspended_vals
+    ):
+        raw_price = _finite_float(raw_v)
+        price = _finite_float(px_v)
+        volume = _finite_float(vol_v)
+        amount = _finite_float(amt_v)
+        limit_up = _finite_float(up_v)
+        limit_down = _finite_float(dn_v)
+        quotes[str(sym)] = {
+            "price": raw_price if (raw_price is not None and raw_price > 0) else None,
+            "volume": volume,
+            "amount": amount,
+            "buy_block": _evaluate_rejection(
+                susp_v,
+                limit_up,
+                limit_down,
+                raw_price,
+                price,
+                volume,
+                amount,
+                side="buy",
+                strict_execution_data=True,
             ),
-            "sell_block": trade_rejection_reason(
-                rows, symbol, field, side="sell", strict_execution_data=True
+            "sell_block": _evaluate_rejection(
+                susp_v,
+                limit_up,
+                limit_down,
+                raw_price,
+                price,
+                volume,
+                amount,
+                side="sell",
+                strict_execution_data=True,
             ),
-            "limit_up": _finite_float(row.get("limit_up")),
-            "limit_down": _finite_float(row.get("limit_down")),
+            "limit_up": limit_up,
+            "limit_down": limit_down,
         }
     return quotes

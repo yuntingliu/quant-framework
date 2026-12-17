@@ -404,12 +404,12 @@ def list_paper_orders(limit: int = 100, account_id: str | None = None) -> list[d
     return frame.fillna("").to_dict("records") if not frame.empty else []
 
 
-def paper_account_summary(account_id: str = "paper", profile: str = "demo") -> dict:
+def paper_account_summary(account_id: str = "paper", profile: str = "runtime") -> dict:
     store = ResultStore()
     try:
         positions = store.list_paper_positions(account_id)
         symbols = positions["symbol"].astype(str).tolist() if not positions.empty else []
-        latest_date, quotes = session_quotes(profile, symbols)
+        latest_date, quotes = session_quotes(profile, symbols, include_state=False)
         prices = {s: q["price"] for s, q in quotes.items() if q["price"]}
         account = store.mark_paper_positions(prices, latest_date, account_id=account_id)
         positions = store.list_paper_positions(account_id)
@@ -448,7 +448,7 @@ def create_paper_order(
     quantity,
     price=None,
     signal_id=None,
-    profile="demo",
+    profile="runtime",
     account_id="paper",
     idempotency_key=None,
 ) -> dict:

@@ -29,8 +29,8 @@ _UNLINKED_SOURCE = {
 }
 
 
-def session_quotes(profile, symbols):
-    """Fetch raw close quotes and tradability state for the latest local market session."""
+def session_quotes(profile, symbols, *, include_state: bool = True):
+    """Fetch raw close quotes (and optional tradability state) for the latest local session."""
     engine = _engine(profile)
     date = engine.get_latest_date()
     if not date:
@@ -38,19 +38,29 @@ def session_quotes(profile, symbols):
     date = str(date)[:10]
     if not symbols:
         return date, {}
-    fields = ["raw_close", "close", "amount", "volume", "limit_up", "limit_down"]
+    fields = (
+        ["raw_close", "close", "amount", "volume", "limit_up", "limit_down"]
+        if include_state
+        else ["raw_close"]
+    )
     bars = engine.get_bars(symbols, date, date, fields=fields, strict=False, use_cache=False)
     if bars.empty:
         return date, {}
     bars = bars.loc[pd.to_datetime(bars["date"]).dt.strftime("%Y-%m-%d").eq(date)].copy()
+    if bars["symbol"].duplicated().any():
+        raise ValueError("duplicate execution quotes")
+    if not include_state:
+        prices = {}
+        for symbol, raw in zip(bars["symbol"].tolist(), bars["raw_close"].tolist()):
+            val = float(raw) if pd.notna(raw) and math.isfinite(float(raw)) and float(raw) > 0 else None
+            prices[str(symbol)] = {"price": val}
+        return date, prices
     state = engine.get_market_state(symbols, date, date, fields=["is_suspended"], use_cache=False)
     if not state.empty:
         state = state.loc[pd.to_datetime(state["date"]).dt.strftime("%Y-%m-%d").eq(date)]
         bars = bars.drop(columns=["is_suspended"], errors="ignore").merge(
             state[["symbol", "is_suspended"]], on="symbol", how="left", validate="one_to_one"
         )
-    if bars["symbol"].duplicated().any():
-        raise ValueError("duplicate execution quotes")
     for field in ("limit_up", "limit_down"):
         if field in bars:
             bars[field] = bars[field].where(bars[field].gt(0))
@@ -133,7 +143,7 @@ def _recover_rebalance_receipt(conn, account_id, signal_id, key, intent):
     """Return an existing rebalance receipt for this signal and bind any new retry alias to it."""
     prior = conn.execute(
         """SELECT request_key, report_json FROM paper_receipts
-           WHERE account_id=? AND request_key LIKE 'rebalance:%'
+           WHERE account_id=? AND request_key >= 'rebalance:' AND request_key < 'rebalance;'
              AND json_extract(report_json, '$.signal_id')=? LIMIT 1""",
         (account_id, signal_id),
     ).fetchone()
@@ -147,9 +157,19 @@ def _recover_rebalance_receipt(conn, account_id, signal_id, key, intent):
     return json.loads(prior["report_json"])
 
 
+def _paper_positions(conn, account_id: str) -> list[dict]:
+    rows = conn.execute(
+        """SELECT * FROM paper_positions
+           WHERE account_id = ?
+           ORDER BY market_value DESC, symbol""",
+        (account_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def _load_session_context(conn, store, account_id, sleeve, profile, targets, manual):
     """Load marked account state, strategy sleeve book, session quotes, and intraday usage."""
-    positions = store.list_paper_positions(account_id).to_dict("records")
+    positions = _paper_positions(conn, account_id)
     symbols = {p["symbol"] for p in positions} | set(targets)
     if manual:
         symbols.add(manual["symbol"])
@@ -169,23 +189,21 @@ def _load_session_context(conn, store, account_id, sleeve, profile, targets, man
         budget = max(0, min(books[RESERVE]["capital"], books[RESERVE]["cash"]))
         book = {"capital": budget, "cash": budget, "holdings": {}}
 
-    used = dict(
-        conn.execute(
-            """SELECT f.symbol, sum(f.quantity) FROM paper_fills f
-               JOIN paper_order_details d ON f.order_id=d.order_id
-               WHERE f.account_id=? AND d.session=? GROUP BY f.symbol""",
-            (account_id, date),
-        )
-    )
-    bought_today = dict(
-        conn.execute(
-            """SELECT f.symbol, sum(f.quantity) FROM paper_fills f
-               JOIN paper_order_details d ON f.order_id=d.order_id
-               WHERE f.account_id=? AND d.session=? AND d.sleeve=? AND f.action='buy'
-               GROUP BY f.symbol""",
-            (account_id, date, sleeve),
-        )
-    )
+    used: dict[str, float] = {}
+    bought_today: dict[str, float] = {}
+    for symbol, total_qty, sleeve_buy_qty in conn.execute(
+        """SELECT f.symbol,
+                  sum(f.quantity),
+                  sum(CASE WHEN d.sleeve=? AND f.action='buy' THEN f.quantity ELSE 0 END)
+           FROM paper_fills f
+           JOIN paper_order_details d ON f.order_id = d.order_id
+           WHERE f.account_id=? AND d.session=?
+           GROUP BY f.symbol""",
+        (sleeve, account_id, date),
+    ):
+        used[symbol] = total_qty
+        if sleeve_buy_qty:
+            bought_today[symbol] = sleeve_buy_qty
     account = store.paper_account(account_id)
     account["market_value"] = sum(p["quantity"] * marks[p["symbol"]] for p in positions)
     account["equity"] = account["cash"] + account["market_value"]
@@ -327,7 +345,7 @@ def _settle_and_record(
         status=status,
         orders_created=len(orders),
         request_key=key,
-        positions=store.list_paper_positions(account_id).to_dict("records"),
+        positions=_paper_positions(conn, account_id),
         reconciliation=allocation_state(conn, account_id),
     )
     if not report["reconciliation"]["balanced"]:
@@ -352,7 +370,7 @@ def run_paper(
     project_id=None,
     strategy_key=None,
     signal_id=None,
-    profile="demo",
+    profile="runtime",
     account_id="paper",
     preview_id=None,
     idempotency_key=None,
@@ -374,7 +392,7 @@ def run_paper(
 
     with closing(ResultStore()) as store:
         store.ensure_paper_account(account_id)
-        with store.paper_transaction() as conn:
+        with store.paper_transaction(read_only=not execute) as conn:
             if execute and key and (saved := load_receipt(conn, account_id, key, intent)):
                 return saved
 

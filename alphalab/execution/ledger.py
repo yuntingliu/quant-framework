@@ -84,12 +84,12 @@ def allocation_state(conn, account_id: str) -> dict:
     ).fetchone()
     sleeves, total_qty, mismatches = _replay_sleeves(conn, account_id, account["initial_cash"])
 
-    positions = dict(
-        conn.execute(
-            "SELECT symbol, quantity FROM paper_positions WHERE account_id=?",
-            (account_id,),
-        )
-    )
+    position_rows = conn.execute(
+        "SELECT symbol, quantity, market_price FROM paper_positions WHERE account_id=?",
+        (account_id,),
+    ).fetchall()
+    positions = {row["symbol"]: row["quantity"] for row in position_rows}
+    marks = {row["symbol"]: row["market_price"] for row in position_rows}
     holding_diffs = {
         symbol: total_qty.get(symbol, 0) - positions.get(symbol, 0)
         for symbol in total_qty.keys() | positions.keys()
@@ -100,12 +100,6 @@ def allocation_state(conn, account_id: str) -> dict:
         row[0] for row in conn.execute(_ORDER_MISMATCH_SQL, (account_id, account_id))
     )
 
-    marks = dict(
-        conn.execute(
-            "SELECT symbol, market_price FROM paper_positions WHERE account_id=?",
-            (account_id,),
-        )
-    )
     for book in sleeves.values():
         book["holdings"] = {s: q for s, q in book["holdings"].items() if abs(q) > 1e-8}
         book["market_value"] = sum(q * marks.get(s, 0) for s, q in book["holdings"].items())
