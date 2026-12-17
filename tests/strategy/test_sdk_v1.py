@@ -1499,6 +1499,31 @@ def _daily_universe_strategy_source() -> str:
     )
 
 
+def test_versioned_execution_uses_frozen_sdk_policy_and_raw_share_lots(tmp_path):
+    class MainBoardMarket(_SuspensionEngine):
+        def get_instruments(self, as_of_date):
+            return super().get_instruments(as_of_date).assign(symbol="600000.SH")
+
+    engine = MainBoardMarket()
+    engine.bars = engine.bars.assign(symbol="600000.SH", limit_up=11.0, limit_down=9.0,
+                                     is_suspended=False, volume=10_000.0, amount=100_000.0)
+    source = _daily_universe_strategy_source().replace(
+        'activation="next_session_open",',
+        'activation="next_session_close", rules_version="cn-mainboard-v1",',
+    )
+    repo = StrategyRepository(tmp_path / "versioned.db")
+    try:
+        repo.create_project("whole-lot", name="Main-board close", source=source)
+        run = run_strategy_backtest(repo, "whole-lot", "2024-01-01", "2024-01-04", engine)
+    finally:
+        repo.close()
+    first = next(e for e in run.executions if e.get("orders"))
+    assert first["rules"]["version"] == "cn-mainboard-v1"
+    assert first["orders"][0]["fill_quantity"] == 1_000
+    assert first["orders"][0]["reason"] == "capacity"
+    assert first["total_cost"] * first["capital"] == pytest.approx(first["orders"][0]["total_cost"])
+
+
 def _without_execution_data_fill(source: str) -> str:
     return source.replace(
         '@execution_data_fill(id="fill_missing_market_state", label="补齐缺失交易状态")\n',

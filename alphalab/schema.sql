@@ -257,6 +257,7 @@ CREATE TABLE IF NOT EXISTS orders (
 
 CREATE INDEX IF NOT EXISTS idx_orders_signal ON orders(signal_id);
 CREATE INDEX IF NOT EXISTS idx_orders_symbol ON orders(symbol);
+CREATE INDEX IF NOT EXISTS idx_orders_account ON orders(account_id, submitted_at DESC);
 
 CREATE TABLE IF NOT EXISTS paper_accounts (
     id TEXT PRIMARY KEY,
@@ -296,6 +297,50 @@ CREATE TABLE IF NOT EXISTS paper_fills (
 
 CREATE INDEX IF NOT EXISTS idx_paper_fills_account
     ON paper_fills(account_id, filled_at DESC);
+CREATE INDEX IF NOT EXISTS idx_paper_fills_order
+    ON paper_fills(order_id);
+
+CREATE TABLE IF NOT EXISTS paper_allocations (
+    account_id TEXT NOT NULL REFERENCES paper_accounts(id),
+    sleeve TEXT NOT NULL,
+    capital REAL NOT NULL CHECK(capital >= 0),
+    PRIMARY KEY (account_id, sleeve)
+);
+
+CREATE TABLE IF NOT EXISTS paper_signal_sources (
+    signal_id TEXT PRIMARY KEY REFERENCES signals(id),
+    strategy_key TEXT NOT NULL,
+    source_sha256 TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS paper_order_details (
+    order_id TEXT PRIMARY KEY REFERENCES orders(id),
+    sleeve TEXT NOT NULL,
+    session TEXT NOT NULL,
+    reason TEXT,
+    breakdown_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_paper_order_details_session
+    ON paper_order_details(session, sleeve);
+
+CREATE TABLE IF NOT EXISTS paper_receipts (
+    account_id TEXT NOT NULL REFERENCES paper_accounts(id),
+    request_key TEXT NOT NULL,
+    intent_hash TEXT NOT NULL,
+    report_json TEXT NOT NULL,
+    PRIMARY KEY(account_id, request_key)
+);
+
+CREATE TABLE IF NOT EXISTS paper_receipt_aliases (
+    account_id TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    intent_hash TEXT NOT NULL,
+    receipt_key TEXT NOT NULL,
+    PRIMARY KEY(account_id, request_key),
+    FOREIGN KEY(account_id, receipt_key) REFERENCES paper_receipts(account_id, request_key)
+);
 
 CREATE TABLE IF NOT EXISTS paper_nav (
     account_id TEXT NOT NULL REFERENCES paper_accounts(id) ON DELETE CASCADE,
