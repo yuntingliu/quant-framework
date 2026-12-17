@@ -4,6 +4,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import textwrap
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -85,6 +86,28 @@ def post(client, endpoint, **body):
     response = client.post("/api/paper/" + endpoint, json=body)
     assert response.is_success, response.text
     return response.json()
+
+
+_LEDGER_TABLES = (
+    "orders",
+    "paper_fills",
+    "paper_positions",
+    "paper_allocations",
+    "paper_receipts",
+    "paper_nav",
+)
+
+
+def assert_account_clean(conn, account_id: str, expected_cash: float) -> None:
+    cash = conn.execute("SELECT cash FROM paper_accounts WHERE id=?", (account_id,)).fetchone()[0]
+    assert cash == expected_cash
+    for table in _LEDGER_TABLES:
+        count = conn.execute(f"SELECT count(*) FROM {table} WHERE account_id=?", (account_id,))
+        assert count.fetchone()[0] == 0
+
+
+def check_by_name(report: dict, name: str) -> dict:
+    return next(check for check in report["checks"] if check["name"] == name)
 
 
 def settle(client, **body):
@@ -382,9 +405,7 @@ def test_atomic_rollback_and_immutable_report(desk):
     with pytest.raises(sqlite3.IntegrityError, match="lost write"):
         post(client, "rebalance/execute", **request)
     with closing(connect()) as store, store.paper_transaction() as conn:
-        assert conn.execute("SELECT cash FROM paper_accounts").fetchone()[0] == 1_000_000
-        for table in ("orders", "paper_fills", "paper_positions", "paper_allocations", "paper_nav"):
-            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+        assert_account_clean(conn, "paper", 1_000_000)
         conn.execute("DROP TRIGGER fail_receipt")
     receipt = post(client, "rebalance/execute", **request)
     assert client.get("/api/paper/reports/" + receipt["request_key"]).json() == receipt
@@ -452,18 +473,7 @@ def test_atomic_rollback_on_allocation_failure_and_partial_retry_boundary(desk):
         post(client, "rebalance/execute", **payload, confirm=True, preview_id=preview["preview_id"])
 
     with closing(connect()) as store, store.paper_transaction() as conn:
-        cash = conn.execute("SELECT cash FROM paper_accounts WHERE id='atomic'").fetchone()[0]
-        assert cash == 20_000
-        for table in (
-            "orders",
-            "paper_fills",
-            "paper_positions",
-            "paper_allocations",
-            "paper_receipts",
-            "paper_nav",
-        ):
-            count = conn.execute(f"SELECT count(*) FROM {table} WHERE account_id='atomic'")
-            assert count.fetchone()[0] == 0
+        assert_account_clean(conn, "atomic", 20_000)
         conn.execute("DROP TRIGGER fail_allocation")
 
     receipt = post(
@@ -517,38 +527,48 @@ def test_process_crash_between_fill_write_and_receipt_write_then_retry(tmp_path,
     assert preview["orders"][0]["status"] == "partial"
     assert preview["orders"][0]["fill_quantity"] == 1000
 
-    worker = "\n".join(
-        [
-            "import os, pandas as pd",
-            "from alphalab import ResultStore",
-            "from apps.api.services import paper_service",
-            f"DB = {str(db)!r}",
-            f"SIGNAL_ID = {signal_id!r}",
-            f"PREVIEW_ID = {preview['preview_id']!r}",
-            "class M:",
-            f"    def get_latest_date(self): return {SESSION!r}",
-            "    def get_bars(self, *a, **k): return pd.DataFrame([dict(",
-            f"        symbol={SYMBOL!r}, date={SESSION!r}, raw_close=10.0, close=10.0,",
-            "        volume=10000.0, amount=100000.0, limit_up=11.0, limit_down=9.0)])",
-            "    def get_market_state(self, *a, **k): return pd.DataFrame([dict(",
-            f"        symbol={SYMBOL!r}, date={SESSION!r}, is_suspended=False)])",
-            "orig = ResultStore.apply_paper_orders",
-            "def crash_after_fill(self, *a, **k):",
-            "    booked = orig(self, *a, **k)",
-            "    assert self._conn.in_transaction",
-            "    assert self._conn.execute(",
-            "        \"SELECT count(*) FROM paper_fills WHERE account_id='crash'\"",
-            "    ).fetchone()[0] == 1",
-            "    os._exit(99)",
-            "ResultStore.apply_paper_orders = crash_after_fill",
-            "paper_service.ResultStore = lambda: ResultStore(DB)",
-            "paper_service._engine = lambda profile: M()",
-            "paper_service.max_weight = lambda conn, project: 1.0",
-            "paper_service.run_paper(",
-            "    account_id='crash', profile='runtime', signal_id=SIGNAL_ID,",
-            "    preview_id=PREVIEW_ID, idempotency_key='crash-retry',",
-            "    confirm=True, execute=True)",
-        ]
+    worker = textwrap.dedent(
+        f"""\
+        import os
+        import pandas as pd
+        from alphalab import ResultStore
+        from apps.api.services import paper_service
+
+        class CrashMarket:
+            def get_latest_date(self):
+                return {SESSION!r}
+            def get_bars(self, *a, **k):
+                return pd.DataFrame([dict(
+                    symbol={SYMBOL!r}, date={SESSION!r}, raw_close=10.0, close=10.0,
+                    volume=10000.0, amount=100000.0, limit_up=11.0, limit_down=9.0,
+                )])
+            def get_market_state(self, *a, **k):
+                return pd.DataFrame([dict(symbol={SYMBOL!r}, date={SESSION!r}, is_suspended=False)])
+
+        orig = ResultStore.apply_paper_orders
+        def crash_after_fill(self, *a, **k):
+            orig(self, *a, **k)
+            assert self._conn.in_transaction
+            fills = self._conn.execute(
+                "SELECT count(*) FROM paper_fills WHERE account_id='crash'"
+            ).fetchone()[0]
+            assert fills == 1
+            os._exit(99)
+
+        ResultStore.apply_paper_orders = crash_after_fill
+        paper_service.ResultStore = lambda: ResultStore({str(db)!r})
+        paper_service._engine = lambda profile: CrashMarket()
+        paper_service.max_weight = lambda conn, project: 1.0
+        paper_service.run_paper(
+            account_id="crash",
+            profile="runtime",
+            signal_id={signal_id!r},
+            preview_id={preview['preview_id']!r},
+            idempotency_key="crash-retry",
+            confirm=True,
+            execute=True,
+        )
+        """
     )
     repo_root = str(Path(__file__).resolve().parents[2])
     env = {**os.environ, "PYTHONPATH": repo_root}
@@ -563,18 +583,7 @@ def test_process_crash_between_fill_write_and_receipt_write_then_retry(tmp_path,
     assert proc.returncode == 99, proc.stderr
 
     with closing(ResultStore(db)) as store, store.paper_transaction() as conn:
-        cash = conn.execute("SELECT cash FROM paper_accounts WHERE id='crash'").fetchone()[0]
-        assert cash == 20_000
-        for table in (
-            "orders",
-            "paper_fills",
-            "paper_positions",
-            "paper_allocations",
-            "paper_receipts",
-            "paper_nav",
-        ):
-            count = conn.execute(f"SELECT count(*) FROM {table} WHERE account_id='crash'")
-            assert count.fetchone()[0] == 0
+        assert_account_clean(conn, "crash", 20_000)
         assert allocation_state(conn, "crash")["balanced"]
 
     receipt = paper_service.run_paper(
@@ -639,7 +648,7 @@ def test_manual_order_max_weight_scope_enforces_buys_and_allows_sells(desk, monk
     assert preview["maximum_weight_scope"] == "signal_targets"
     assert preview["maximum_weight_value"] == pytest.approx(0.05)
     assert preview["maximum_weight_limit"] == pytest.approx(0.10)
-    rebalance_check = next(c for c in preview["checks"] if c["name"] == "max_weight")
+    rebalance_check = check_by_name(preview, "max_weight")
     assert rebalance_check["passed"] is True and rebalance_check["detail"] == "0.05 <= 0.1"
 
     # A manual buy linked to the 5% signal cannot exceed the 10% sleeve limit (20% > 10%).
@@ -662,7 +671,7 @@ def test_manual_order_max_weight_scope_enforces_buys_and_allows_sells(desk, monk
     oversized_report = client.get(
         "/api/paper/reports/" + oversized["request_key"], params={"account_id": "capped"}
     ).json()
-    oversized_check = next(c for c in oversized_report["checks"] if c["name"] == "max_weight")
+    oversized_check = check_by_name(oversized_report, "max_weight")
     assert oversized_check["passed"] is False and oversized_check["detail"] == "0.2 > 0.1"
     assert set(
         client.get("/api/paper/reconciliation", params={"account_id": "capped"}).json()["sleeves"]
@@ -721,7 +730,7 @@ def test_manual_order_max_weight_scope_enforces_buys_and_allows_sells(desk, monk
     sell_report = client.get(
         "/api/paper/reports/" + sell["request_key"], params={"account_id": "capped"}
     ).json()
-    sell_check = next(c for c in sell_report["checks"] if c["name"] == "max_weight")
+    sell_check = check_by_name(sell_report, "max_weight")
     assert sell_check["passed"] is True and sell_check["detail"] == "risk_reducing_sell"
     assert client.get("/api/paper/reconciliation", params={"account_id": "capped"}).json()[
         "balanced"
@@ -744,5 +753,5 @@ def test_manual_order_max_weight_scope_enforces_buys_and_allows_sells(desk, monk
     unlinked_report = client.get(
         "/api/paper/reports/" + unlinked["request_key"], params={"account_id": "unlinked"}
     ).json()
-    unlinked_check = next(c for c in unlinked_report["checks"] if c["name"] == "max_weight")
+    unlinked_check = check_by_name(unlinked_report, "max_weight")
     assert unlinked_check["passed"] is True and unlinked_check["detail"] == "unlinked_manual"

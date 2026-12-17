@@ -1239,6 +1239,63 @@ def _dispatch_execution_events(
     return next_state, next_last, pending_open, pending_close
 
 
+def _execute_versioned_target(
+    requested_target: Mapping[str, float],
+    fallback_routes: Sequence[Mapping[str, Any]],
+    current: Mapping[str, float],
+    trade_rows: pd.DataFrame,
+    field: str,
+    capital: float,
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Run the versioned whole-lot settlement rules inside the daily SDK engine."""
+    if field != "close":
+        raise ValueError("cn-mainboard-v1 requires close-session capacity")
+    quotes = settlement.market_quotes(trade_rows, field)
+    marks = {s: q["price"] for s, q in quotes.items() if q["price"]}
+    holdings = {s: w * capital / marks[s] for s, w in current.items() if s in marks}
+    unpriced_holdings = {s: w * capital for s, w in current.items() if s not in marks}
+    versioned_targets = dict(requested_target)
+    for route in fallback_routes:
+        weight = route["weight"]
+        versioned_targets[route["from"]] -= weight
+        versioned_targets[route["to"]] = versioned_targets.get(route["to"], 0) + weight
+    plan = settlement.target_plan(
+        versioned_targets,
+        quotes,
+        (1 - sum(current.values())) * capital,
+        holdings,
+        marks,
+        unpriced_holdings=unpriced_holdings,
+    )
+    executed = dict(current)
+    for order in plan["orders"]:
+        side = 1 if order["action"] == "buy" else -1
+        symbol = order["symbol"]
+        executed[symbol] = executed.get(symbol, 0.0) + side * order["notional"] / capital
+    executed = {s: w for s, w in executed.items() if w > 1e-12}
+    traded = sum(o["notional"] for o in plan["orders"]) / capital
+    impact = sum(o["impact"] for o in plan["orders"]) / capital
+    total = plan["total_cost"] / capital
+    audit = {
+        "turnover": (traded + abs(sum(executed.values()) - sum(current.values()))) / 2,
+        "traded_weight": traded,
+        "total_cost": total,
+        "impact_cost": impact,
+        "fixed_cost": total - impact,
+        "rules": dict(settlement.RULES),
+        "capital": capital,
+        "orders": plan["orders"],
+        "unfilled_notional_by_reason": plan["unfilled_notional_by_reason"],
+        "capacity_rejection_symbols": [
+            o["symbol"] for o in plan["orders"] if o["reason"] == "capacity"
+        ],
+        "cash_rejection_symbols": [
+            o["symbol"] for o in plan["orders"] if o["reason"] == "insufficient_cash"
+        ],
+    }
+    return executed, audit
+
+
 def _execute_target(
     pending: Mapping[str, Any],
     asset_values: Mapping[str, float],
@@ -1364,52 +1421,14 @@ def _execute_target(
         else pd.NaT
     )
     if policy.get("rules_version") == settlement.RULES["version"]:
-        if field != "close":
-            raise ValueError("cn-mainboard-v1 requires close-session capacity")
-        capital = execution_spec.portfolio_value * nav
-        quotes = settlement.market_quotes(trade_rows, field)
-        marks = {s: q["price"] for s, q in quotes.items() if q["price"]}
-        holdings = {s: w * capital / marks[s] for s, w in current.items() if s in marks}
-        unpriced_holdings = {s: w * capital for s, w in current.items() if s not in marks}
-        versioned_targets = dict(requested_target)
-        for route in fallback_routes:
-            weight = route["weight"]
-            versioned_targets[route["from"]] -= weight
-            versioned_targets[route["to"]] = versioned_targets.get(route["to"], 0) + weight
-        plan = settlement.target_plan(
-            versioned_targets,
-            quotes,
-            (1 - sum(current.values())) * capital,
-            holdings,
-            marks,
-            unpriced_holdings=unpriced_holdings,
+        executed, audit = _execute_versioned_target(
+            requested_target,
+            fallback_routes,
+            current,
+            trade_rows,
+            field,
+            execution_spec.portfolio_value * nav,
         )
-        executed = dict(current)
-        for order in plan["orders"]:
-            side = 1 if order["action"] == "buy" else -1
-            symbol = order["symbol"]
-            executed[symbol] = executed.get(symbol, 0.0) + side * order["notional"] / capital
-        executed = {s: w for s, w in executed.items() if w > 1e-12}
-        traded = sum(o["notional"] for o in plan["orders"]) / capital
-        impact = sum(o["impact"] for o in plan["orders"]) / capital
-        total = plan["total_cost"] / capital
-        audit = {
-            "turnover": (traded + abs(sum(executed.values()) - sum(current.values()))) / 2,
-            "traded_weight": traded,
-            "total_cost": total,
-            "impact_cost": impact,
-            "fixed_cost": total - impact,
-            "rules": dict(settlement.RULES),
-            "capital": capital,
-            "orders": plan["orders"],
-            "unfilled_notional_by_reason": plan["unfilled_notional_by_reason"],
-            "capacity_rejection_symbols": [
-                o["symbol"] for o in plan["orders"] if o["reason"] == "capacity"
-            ],
-            "cash_rejection_symbols": [
-                o["symbol"] for o in plan["orders"] if o["reason"] == "insufficient_cash"
-            ],
-        }
     else:
         executed, audit = _apply_execution_constraints(
             target, current, indexed_rows, entry_date, SimpleNamespace(execution=execution_spec)

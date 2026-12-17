@@ -17,11 +17,20 @@ from alphalab.execution.settlement import (
     market_quotes,
     quote_order,
     target_plan,
+    whole_lots,
 )
 from apps.api.services.data_service import _engine
 
+_UNLINKED_SOURCE = {
+    "project_id": None,
+    "strategy_key": None,
+    "source_sha256": None,
+    "revision": None,
+}
+
 
 def session_quotes(profile, symbols):
+    """Fetch raw close quotes and tradability state for the latest local market session."""
     engine = _engine(profile)
     date = engine.get_latest_date()
     if not date:
@@ -48,7 +57,7 @@ def session_quotes(profile, symbols):
     return date, market_quotes(bars.set_index("symbol"))
 
 
-def max_weight(conn, project_id):
+def max_weight(conn, project_id) -> float:
     row = conn.execute(
         "SELECT settings_json FROM strategy_projects WHERE id=?", (project_id,)
     ).fetchone()
@@ -56,6 +65,7 @@ def max_weight(conn, project_id):
 
 
 def load_receipt(conn, account, key, intent=None):
+    """Return a stored execution receipt by primary key or alias, rejecting intent mismatches."""
     row = conn.execute(
         """SELECT intent_hash, report_json FROM paper_receipts
            WHERE account_id=:account AND request_key=:key
@@ -69,9 +79,26 @@ def load_receipt(conn, account, key, intent=None):
         if intent is not None and row["intent_hash"] != intent:
             raise PermissionError("idempotency key already belongs to a different request")
         return json.loads(row["report_json"])
+    return None
 
 
-def _signal(store, conn, signal_id, project, strategy, profile):
+def _request_identity(
+    project_id, strategy_id, strategy_key, signal_id, profile, preview_id, idempotency_key, manual
+):
+    project = project_id or strategy_id
+    selected = strategy_key or (strategy_id if project_id else None)
+    intent = fingerprint([project, selected, signal_id, profile, manual])
+    namespace = "manual:" if manual else "rebalance:"
+    raw_key = idempotency_key or (
+        fingerprint([signal_id, manual]) if manual else signal_id or preview_id
+    )
+    key = namespace + raw_key if raw_key else None
+    return project, selected, intent, namespace, key
+
+
+def _resolve_signal(store, conn, signal_id, project, selected, profile, manual):
+    if manual and not signal_id:
+        return None, dict(_UNLINKED_SOURCE)
     if signal_id:
         signal = store.get_signal(signal_id)
     else:
@@ -79,7 +106,7 @@ def _signal(store, conn, signal_id, project, strategy, profile):
             """SELECT s.id FROM signals s LEFT JOIN paper_signal_sources p ON s.id=p.signal_id
                WHERE s.strategy_id=? AND s.profile=? AND coalesce(p.strategy_key,'main')=?
                ORDER BY s.signal_date DESC, s.generated_at DESC, s.rowid DESC LIMIT 1""",
-            (project, profile, strategy or "main"),
+            (project, profile, selected or "main"),
         ).fetchone()
         signal = store.get_signal(row[0]) if row else None
     if not signal:
@@ -87,19 +114,136 @@ def _signal(store, conn, signal_id, project, strategy, profile):
     source = conn.execute(
         "SELECT * FROM paper_signal_sources WHERE signal_id=?", (signal["id"],)
     ).fetchone()
-    selected = source["strategy_key"] if source else "main"
+    strategy = source["strategy_key"] if source else "main"
     if (
         signal["profile"] != profile
         or (project and project != signal["strategy_id"])
-        or (strategy and selected != strategy)
+        or (selected and strategy != selected)
     ):
         raise ValueError("requested project, strategy or profile differs from the frozen signal")
     return signal, {
         "project_id": signal["strategy_id"],
-        "strategy_key": selected,
+        "strategy_key": strategy,
         "revision": source["revision"] if source else None,
         "source_sha256": source["source_sha256"] if source else None,
     }
+
+
+def _recover_rebalance_receipt(conn, account_id, signal_id, key, intent):
+    """Return an existing rebalance receipt for this signal and bind any new retry alias to it."""
+    prior = conn.execute(
+        """SELECT request_key, report_json FROM paper_receipts
+           WHERE account_id=? AND request_key LIKE 'rebalance:%'
+             AND json_extract(report_json, '$.signal_id')=? LIMIT 1""",
+        (account_id, signal_id),
+    ).fetchone()
+    if not prior:
+        return None
+    if key != prior["request_key"]:
+        conn.execute(
+            "INSERT INTO paper_receipt_aliases VALUES (?,?,?,?)",
+            (account_id, key, intent, prior["request_key"]),
+        )
+    return json.loads(prior["report_json"])
+
+
+def _load_session_context(conn, store, account_id, sleeve, profile, targets, manual):
+    """Load marked account state, strategy sleeve book, session quotes, and intraday usage."""
+    positions = store.list_paper_positions(account_id).to_dict("records")
+    symbols = {p["symbol"] for p in positions} | set(targets)
+    if manual:
+        symbols.add(manual["symbol"])
+
+    # Read local market data inside the settlement transaction so quotes stay consistent.
+    date, quotes = session_quotes(profile, sorted(symbols))
+    marks = {p["symbol"]: p["market_price"] for p in positions}
+    marks.update({s: q["price"] for s, q in quotes.items() if q["price"]})
+
+    state = allocation_state(conn, account_id)
+    if not state["balanced"]:
+        raise ValueError("paper ledger does not reconcile")
+    books = state["sleeves"]
+    book = books.get(sleeve)
+    if book is None:
+        # The first unconfigured strategy can claim remaining reserve cash on its first fill.
+        budget = max(0, min(books[RESERVE]["capital"], books[RESERVE]["cash"]))
+        book = {"capital": budget, "cash": budget, "holdings": {}}
+
+    used = dict(
+        conn.execute(
+            """SELECT f.symbol, sum(f.quantity) FROM paper_fills f
+               JOIN paper_order_details d ON f.order_id=d.order_id
+               WHERE f.account_id=? AND d.session=? GROUP BY f.symbol""",
+            (account_id, date),
+        )
+    )
+    bought_today = dict(
+        conn.execute(
+            """SELECT f.symbol, sum(f.quantity) FROM paper_fills f
+               JOIN paper_order_details d ON f.order_id=d.order_id
+               WHERE f.account_id=? AND d.session=? AND d.sleeve=? AND f.action='buy'
+               GROUP BY f.symbol""",
+            (account_id, date, sleeve),
+        )
+    )
+    account = store.paper_account(account_id)
+    account["market_value"] = sum(p["quantity"] * marks[p["symbol"]] for p in positions)
+    account["equity"] = account["cash"] + account["market_value"]
+    account["total_return"] = account["equity"] / account["initial_cash"] - 1
+    return date, quotes, marks, positions, books, book, used, bought_today, account
+
+
+def _manual_max_weight(manual, book, quotes, marks, weight_limit):
+    """Evaluate single-symbol post-order weight for a signal-linked manual order."""
+    is_sell = manual["action"] == "sell"
+    scope = "risk_reducing_sell" if is_sell else "post_manual_position"
+    symbol = manual["symbol"]
+    price = quotes.get(symbol, {}).get("price") or marks.get(symbol)
+    equity = book["cash"] + sum(qty * marks.get(s, 0) for s, qty in book["holdings"].items())
+    quantity = whole_lots(manual["quantity"]) * RULES["lot_size"]
+
+    if price and equity > 0:
+        held_value = book["holdings"].get(symbol, 0) * marks.get(symbol, price)
+        sign = -1 if is_sell else 1
+        value = max(0, held_value + sign * quantity * price) / equity
+        passed = is_sell or value <= weight_limit + 1e-9
+        detail = (
+            "risk_reducing_sell"
+            if is_sell
+            else f"{value} {'<=' if passed else '>'} {weight_limit}"
+        )
+        return scope, value, passed, detail
+    if not is_sell and price:
+        return scope, None, False, "non_positive_sleeve_equity"
+    return scope, None, True, ("risk_reducing_sell" if is_sell else "missing_price")
+
+
+def _evaluate_checks(account, signal, targets, weight_limit, date, manual, book, quotes, marks):
+    """Run pre-trade risk checks and return structured check rows plus any blocking check name."""
+    gross, maximum = sum(targets.values()), max(targets.values(), default=0)
+    if manual and signal:
+        scope, value, weight_ok, weight_detail = _manual_max_weight(
+            manual, book, quotes, marks, weight_limit
+        )
+    elif manual:
+        scope, value, weight_ok, weight_detail = None, None, True, "unlinked_manual"
+    else:
+        scope, value = "signal_targets", maximum
+        weight_ok = maximum <= weight_limit + 1e-9
+        weight_detail = f"{maximum} {'<=' if weight_ok else '>'} {weight_limit}"
+
+    checks = [
+        {"name": name, "passed": passed, "detail": detail}
+        for name, passed, detail in (
+            ("account_status", account["status"] == "active", account["status"]),
+            ("signal_targets", not signal or any(w > 0 for w in targets.values()), str(len(targets))),
+            ("gross_target", gross <= 1 + 1e-9, str(gross)),
+            ("max_weight", weight_ok, weight_detail),
+            ("signal_date", not signal or str(signal["signal_date"])[:10] < date, date),
+        )
+    ]
+    blocked = next((check["name"] for check in checks if not check["passed"]), None)
+    return checks, blocked, gross, maximum, scope, value
 
 
 def _manual_plan(manual, book, quotes, used, bought_today, blocked):
@@ -112,13 +256,14 @@ def _manual_plan(manual, book, quotes, used, bought_today, blocked):
         and ((side == "buy" and price > limit) or (side == "sell" and price < limit))
     ):
         blocked = "limit_price"
+    sellable = max(0, book["holdings"].get(symbol, 0) - bought_today.get(symbol, 0))
     item = quote_order(
         symbol,
         side,
         manual["quantity"],
         quote,
         book["cash"],
-        max(0, book["holdings"].get(symbol, 0) - bought_today.get(symbol, 0)),
+        sellable,
         used=used.get(symbol, 0),
         blocked=blocked,
     )
@@ -129,6 +274,76 @@ def _manual_plan(manual, book, quotes, used, bought_today, blocked):
         + (1 if side == "sell" else -1) * item["notional"]
         - item["total_cost"],
     }
+
+
+def _simulate_capital_levels(targets, quotes, marks, capital_levels, blocked):
+    comparisons = []
+    for capital in capital_levels:
+        if not math.isfinite(capital) or capital <= 0:
+            raise ValueError("comparison capital must be positive and finite")
+        comparisons.append(target_plan(targets, quotes, capital, {}, marks, blocked=blocked))
+    return comparisons
+
+
+def _settle_and_record(
+    store, conn, account_id, sleeve, books, book, date, quotes, marks, orders, report, key, intent,
+    manual,
+):
+    """Persist marks, fills, reserve allocation, reconciliation, and receipt inside one transaction."""
+    store.mark_paper_positions(
+        {s: q["price"] for s, q in quotes.items() if q["price"]},
+        date,
+        account_id=account_id,
+    )
+    booked = store.apply_paper_orders(
+        orders,
+        account_id=account_id,
+        signal_id=report["signal_id"],
+        nav_date=date,
+        sleeve=sleeve,
+    )
+    if booked["fill_ids"] and sleeve not in books:
+        conn.execute(
+            "INSERT INTO paper_allocations VALUES (?,?,?)",
+            (account_id, sleeve, book["capital"]),
+        )
+    fills = iter(booked["fill_ids"])
+    for order, order_id in zip(orders, booked["order_ids"]):
+        order["order_id"] = order_id
+        order["fill_id"] = next(fills) if order["fill_quantity"] else None
+        if manual:
+            times = conn.execute(
+                "SELECT submitted_at, filled_at FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            order.update(dict(times))
+    statuses = {order["status"] for order in orders}
+    status = (
+        next(iter(statuses))
+        if len(statuses) == 1
+        else ("partial" if booked["fill_ids"] else "unfilled")
+    )
+    report.update(
+        booked,
+        status=status,
+        orders_created=len(orders),
+        request_key=key,
+        positions=store.list_paper_positions(account_id).to_dict("records"),
+        reconciliation=allocation_state(conn, account_id),
+    )
+    if not report["reconciliation"]["balanced"]:
+        raise ValueError("settlement did not reconcile")
+    if not manual:
+        settled = report["reconciliation"]["sleeves"].get(sleeve)
+        report["executed_weights"] = (
+            {s: q * marks[s] / settled["equity"] for s, q in settled["holdings"].items()}
+            if settled and settled["equity"]
+            else {}
+        )
+    conn.execute(
+        "INSERT INTO paper_receipts VALUES (?,?,?,?)",
+        (account_id, key, intent, json.dumps(report, allow_nan=False)),
+    )
+    return report
 
 
 def run_paper(
@@ -146,169 +361,50 @@ def run_paper(
     manual=None,
     capital_levels=(),
 ):
+    """Preview or atomically execute a paper rebalance or manual order."""
     if execute and not confirm:
         raise PermissionError("Paper execution requires confirmation")
     if execute and not (manual or signal_id or preview_id or idempotency_key):
         raise PermissionError("preview_id is required to confirm a new rebalance")
-    project = project_id or strategy_id
-    selected = strategy_key or (strategy_id if project_id else None)
-    intent = fingerprint([project, selected, signal_id, profile, manual])
-    namespace = "manual:" if manual else "rebalance:"
-    key = (
-        namespace
-        + (
-            idempotency_key
-            or (fingerprint([signal_id, manual]) if manual else signal_id or preview_id)
-        )
-        if (idempotency_key or preview_id or signal_id or manual)
-        else None
+
+    project, selected, intent, namespace, key = _request_identity(
+        project_id, strategy_id, strategy_key, signal_id, profile, preview_id,
+        idempotency_key, manual,
     )
+
     with closing(ResultStore()) as store:
         store.ensure_paper_account(account_id)
         with store.paper_transaction() as conn:
             if execute and key and (saved := load_receipt(conn, account_id, key, intent)):
                 return saved
-            if manual and not signal_id:
-                signal, source = (
-                    None,
-                    {
-                        "project_id": None,
-                        "strategy_key": None,
-                        "source_sha256": None,
-                        "revision": None,
-                    },
-                )
-            else:
-                signal, source = _signal(store, conn, signal_id, project, selected, profile)
+
+            signal, source = _resolve_signal(
+                store, conn, signal_id, project, selected, profile, manual
+            )
             if key is None:
                 key = namespace + signal["id"]
+
             if execute and signal and not manual:
-                # A signal is a single rebalance instruction even when a caller changes retry keys.
-                prior = conn.execute(
-                    """SELECT request_key, report_json FROM paper_receipts WHERE account_id=?
-                       AND request_key LIKE 'rebalance:%'
-                       AND json_extract(report_json, '$.signal_id')=? LIMIT 1""",
-                    (account_id, signal["id"]),
-                ).fetchone()
-                if prior:
-                    if key != prior["request_key"]:
-                        conn.execute(
-                            "INSERT INTO paper_receipt_aliases VALUES (?,?,?,?)",
-                            (account_id, key, intent, prior["request_key"]),
-                        )
-                    return json.loads(prior["report_json"])
+                if recovered := _recover_rebalance_receipt(conn, account_id, signal["id"], key, intent):
+                    return recovered
                 if not preview_id:
                     raise PermissionError("preview_id is required to confirm a new rebalance")
+
             targets = signal["targets"] if signal else {}
             sleeve = sleeve_id(source["project_id"], source["strategy_key"]) if signal else RESERVE
             weight_limit = max_weight(conn, source["project_id"]) if signal else 1.0
-            positions = store.list_paper_positions(account_id).to_dict("records")
-            symbols = {p["symbol"] for p in positions} | set(targets)
-            if manual:
-                symbols.add(manual["symbol"])
-            # Read current local market data while holding the same reservation as settlement.
-            date, quotes = session_quotes(profile, sorted(symbols))
-            marks = {p["symbol"]: p["market_price"] for p in positions}
-            marks.update({s: q["price"] for s, q in quotes.items() if q["price"]})
-            state = allocation_state(conn, account_id)
-            if not state["balanced"]:
-                raise ValueError("paper ledger does not reconcile")
-            books = state["sleeves"]
-            book = books.get(sleeve)
-            if book is None:
-                # The first strategy can use remaining cash. Historical holdings stay in reserve.
-                budget = max(0, min(books[RESERVE]["capital"], books[RESERVE]["cash"]))
-                book = {"capital": budget, "cash": budget, "holdings": {}}
-            used = dict(
-                conn.execute(
-                    """SELECT f.symbol,sum(f.quantity) FROM paper_fills f JOIN paper_order_details d
-                   ON f.order_id=d.order_id WHERE f.account_id=? AND d.session=? GROUP BY f.symbol""",
-                    (account_id, date),
-                )
+
+            date, quotes, marks, positions, books, book, used, bought_today, account = (
+                _load_session_context(conn, store, account_id, sleeve, profile, targets, manual)
             )
-            bought_today = dict(
-                conn.execute(
-                    """SELECT f.symbol,sum(f.quantity) FROM paper_fills f JOIN paper_order_details d
-                   ON f.order_id=d.order_id WHERE f.account_id=? AND d.session=? AND d.sleeve=?
-                   AND f.action='buy' GROUP BY f.symbol""",
-                    (account_id, date, sleeve),
-                )
+            checks, blocked, gross, maximum, weight_scope, weight_value = _evaluate_checks(
+                account, signal, targets, weight_limit, date, manual, book, quotes, marks
             )
-            account = store.paper_account(account_id)
-            account["market_value"] = sum(p["quantity"] * marks[p["symbol"]] for p in positions)
-            account["equity"] = account["cash"] + account["market_value"]
-            account["total_return"] = account["equity"] / account["initial_cash"] - 1
-            gross, maximum = sum(targets.values()), max(targets.values(), default=0)
-            max_weight_scope = "signal_targets" if signal else None
-            max_weight_value = maximum if signal else None
-            max_weight_passed = maximum <= weight_limit + 1e-9
-            comparator = "<=" if max_weight_passed else ">"
-            max_weight_detail = (
-                "unlinked_manual"
-                if manual and not signal
-                else f"{maximum} {comparator} {weight_limit}"
-            )
-            if manual and signal:
-                max_weight_scope = (
-                    "risk_reducing_sell"
-                    if manual["action"] == "sell"
-                    else "post_manual_position"
-                )
-                price = quotes.get(manual["symbol"], {}).get("price") or marks.get(manual["symbol"])
-                equity = book["cash"] + sum(
-                    quantity * marks.get(symbol, 0)
-                    for symbol, quantity in book["holdings"].items()
-                )
-                quantity = math.floor(manual["quantity"] / RULES["lot_size"] + 1e-10) * RULES[
-                    "lot_size"
-                ]
-                if price and equity > 0:
-                    held_value = book["holdings"].get(manual["symbol"], 0) * marks.get(
-                        manual["symbol"], price
-                    )
-                    sign = 1 if manual["action"] == "buy" else -1
-                    max_weight_value = max(0, held_value + sign * quantity * price) / equity
-                    max_weight_passed = (
-                        manual["action"] == "sell"
-                        or max_weight_value <= weight_limit + 1e-9
-                    )
-                    comparator = "<=" if max_weight_passed else ">"
-                    max_weight_detail = (
-                        "risk_reducing_sell"
-                        if manual["action"] == "sell"
-                        else f"{max_weight_value} {comparator} {weight_limit}"
-                    )
-                elif manual["action"] == "buy" and price:
-                    max_weight_value = None
-                    max_weight_passed = False
-                    max_weight_detail = "non_positive_sleeve_equity"
-                else:
-                    max_weight_value = None
-                    max_weight_passed = True
-                    max_weight_detail = (
-                        "risk_reducing_sell"
-                        if manual["action"] == "sell"
-                        else "missing_price"
-                    )
-            checks = [
-                {"name": name, "passed": passed, "detail": detail}
-                for name, passed, detail in (
-                    ("account_status", account["status"] == "active", account["status"]),
-                    (
-                        "signal_targets",
-                        not signal or any(w > 0 for w in targets.values()),
-                        str(len(targets)),
-                    ),
-                    ("gross_target", gross <= 1 + 1e-9, str(gross)),
-                    ("max_weight", max_weight_passed, max_weight_detail),
-                    ("signal_date", not signal or str(signal["signal_date"])[:10] < date, date),
-                )
-            ]
-            blocked = next((c["name"] for c in checks if not c["passed"]), None)
-            if manual:
-                plan = _manual_plan(manual, book, quotes, used, bought_today, blocked)
-            else:
-                plan = target_plan(
+
+            plan = (
+                _manual_plan(manual, book, quotes, used, bought_today, blocked)
+                if manual
+                else target_plan(
                     targets,
                     quotes,
                     book["cash"],
@@ -318,15 +414,11 @@ def run_paper(
                     bought_today=bought_today,
                     blocked=blocked,
                 )
+            )
             orders = plan["orders"]
-            comparisons = []
-            for capital in capital_levels:
-                if not math.isfinite(capital) or capital <= 0:
-                    raise ValueError("comparison capital must be positive and finite")
-                comparisons.append(
-                    target_plan(targets, quotes, capital, {}, marks, blocked=blocked)
-                )
-            count = conn.execute(
+            comparisons = _simulate_capital_levels(targets, quotes, marks, capital_levels, blocked)
+
+            order_count = conn.execute(
                 "SELECT count(*) FROM orders WHERE account_id=?", (account_id,)
             ).fetchone()[0]
             market_hash = fingerprint([profile, date, quotes])
@@ -337,7 +429,7 @@ def run_paper(
                     positions
                     and sorted((p["symbol"], p["quantity"], marks[p["symbol"]]) for p in positions),
                     {k: [b["capital"], b["cash"], b["holdings"]] for k, b in books.items()},
-                    count,
+                    order_count,
                     used,
                     source,
                     signal and signal["id"],
@@ -350,13 +442,14 @@ def run_paper(
             )
             if execute and preview_id and preview_id != token:
                 raise PermissionError("account, data or rules changed; refresh preview")
+
             report = {
                 **plan,
                 **source,
                 "signal_id": signal["id"] if signal else None,
-                "strategy_id": source["strategy_key"]
-                if source["source_sha256"]
-                else source["project_id"],
+                "strategy_id": (
+                    source["strategy_key"] if source["source_sha256"] else source["project_id"]
+                ),
                 "account_id": account_id,
                 "account": account,
                 "profile": profile,
@@ -381,72 +474,19 @@ def run_paper(
                 "preview_id": token,
                 "gross_target": gross,
                 "maximum_target": maximum,
-                "maximum_weight_scope": max_weight_scope,
-                "maximum_weight_value": max_weight_value,
+                "maximum_weight_scope": weight_scope,
+                "maximum_weight_value": weight_value,
                 "maximum_weight_limit": weight_limit,
                 "capital_comparison": comparisons,
-                "turnover": sum(o["notional"] for o in orders) / account["equity"]
-                if account["equity"]
-                else 0,
+                "turnover": (
+                    sum(o["notional"] for o in orders) / account["equity"]
+                    if account["equity"]
+                    else 0
+                ),
             }
             if not execute:
                 return report
-            store.mark_paper_positions(
-                {s: q["price"] for s, q in quotes.items() if q["price"]},
-                date,
-                account_id=account_id,
+            return _settle_and_record(
+                store, conn, account_id, sleeve, books, book, date, quotes, marks,
+                orders, report, key, intent, manual,
             )
-            booked = store.apply_paper_orders(
-                orders,
-                account_id=account_id,
-                signal_id=report["signal_id"],
-                nav_date=date,
-                sleeve=sleeve,
-            )
-            if booked["fill_ids"] and sleeve not in books:
-                conn.execute(
-                    "INSERT INTO paper_allocations VALUES (?,?,?)",
-                    (account_id, sleeve, book["capital"]),
-                )
-            fills = iter(booked["fill_ids"])
-            for order, order_id in zip(orders, booked["order_ids"]):
-                order["order_id"] = order_id
-                order["fill_id"] = next(fills) if order["fill_quantity"] else None
-                if manual:
-                    times = conn.execute(
-                        "SELECT submitted_at,filled_at FROM orders WHERE id=?", (order_id,)
-                    ).fetchone()
-                    order.update(dict(times))
-            statuses = {o["status"] for o in orders}
-            status = (
-                next(iter(statuses))
-                if len(statuses) == 1
-                else "partial"
-                if booked["fill_ids"]
-                else "unfilled"
-            )
-            report.update(
-                booked,
-                status=status,
-                orders_created=len(orders),
-                request_key=key,
-                positions=store.list_paper_positions(account_id).to_dict("records"),
-                reconciliation=allocation_state(conn, account_id),
-            )
-            if not report["reconciliation"]["balanced"]:
-                raise ValueError("settlement did not reconcile")
-            if not manual:
-                settled_book = report["reconciliation"]["sleeves"].get(sleeve)
-                report["executed_weights"] = (
-                    {
-                        s: q * marks[s] / settled_book["equity"]
-                        for s, q in settled_book["holdings"].items()
-                    }
-                    if settled_book and settled_book["equity"]
-                    else {}
-                )
-            conn.execute(
-                "INSERT INTO paper_receipts VALUES (?,?,?,?)",
-                (account_id, key, intent, json.dumps(report, allow_nan=False)),
-            )
-            return report

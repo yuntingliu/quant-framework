@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -26,6 +26,20 @@ from apps.api.services.strategy_service import preview_project
 router = APIRouter(prefix="/api/paper", tags=["paper"])
 
 
+@contextmanager
+def _paper_http_errors(*, not_found: str | None = None):
+    try:
+        yield
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=not_found or str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except MissingDataError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @router.get("/orders")
 def orders(limit: int = 100, account_id: str | None = None) -> list[dict]:
     return list_paper_orders(limit=limit, account_id=account_id)
@@ -36,13 +50,10 @@ def open_account(request: PaperAccountRequest) -> dict:
     allocations = {sleeve_id(a.project_id, a.strategy_key): a.capital for a in request.allocations}
     if len(allocations) != len(request.allocations):
         raise HTTPException(status_code=422, detail="duplicate strategy allocation")
-    try:
-        with closing(ResultStore()) as store:
-            return configure_account(
-                store, request.account_id.strip().lower(), request.initial_cash, allocations
-            )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with _paper_http_errors(), closing(ResultStore()) as store:
+        return configure_account(
+            store, request.account_id.strip().lower(), request.initial_cash, allocations
+        )
 
 
 @router.get("/reports/{request_key}")
@@ -65,7 +76,7 @@ def reconcile(account_id: str = "paper") -> dict:
 def freeze_signal(request: PaperSignalRequest) -> dict:
     if not request.confirm_python_execution:
         raise HTTPException(status_code=409, detail="strategy execution requires confirmation")
-    try:
+    with _paper_http_errors():
         preview = preview_project(
             request.project_id,
             strategy_id=request.strategy_key,
@@ -95,22 +106,12 @@ def freeze_signal(request: PaperSignalRequest) -> dict:
             "source_sha256": preview["source_sha256"],
             "revision": preview["revision"],
         }
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except MissingDataError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/account")
 def account(account_id: str = "paper", profile: Literal["runtime"] = "runtime") -> dict:
-    try:
+    with _paper_http_errors():
         return paper_account_summary(account_id, profile)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except MissingDataError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/fills")
@@ -120,33 +121,19 @@ def fills(account_id: str = "paper", limit: int = 100) -> list[dict]:
 
 @router.post("/rebalance/preview")
 def preview(request: PaperRebalanceRequest) -> dict:
-    try:
+    with _paper_http_errors(not_found="signal not found"):
         return preview_paper_rebalance(**request.model_dump(exclude={"confirm"}))
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="signal not found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except MissingDataError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/rebalance/execute")
 def execute(request: PaperRebalanceRequest) -> dict:
-    try:
+    with _paper_http_errors(not_found="signal not found"):
         return execute_paper_rebalance(**request.model_dump())
-    except PermissionError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="signal not found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except MissingDataError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/orders")
 def submit_order(request: PaperOrderRequest) -> dict:
-    try:
+    with _paper_http_errors(not_found="symbol not found"):
         return create_paper_order(
             request.symbol,
             request.action,
@@ -157,11 +144,3 @@ def submit_order(request: PaperOrderRequest) -> dict:
             request.account_id,
             request.idempotency_key,
         )
-    except PermissionError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="symbol not found") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except MissingDataError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
