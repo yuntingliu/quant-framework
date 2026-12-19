@@ -24,12 +24,13 @@ hashed into the report digest.
 | `indexes` | Optional index ids whose constituent snapshots are audited. |
 | `max_rows` | Scan budget for one evaluation. |
 
-`scope.datasets` is derived: every declared dataset plus `rq.bars`, which is the
-local research calendar.
+`scope.datasets` includes each declared dataset plus `rq.bars`. Daily bar coverage
+uses an independent [exchange calendar](14_SESSION_COVERAGE.md) with suspension
+and instrument evidence. The calendar check also runs without a field list.
 
 The contract is intentionally explicit. A project's `DATA_REQUIREMENTS` already
 lists factor inputs; the caller maps those to dataset fields. A readiness check
-without declared fields can only judge dataset presence and date coverage.
+without declared fields still checks session coverage and the state of observed bars.
 
 ## Statuses
 
@@ -53,7 +54,8 @@ from `evaluated_rules` instead of reporting a pass.
 | Rule | Checks | Default level |
 | --- | --- | --- |
 | `coverage.fields` | Required field coverage over scoped bar keys, canonical rows, and symbol coverage | `blocked` at zero, `warning` below complete |
-| `coverage.dates` | Each dataset's stored date range against the requested bounds; 7 days for daily data, one annual reporting deadline (121 days) for quarterly statements | `blocked` |
+| `coverage.dates` | Catalog health and non-bar date bounds through the decision date | `blocked` |
+| `coverage.sessions` | Expected security-days, listing boundaries and suspension evidence for mainland daily bars | `blocked` for confirmed defects, `not_evaluated` for uncertainty |
 | `keys.duplicates` | Duplicate primary keys inside the scope | `blocked` |
 | `schema.partitions` | Partition columns against the dataset contract; emits a schema fingerprint | `blocked` when a key column is missing, otherwise `warning` |
 | `pit.available_date` | Canonical `available_date` against the later first disclosure of both statements | `blocked` when availability precedes disclosure, `warning` after 31 days |
@@ -166,8 +168,8 @@ report.
   so the audit reports snapshot age rather than daily accuracy.
 - No corporate-action dataset exists. Adjustment audits can detect impossible
   ratios and unexplained jumps, but cannot confirm the corporate action.
-- The local calendar is the observed sessions in stored market data. A session
-  missing from every dataset cannot be detected.
+- The fixed universe uses XSHG as a proxy for Shenzhen. Session gaps without
+  reliable trading evidence require investigation before any automatic bar repair.
 - Canonical fundamentals do not retain `info_date` or `if_adjusted`; point-in-time
   rules join statement staging. If staging is missing, the rule reports
   `not_evaluated` rather than assuming the canonical row is correct.
@@ -183,6 +185,9 @@ report.
   to investigate; it is never treated as proof that the data is complete.
 
 ## Verification
+
+- `tests/dataio/test_session_*.py` covers missing security-days, snapshot and
+  budget boundaries, ambiguous trading evidence and stale repair plans.
 
 - `tests/dataio/test_research_readiness.py` seeds missing fields, late
   disclosure, revisions, future constituents, old partitions, duplicate keys,

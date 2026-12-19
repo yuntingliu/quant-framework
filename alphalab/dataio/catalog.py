@@ -158,6 +158,23 @@ class _FileCoverage:
 _COVERAGE_LOCK = RLock()
 
 
+def market_dates(values: pd.Series) -> pd.Series:
+    """Use identical Shanghai dates for partition bounds and scoped daily keys."""
+    if isinstance(values.dtype, pd.DatetimeTZDtype):
+        return values.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None).dt.normalize()
+    if pd.api.types.is_datetime64_any_dtype(values):
+        return values.dt.normalize()
+    # Parse YYYYMMDD as a date, never as nanoseconds since 1970.
+    labels = values.astype("string").str.strip().str.replace(r"^(\d{8})\.0+$", r"\1", regex=True)
+    valid = labels.str.match(r"^(?:\d{8}|\d{4}-\d{2}-\d{2})(?:[ T].*)?$")
+    aware = labels.str.contains(r"[ T].*(?:Z|[+-]\d{2}:?\d{2})$", na=False)
+    days = pd.to_datetime(labels.where(valid & ~aware), format="ISO8601", errors="coerce")
+    if aware.any():
+        instants = pd.to_datetime(labels[valid & aware], format="ISO8601", errors="coerce", utc=True)
+        days.loc[instants.index] = instants.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None)
+    return days.dt.normalize()
+
+
 @lru_cache(maxsize=512)
 def _file_coverage(
     path: Path, size: int, modified_ns: int, changed_ns: int, date_column: str | None,
@@ -174,7 +191,14 @@ def _file_coverage(
         table = parquet.read(columns=columns)
         start = end = None
         if date_column and date_column in names:
-            dates = pd.to_datetime(table[date_column].unique().to_pandas(), errors="coerce").dropna()
+            date_values = table[date_column].unique()
+            values = date_values.to_pandas()
+            parsed = (
+                market_dates(values)
+                if date_column in {"date", "snapshot_date"}
+                else pd.to_datetime(values, errors="coerce")
+            )
+            dates = parsed.dropna()
             if not dates.empty:
                 start, end = pd.Timestamp(dates.min()), pd.Timestamp(dates.max())
         symbols = frozenset(
@@ -185,8 +209,6 @@ def _file_coverage(
         if date_column and date_column in names and "symbol" in names:
             # Market symbol discovery excludes rows with an unusable date, just
             # like the provider's normalized bars view.
-            date_values = table[date_column].unique()
-            parsed = pd.to_datetime(date_values.to_pandas(), errors="coerce")
             if parsed.isna().any():
                 valid_values = date_values.filter(parsed.notna().to_numpy())
                 valid_rows = table.filter(pc.is_in(table[date_column], value_set=valid_values))

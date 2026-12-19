@@ -14,35 +14,49 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 
-from alphalab.dataio.catalog import DATASETS
+from alphalab.dataio.catalog import DATASETS, market_dates
 from alphalab.dataio.fundamentals import DISCLOSURE_LAG_DAYS
 from alphalab.dataio.runtime import RuntimeStore
+from alphalab.dataio.session_coverage import (
+    MAX_RANGES,
+    MAX_SESSION_KEYS,
+    SESSION_RULE,
+    CalendarUnavailable,
+    Gap,
+    audit_sessions,
+    known_states,
+    market_sessions,
+)
 
 Level = Literal["blocked", "warning", "not_evaluated"]
 Status = Literal["ready", "warning", "partial", "blocked"]
 
 # Bump one entry when a rule's meaning changes so stored reports stay comparable.
 _RULE_VERSIONS: dict[str, int] = {
-    "coverage.fields": 1,
-    "coverage.dates": 1,
-    "keys.duplicates": 1,
-    "schema.partitions": 1,
+    "coverage.fields": 3,
+    "coverage.dates": 2,
+    SESSION_RULE: 3,
+    "keys.duplicates": 3,
+    "schema.partitions": 2,
     "pit.available_date": 1,
     "pit.first_disclosure": 1,
     "pit.revision_present": 1,
     "pit.late_disclosure": 1,
     "universe.future_constituent": 1,
-    "prices.adjustment": 1,
-    "execution.partial_state": 1,
+    "prices.adjustment": 3,
+    "execution.partial_state": 2,
 }
 RULE_VERSION = "readiness-v1:" + hashlib.sha256(
     json.dumps(_RULE_VERSIONS, sort_keys=True).encode("utf-8")
@@ -82,6 +96,10 @@ _ADJUSTMENT_JUMP = 0.20
 
 class _BudgetExceeded(RuntimeError):
     """Raised when a rule scans past the configured row budget."""
+
+
+class _InvalidPartition(ValueError):
+    """A partition cannot establish the keys needed by a rule."""
 
 
 class ScanBudget:
@@ -302,11 +320,13 @@ class _Context:
         self.budget = ScanBudget(scope.max_rows)
         self.symbols = frozenset(scope.symbols)
         self.start = pd.Timestamp(scope.start)
-        self.end = pd.Timestamp(scope.end)
         self.as_of = pd.Timestamp(scope.as_of or scope.end)
+        self.end = min(pd.Timestamp(scope.end), self.as_of)
         self._disclosures: pd.DataFrame | None = None
         self._canonical: pd.DataFrame | None = None
         self._bar_keys: pd.DataFrame | None = None
+        self._states: pd.DataFrame | None = None
+        self.session_evidence: dict[str, Any] = {}
 
     # -- bounded readers ---------------------------------------------------
     def frames(
@@ -326,27 +346,36 @@ class _Context:
         date_column = spec.date_column
         for path in self.store.catalog.files(dataset, start=lower, end=upper):
             self.budget.spend(0, files=1)
-            available = set(pq.ParquetFile(path).schema_arrow.names)
-            selected = [name for name in columns if name in available]
-            if date_column and date_column not in selected:
-                selected.append(date_column)
-            if dataset_symbols and "symbol" not in selected and "symbol" in available:
-                selected.append("symbol")
-            frame = pd.read_parquet(path, columns=selected)
-            if date_column and date_column in frame:
-                dates = pd.to_datetime(frame[date_column], errors="coerce").dt.normalize()
-                keep = dates.between(lower, upper)
-                frame = frame.loc[keep]
-                dates = dates.loc[keep]
-                frame = frame.assign(__date=dates)
-            if dataset_symbols and "symbol" in frame:
-                frame = frame.loc[
-                    frame["symbol"].astype(str).str.upper().isin(self.symbols)
-                ]
-            if frame.empty:
-                continue
-            self.budget.spend(len(frame))
-            yield frame
+            with pq.ParquetFile(path) as parquet:
+                available = set(parquet.schema_arrow.names)
+                if (date_column and date_column not in available) or (
+                    dataset in {"rq.bars", "rq.paused", "rq.instruments"}
+                    and "symbol" not in available
+                ):
+                    raise _InvalidPartition(f"Missing date or symbol key in {dataset}/{path.name}")
+                selected = [name for name in dict.fromkeys(columns) if name in available]
+                if date_column and date_column not in selected:
+                    selected.append(date_column)
+                if dataset_symbols and "symbol" not in selected and "symbol" in available:
+                    selected.append("symbol")
+                # Bound projection memory even for a sparse scope in a large partition.
+                for batch in parquet.iter_batches(columns=selected, batch_size=65_536):
+                    frame = batch.to_pandas()
+                    if date_column:
+                        if date_column in {"date", "snapshot_date"}:
+                            dates = market_dates(frame[date_column])
+                            if dates.isna().any() and dataset in {"rq.bars", "rq.paused", "rq.instruments"}:
+                                raise _InvalidPartition(f"Invalid market date in {dataset}/{path.name}")
+                        else:
+                            dates = pd.to_datetime(frame[date_column], errors="coerce").dt.normalize()
+                        frame = frame.assign(__date=dates).loc[dates.between(lower, upper)]
+                    if dataset_symbols and "symbol" in frame:
+                        codes = frame["symbol"].astype(str).str.strip().str.upper()
+                        frame = frame.assign(symbol=codes).loc[codes.isin(self.symbols)]
+                    if frame.empty:
+                        continue
+                    self.budget.spend(len(frame))
+                    yield frame
 
     def collect(self, dataset: str, columns: Sequence[str], **kwargs: Any) -> pd.DataFrame:
         frames = list(self.frames(dataset, columns, **kwargs))
@@ -355,13 +384,41 @@ class _Context:
         return pd.concat(frames, ignore_index=True)
 
     def bar_keys(self) -> pd.DataFrame:
-        """Observed (date, symbol) bars in the scope; the research calendar."""
+        """Observed (date, symbol) bars in the scope; not a reference calendar."""
 
         if self._bar_keys is None:
             self._bar_keys = self.collect(
                 "rq.bars", ("date", "symbol"), dataset_symbols=True
             )
         return self._bar_keys
+
+    def suspension_states(self) -> pd.DataFrame:
+        if self._states is None:
+            self._states = known_states(self.collect("rq.paused", ("date", "symbol", "paused")))
+        return self._states
+
+    def instruments(self) -> pd.DataFrame:
+        """Keep all ties at the latest snapshot available by the decision date."""
+        latest = pd.DataFrame()
+        for batch in self.frames(
+            "rq.instruments",
+            ("snapshot_date", "symbol", "listed_date", "de_listed_date", "retrieved_at"),
+            start=pd.Timestamp("1990-01-01"),
+            end=self.as_of,
+        ):
+            # The vendor adapter labels today's reference data with a requested
+            # snapshot date, and records actual retrieval in naive UTC.
+            if "retrieved_at" in batch:
+                fetched = pd.to_datetime(batch["retrieved_at"], errors="coerce", utc=True)
+                local_day = fetched.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None).dt.normalize()
+                batch = batch.loc[batch["retrieved_at"].isna() | local_day.le(self.as_of)]
+            if batch.empty:
+                continue
+            if not latest.empty:
+                batch = pd.concat([latest, batch], ignore_index=True)
+            newest = batch.groupby("symbol")["__date"].transform("max")
+            latest = batch.loc[batch["__date"].eq(newest)]
+        return latest
 
     def canonical(self) -> pd.DataFrame:
         if self._canonical is None:
@@ -440,6 +497,17 @@ def _remedy(
 # -- rules -----------------------------------------------------------------
 
 
+def _usable_bar_values(name: str, series: pd.Series) -> pd.Series:
+    """Use the same required-field contract on first read and after a sync."""
+    numeric = {
+        "open", "high", "low", "close", "volume", "amount",
+        "raw_close", "raw_open", "raw_high", "raw_low",
+    }
+    if name in numeric or pd.api.types.is_numeric_dtype(series):
+        return np.isfinite(pd.to_numeric(series, errors="coerce")).fillna(False)
+    return series.notna()
+
+
 def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
     if not ctx.scope.fields:
         return None
@@ -456,13 +524,22 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                         "blocked",
                         "No daily factor rows exist in the requested scope",
                         {"dataset": dataset, "fields": list(required), "rows": 0},
-                        _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end, fields=required),
+                        _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=required),
+                    )
+                )
+                continue
+            missing = _missing_columns(frame, ("symbol", "field", "value"))
+            if missing:
+                findings.append(
+                    Finding(
+                        "coverage.fields", "blocked", "Daily factor inputs are missing",
+                        {"dataset": dataset, "missing_columns": missing},
                     )
                 )
                 continue
             observed = {str(value) for value in frame["field"].dropna().unique()}
             values = pd.to_numeric(frame["value"], errors="coerce")
-            valid = frame.loc[values.notna()]
+            valid = frame.loc[np.isfinite(values).fillna(False)]
             for name in required:
                 if name not in observed:
                     findings.append(
@@ -471,7 +548,7 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                             "blocked",
                             f"Daily factor {name!r} is absent from the stored data",
                             {"dataset": dataset, "field": name, "covered": 0, "expected": expected},
-                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end, fields=[name]),
+                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=[name]),
                         )
                     )
                     continue
@@ -494,7 +571,7 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                                 "expected": expected,
                                 "coverage": round(coverage, 4),
                             },
-                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end, fields=[name]),
+                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=[name]),
                         )
                     )
         elif dataset == "canonical.fundamentals":
@@ -506,7 +583,7 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                         "blocked",
                         "No canonical fundamentals exist in the requested scope",
                         {"dataset": dataset, "fields": list(required), "rows": 0},
-                        _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end, fields=required),
+                        _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=required),
                     )
                 )
                 continue
@@ -518,7 +595,7 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                         "blocked",
                         f"Canonical field {name!r} is absent from the stored schema",
                         {"dataset": dataset, "field": name, "reason": "missing_column"},
-                        _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end, fields=required),
+                        _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=required),
                     )
                 )
             covered_symbols = {str(value).upper() for value in frame["symbol"].dropna().unique()}
@@ -530,7 +607,7 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                         "blocked",
                         f"No canonical fundamentals for {len(uncovered)} scoped symbols",
                         {"dataset": dataset, "symbols": uncovered[:20], "symbol_count": len(uncovered)},
-                        _remedy(dataset, symbols=uncovered, start=ctx.scope.start, end=ctx.scope.end, fields=required),
+                        _remedy(dataset, symbols=uncovered, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=required),
                     )
                 )
             for name in required:
@@ -551,12 +628,15 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                                 "coverage": round(coverage, 4),
                                 "rows": len(frame),
                             },
-                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end, fields=[name]),
+                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=[name]),
                         )
                     )
         elif dataset == "rq.bars":
             frame = ctx.collect("rq.bars", ("date", "symbol", *required))
-            empty = len(frame) == 0
+            # Only the session rule can justify an exact bar request. An
+            # empty slice can also mean every security was suspended.
+            if frame.empty:
+                continue
             for name in required:
                 if name not in frame.columns:
                     findings.append(
@@ -565,19 +645,17 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                             "blocked",
                             f"Bar field {name!r} is absent from the stored schema",
                             {"dataset": dataset, "field": name},
-                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
                         )
                     )
                     continue
-                coverage = 0.0 if empty else float(frame[name].notna().mean())
+                coverage = float(_usable_bar_values(name, frame[name]).mean())
                 if coverage < 1.0:
                     findings.append(
                         Finding(
                             "coverage.fields",
                             "blocked" if coverage <= 0 else "warning",
-                            f"Bar field {name!r} is non-null for {coverage:.1%} of scoped rows",
+                            f"Bar field {name!r} is usable for {coverage:.1%} of scoped rows",
                             {"dataset": dataset, "field": name, "coverage": round(coverage, 4), "rows": len(frame)},
-                            _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
                         )
                     )
     return findings
@@ -600,6 +678,19 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
     for dataset in ctx.scope.datasets:
         tolerance = _date_tolerance(dataset)
         status = ctx.store.catalog.status(dataset)
+        # Session checks select exact bar repairs. A catalog-wide request could
+        # otherwise include suspended days and override the point-in-time cutoff.
+        if dataset == "rq.bars":
+            if status["status"] not in {"ready", "missing"}:
+                findings.append(
+                    Finding(
+                        "coverage.dates",
+                        "blocked",
+                        f"Dataset {dataset} is {status['status']}",
+                        {"dataset": dataset, "status": status["status"]},
+                    )
+                )
+            continue
         if status["status"] != "ready":
             findings.append(
                 Finding(
@@ -607,7 +698,7 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                     "blocked",
                     f"Dataset {dataset} is {status['status']}",
                     {"dataset": dataset, "status": status["status"]},
-                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
+                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat()),
                 )
             )
             continue
@@ -629,8 +720,12 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                     "coverage.dates",
                     "blocked",
                     f"Dataset {dataset} starts at {start:%Y-%m-%d}, after the requested {ctx.scope.start}",
-                    {"dataset": dataset, "required_start": ctx.scope.start, "actual_start": f"{start:%Y-%m-%d}"},
-                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
+                    {
+                        "dataset": dataset,
+                        "required_start": ctx.scope.start,
+                        "actual_start": f"{start:%Y-%m-%d}",
+                    },
+                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat()),
                 )
             )
         if end < ctx.end - timedelta(days=tolerance):
@@ -638,9 +733,110 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
                 Finding(
                     "coverage.dates",
                     "blocked",
-                    f"Dataset {dataset} ends at {end:%Y-%m-%d}, before the requested {ctx.scope.end}",
-                    {"dataset": dataset, "required_end": ctx.scope.end, "actual_end": f"{end:%Y-%m-%d}"},
-                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
+                    f"Dataset {dataset} ends at {end:%Y-%m-%d}, before the requested {ctx.end.date().isoformat()}",
+                    {
+                        "dataset": dataset,
+                        "required_end": ctx.end.date().isoformat(),
+                        "actual_end": f"{end:%Y-%m-%d}",
+                    },
+                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat()),
+                )
+            )
+    return findings
+
+
+def _rule_session_coverage(ctx: _Context) -> list[Finding]:
+    end = min(ctx.as_of, ctx.end)
+    symbols = tuple(sorted(s for s in ctx.symbols if re.fullmatch(r"[0-9]{6}\.(SH|SZ)", s)))
+    unsupported = sorted(ctx.symbols.difference(symbols))
+    findings: list[Finding] = []
+    if unsupported:
+        findings.append(
+            Finding(
+                SESSION_RULE,
+                "not_evaluated",
+                "No reference calendar for these symbols",
+                {"symbols": unsupported[:20], "symbol_count": len(unsupported), "dataset": "rq.bars"},
+            )
+        )
+    if not symbols:
+        return findings
+    try:
+        days, source = market_sessions(ctx.start, end)
+    except CalendarUnavailable as exc:
+        return findings + [
+            Finding(SESSION_RULE, "not_evaluated", str(exc), {"dataset": "rq.bars"})
+        ]
+    ctx.session_evidence = source
+    if days.empty:
+        return findings
+    # Reserve work before allocating a symbol-by-session grid.
+    cells = len(days) * len(symbols)
+    if cells > MAX_SESSION_KEYS:
+        return findings + [
+            Finding(
+                SESSION_RULE,
+                "not_evaluated",
+                f"Session grid exceeds {MAX_SESSION_KEYS:,} keys; narrow the scope",
+                {"keys": cells, "dataset": "rq.bars"},
+            )
+        ]
+    ctx.budget.spend(cells)
+    counts, confirmed, uncertain = audit_sessions(
+        symbols, days, ctx.bar_keys(), ctx.suspension_states(), ctx.instruments()
+    )
+    ctx.session_evidence = {**source, **counts}
+    evidence = {"dataset": "rq.bars", "calendar": source, **counts}
+    if counts.get("ambiguous_lifetimes"):
+        findings.append(
+            Finding(
+                SESSION_RULE,
+                "not_evaluated",
+                "Invalid or conflicting listing dates in the latest available snapshot",
+                {**evidence, "dataset": "rq.instruments"},
+            )
+        )
+    if counts["outside_lifetime"]:
+        findings.append(
+            Finding(
+                SESSION_RULE,
+                "blocked",
+                "Observed bars conflict with the dated listing interval",
+                evidence,
+            )
+        )
+    categories: tuple[tuple[str, list[Gap], Level, str], ...] = (
+        ("missing_keys", confirmed, "blocked", "Trading confirmed but bars missing"),
+        (
+            "unknown_keys",
+            uncertain,
+            "not_evaluated",
+            "Absent bars with uncertain trading state or listing interval",
+        ),
+    )
+    for key, gaps, level, reason in categories:
+        if counts[key] and not gaps:
+            findings.append(
+                Finding(
+                    SESSION_RULE,
+                    level,
+                    f"{reason} in more than {MAX_RANGES} ranges; narrow the scope",
+                    {**evidence, "truncated": True},
+                )
+            )
+        for gap in gaps:
+            detail = {**evidence, "symbols": list(gap.symbols), "start": gap.start, "end": gap.end}
+            remedy = None
+            if level == "blocked":
+                remedy = _remedy("rq.bars", symbols=gap.symbols, start=gap.start, end=gap.end)
+            findings.append(
+                Finding(
+                    SESSION_RULE,
+                    level,
+                    f"{reason}: {gap.start}..{gap.end} ({', '.join(gap.symbols[:3])}"
+                    f"{' ...' if len(gap.symbols) > 3 else ''})",
+                    detail,
+                    remedy,
                 )
             )
     return findings
@@ -650,13 +846,14 @@ def _rule_keys_duplicates(ctx: _Context) -> list[Finding]:
     findings: list[Finding] = []
     for dataset in ctx.scope.datasets:
         spec = DATASETS[dataset]
-        frame = ctx.collect(dataset, spec.key_columns)
+        frame = ctx.bar_keys() if dataset == "rq.bars" else ctx.collect(dataset, spec.key_columns)
         if frame.empty:
             continue
         keys = [name for name in spec.key_columns if name in frame.columns]
         if len(keys) != len(spec.key_columns):
             continue
-        duplicates = int(frame.duplicated(keys).sum())
+        key_values = ["__date", "symbol"] if dataset == "rq.bars" else keys
+        duplicates = int(frame.duplicated(key_values).sum())
         if duplicates:
             findings.append(
                 Finding(
@@ -698,7 +895,9 @@ def _rule_schema_partitions(ctx: _Context) -> list[Finding]:
                         "missing_columns": missing,
                         "schema_fingerprint": fingerprint,
                     },
-                    _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.scope.end),
+                    None if dataset == "rq.bars" else _remedy(
+                        dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat()
+                    ),
                 )
             )
             reported += 1
@@ -984,10 +1183,21 @@ def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
     frame = ctx.collect("rq.bars", ("date", "symbol", "close", "raw_close"))
     if frame.empty:
         return []
+    missing = _missing_columns(frame, ("close", "raw_close"))
+    if missing:
+        return [
+            Finding(
+                "prices.adjustment",
+                "not_evaluated",
+                "Price adjustment inputs are missing",
+                {"dataset": "rq.bars", "missing_columns": missing},
+            )
+        ]
     close = pd.to_numeric(frame["close"], errors="coerce")
     raw = pd.to_numeric(frame["raw_close"], errors="coerce")
     ratio = close / raw.where(raw.gt(0))
-    invalid = int((~ratio.notna() | ~(ratio > 0)).sum())
+    usable = (np.isfinite(ratio) & ratio.gt(0)).fillna(False)
+    invalid = int((~usable).sum())
     findings: list[Finding] = []
     if invalid:
         findings.append(
@@ -998,9 +1208,9 @@ def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
                 {"rows": invalid},
             )
         )
-    working = frame.assign(ratio=ratio).dropna(subset=["ratio"]).sort_values(["symbol", "__date"])
+    working = frame.assign(ratio=ratio).loc[usable].sort_values(["symbol", "__date"])
     working["change"] = working.groupby("symbol")["ratio"].pct_change().abs()
-    jumps = working.loc[working["change"].gt(_ADJUSTMENT_JUMP)]
+    jumps = working.loc[np.isfinite(working["change"]) & working["change"].gt(_ADJUSTMENT_JUMP)]
     if not jumps.empty:
         findings.append(
             Finding(
@@ -1030,7 +1240,7 @@ def _rule_execution_partial_state(ctx: _Context) -> list[Finding]:
     bars = ctx.bar_keys()
     if bars.empty:
         return []
-    paused = ctx.collect("rq.paused", ("date", "symbol", "paused"))
+    paused = ctx.suspension_states()
     if paused.empty:
         return [
             Finding(
@@ -1060,6 +1270,7 @@ def _rule_execution_partial_state(ctx: _Context) -> list[Finding]:
 _RULES: dict[str, Any] = {
     "coverage.fields": _rule_coverage_fields,
     "coverage.dates": _rule_coverage_dates,
+    SESSION_RULE: _rule_session_coverage,
     "keys.duplicates": _rule_keys_duplicates,
     "schema.partitions": _rule_schema_partitions,
     "pit.available_date": _rule_pit_available_date,
@@ -1072,19 +1283,23 @@ _RULES: dict[str, Any] = {
 }
 
 
-def _data_version(store: RuntimeStore, datasets: Iterable[str]) -> dict[str, Any]:
+def _data_version(
+    store: RuntimeStore, datasets: Iterable[str], session_evidence: dict[str, Any]
+) -> dict[str, Any]:
     entries: dict[str, Any] = {}
     for dataset in sorted(datasets):
         files = store.catalog.files(dataset)
         digest = hashlib.sha256()
         for path in files:
             stat = path.stat()
-            digest.update(f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}".encode("ascii"))
+            relative = path.relative_to(store.root).as_posix()
+            digest.update(f"{relative}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
         entries[dataset] = {"files": len(files), "digest": digest.hexdigest()[:16]}
+    sources = {"datasets": entries, "session_coverage": session_evidence}
     aggregate = hashlib.sha256(
-        json.dumps(entries, sort_keys=True).encode("utf-8")
+        json.dumps(sources, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
-    return {"datasets": entries, "aggregate": aggregate}
+    return {**sources, "aggregate": aggregate}
 
 
 def evaluate(
@@ -1104,6 +1319,12 @@ def evaluate(
     for name in sorted(_RULES):
         try:
             result = _RULES[name](context)
+        except (_InvalidPartition, pa.ArrowInvalid, OSError) as exc:
+            # Corrupt evidence cannot prove a missing session or justify a sync.
+            reason = str(exc) if isinstance(exc, _InvalidPartition) else "Unreadable partition"
+            findings.append(Finding(name, "not_evaluated", reason, {"error": type(exc).__name__}))
+            unevaluated.append({"rule": name, "reason": reason})
+            continue
         except _BudgetExceeded as exc:
             findings.append(
                 Finding(
@@ -1134,7 +1355,9 @@ def evaluate(
         findings=tuple(findings),
         evaluated_rules=tuple(evaluated),
         unevaluated_rules=tuple(unevaluated),
-        data_version=_data_version(runtime, scope.datasets),
+        data_version=_data_version(
+            runtime, {*scope.datasets, "rq.paused", "rq.instruments"}, context.session_evidence
+        ),
         checked_at=stamp,
     )
 

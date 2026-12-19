@@ -11,13 +11,23 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
+import pandas as pd
+
 from alphalab.dataio.errors import DataLoadError
-from alphalab.dataio.readiness import ReadinessReport, ResearchScope, evaluate
+from alphalab.dataio.readiness import (
+    ReadinessReport,
+    ResearchScope,
+    _Context,
+    _rule_session_coverage,
+    _usable_bar_values,
+    evaluate,
+)
 from alphalab.dataio.runtime import RuntimeStore
+from alphalab.dataio.session_coverage import SESSION_RULE, market_sessions
 
 _TERMINAL = {"succeeded", "failed", "cancelled", "interrupted"}
 _DEFAULT_SYNC_FIELDS = ("market_cap", "roe")
@@ -224,6 +234,15 @@ def plan_repair(
         if not dataset:
             skipped.append({"rule": finding.get("rule"), "reason": "remedy has no dataset"})
             continue
+        if finding.get("rule") == SESSION_RULE and (
+            level != "blocked"
+            or SESSION_RULE not in (payload.get("evaluated_rules") or ())
+            or dataset != "bars"
+            or not remedy.get("start")
+            or not remedy.get("end")
+        ):
+            skipped.append({"rule": SESSION_RULE, "reason": "no confirmed session interval"})
+            continue
         symbols = {
             str(symbol).upper()
             for symbol in remedy.get("symbols") or ()
@@ -236,9 +255,16 @@ def plan_repair(
             )
             symbols -= set(outside)
         if not symbols:
+            if dataset == "bars" or finding.get("rule") == SESSION_RULE:
+                skipped.append(
+                    {"rule": finding.get("rule"), "reason": "no in-scope symbols for bar repair"}
+                )
+                continue
             symbols = set(scope.symbols)
         start = max(str(remedy.get("start") or scope.start), scope.start)
         end = min(str(remedy.get("end") or scope.end), scope.end)
+        if dataset == "bars":
+            end = min(end, scope.as_of or scope.end)
         if start > end:
             skipped.append(
                 {"rule": finding.get("rule"), "reason": "gap lies outside the scope dates"}
@@ -319,9 +345,7 @@ def _default_submit(store: RuntimeStore) -> Callable[[Mapping[str, Any]], Mappin
     job a second time. Refuse instead, and let the caller retry after it ends.
     """
 
-    from alphalab.dataio.sync import SyncJobManager, SyncRequest
-
-    manager: SyncJobManager | None = None
+    manager = None
 
     def submit(request: Mapping[str, Any]) -> Mapping[str, Any]:
         nonlocal manager
@@ -335,6 +359,9 @@ def _default_submit(store: RuntimeStore) -> Callable[[Mapping[str, Any]], Mappin
                 "An RQ sync job is already active: "
                 f"{active[0]['id']}; wait for it to finish before repairing"
             )
+        # A no-op plan or an already active job never needs the live provider stack.
+        from alphalab.dataio.sync import SyncJobManager, SyncRequest
+
         if manager is None:
             manager = SyncJobManager(store.root)
         return manager.submit(SyncRequest(**dict(request)))
@@ -358,6 +385,60 @@ def _default_wait(
     return wait
 
 
+def _session_matches(
+    store: RuntimeStore, scope: ResearchScope, step: RepairStep, *, restored: bool
+) -> bool:
+    """Recheck this exact set of security-days, preserving the original decision date."""
+
+    if (
+        step.dataset != "bars"
+        or not step.symbols
+        or not set(step.symbols).issubset(scope.symbols)
+        or not scope.start <= step.start <= step.end <= (scope.as_of or scope.end)
+    ):
+        return False
+    ctx = _Context(store, replace(scope, start=step.start, symbols=step.symbols))
+    # Restrict price and state reads while keeping instrument snapshots up to as_of.
+    ctx.end = pd.Timestamp(step.end)
+    findings = _rule_session_coverage(ctx)
+    if not restored:
+        # A stored plan can outlive both its missing bars and its trading evidence.
+        return any(
+            f.level == "blocked"
+            and f.remedy
+            and f.remedy.get("start") == step.start
+            and f.remedy.get("end") == step.end
+            and tuple(f.remedy.get("symbols", ())) == step.symbols
+            for f in findings
+        )
+    if findings:
+        return False
+    days, _ = market_sessions(ctx.start, ctx.end)
+    expected = len(days) * len(step.symbols)
+    if not expected or ctx.session_evidence.get("observed_keys") != expected:
+        return False
+    # A bar alone does not prove the original open-market evidence still exists.
+    bars = ctx.bar_keys()
+    states = ctx.suspension_states()
+    open_keys = states["__date"].isin(days) & states["paused"].eq(False)
+    if bars["__date"].isin(days).sum() != expected or open_keys.sum() != expected:
+        return False
+    # A successful write can still contain placeholder prices. Only judge
+    # the sessions targeted by this step, even if the wider report is partial.
+    required = scope.fields.get("rq.bars", ())
+    prices = ctx.collect("rq.bars", ("date", "symbol", "close", "raw_close", *required))
+    if not {"close", "raw_close", "__date", *required} <= set(prices):
+        return False
+    prices = prices.loc[prices["__date"].isin(days)]
+    if any(not _usable_bar_values(name, prices[name]).all() for name in required):
+        return False
+    for column in ("close", "raw_close"):
+        values = pd.to_numeric(prices[column], errors="coerce")
+        if not (values.gt(0) & values.lt(float("inf"))).fillna(False).all():
+            return False
+    return len(prices) == expected
+
+
 def _unresolved(report: ReadinessReport, step: RepairStep) -> bool:
     """True when a finding this step was meant to fix is still present."""
 
@@ -365,8 +446,24 @@ def _unresolved(report: ReadinessReport, step: RepairStep) -> bool:
     levels = set(step.levels)
     allowed = _DATASETS_BY_SYNC.get(step.dataset, frozenset())
     step_symbols = set(step.symbols)
+    if SESSION_RULE in rules and SESSION_RULE not in report.evaluated_rules:
+        return True
     for finding in report.findings:
-        if finding.rule not in rules or finding.level not in levels:
+        if finding.rule not in rules:
+            continue
+        if finding.rule == SESSION_RULE:
+            # Verify only this interval, and never accept a loss of state as a repair.
+            first = finding.evidence.get("start")
+            last = finding.evidence.get("end")
+            if first and last and (last < step.start or first > step.end):
+                continue
+            # Scope-wide summaries cannot identify a particular failing key.
+            # _session_matches checks the step's own symbols and dates separately.
+            if not first and (
+                finding.evidence.get("truncated") or finding.evidence.get("outside_lifetime")
+            ):
+                continue
+        elif finding.level not in levels:
             continue
         evidence = finding.evidence or {}
         dataset = evidence.get("dataset")
@@ -425,6 +522,12 @@ def execute_repair(
             )
             continue
         try:
+            # Older stored reports can contain catalog-wide bar remedies.
+            # Apply the same live evidence check before honoring any of them.
+            if (step.dataset == "bars" or SESSION_RULE in step.rules) and not _session_matches(
+                runtime, scope, step, restored=False
+            ):
+                raise DataLoadError("The confirmed trading gap changed; refresh the repair plan")
             job = dict(submit(step.to_request()))
         except Exception as exc:  # noqa: BLE001 - surfaced as a failed step
             outcomes.append(
@@ -437,7 +540,10 @@ def execute_repair(
             stopped = True
             continue
         job_id = str(job.get("id") or "")
-        final = dict(wait(job_id)) if job_id else {"status": "failed"}
+        try:
+            final = dict(wait(job_id)) if job_id else {"status": "failed"}
+        except Exception as exc:  # noqa: BLE001 - never continue an unconfirmed job
+            final = {"status": "failed", "error": f"Could not verify job ({type(exc).__name__})"}
         status = str(final.get("status") or "failed")
         if status == "timeout":
             outcomes.append(
@@ -464,14 +570,22 @@ def execute_repair(
             )
             stopped = True
             continue
-        report_after = recheck(scope)
-        if _unresolved(report_after, step):
+        try:
+            report_after = recheck(scope)
+            verified = not _unresolved(report_after, step)
+            if verified and step.dataset == "bars":
+                verified = _session_matches(runtime, scope, step, restored=True)
+            failure = "The job succeeded but the required data is still missing or unverified"
+        except Exception as exc:  # noqa: BLE001 - failed reads must stop later submissions
+            verified = False
+            failure = f"Could not verify the stored data ({type(exc).__name__})"
+        if not verified:
             outcomes.append(
                 RepairStepOutcome(
                     step_id=step.id,
                     status="failed",
                     job_id=job_id or None,
-                    message="The job succeeded but the required data is still missing",
+                    message=failure,
                 )
             )
             stopped = True
