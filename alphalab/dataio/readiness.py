@@ -45,9 +45,9 @@ Status = Literal["ready", "warning", "partial", "blocked"]
 
 # Bump one entry when a rule's meaning changes so stored reports stay comparable.
 _RULE_VERSIONS: dict[str, int] = {
-    "coverage.fields": 3,
+    "coverage.fields": 4,
     "coverage.dates": 2,
-    SESSION_RULE: 3,
+    SESSION_RULE: 4,
     "keys.duplicates": 3,
     "schema.partitions": 2,
     "pit.available_date": 1,
@@ -56,7 +56,7 @@ _RULE_VERSIONS: dict[str, int] = {
     "pit.late_disclosure": 1,
     "universe.future_constituent": 1,
     "prices.adjustment": 3,
-    "execution.partial_state": 2,
+    "execution.partial_state": 3,
 }
 RULE_VERSION = "readiness-v1:" + hashlib.sha256(
     json.dumps(_RULE_VERSIONS, sort_keys=True).encode("utf-8")
@@ -392,9 +392,23 @@ class _Context:
             )
         return self._bar_keys
 
+    def _available(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Retrieval timestamps are UTC unless offset-aware. Keep legacy undated rows."""
+        if "retrieved_at" not in frame:
+            return frame
+        values = frame["retrieved_at"]
+        if not pd.api.types.is_datetime64_any_dtype(values):
+            values = values.astype("string").str.strip().str.replace(
+                r"^(\d{8})\.0+$", r"\1", regex=True
+            )
+        fetched = pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True)
+        day = fetched.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None).dt.normalize()
+        return frame.loc[frame["retrieved_at"].isna() | day.le(self.as_of)]
+
     def suspension_states(self) -> pd.DataFrame:
         if self._states is None:
-            self._states = known_states(self.collect("rq.paused", ("date", "symbol", "paused")))
+            flags = self.collect("rq.paused", ("date", "symbol", "paused", "retrieved_at"))
+            self._states = known_states(self._available(flags))
         return self._states
 
     def instruments(self) -> pd.DataFrame:
@@ -408,10 +422,7 @@ class _Context:
         ):
             # The vendor adapter labels today's reference data with a requested
             # snapshot date, and records actual retrieval in naive UTC.
-            if "retrieved_at" in batch:
-                fetched = pd.to_datetime(batch["retrieved_at"], errors="coerce", utc=True)
-                local_day = fetched.dt.tz_convert("Asia/Shanghai").dt.tz_localize(None).dt.normalize()
-                batch = batch.loc[batch["retrieved_at"].isna() | local_day.le(self.as_of)]
+            batch = self._available(batch)
             if batch.empty:
                 continue
             if not latest.empty:
@@ -504,8 +515,32 @@ def _usable_bar_values(name: str, series: pd.Series) -> pd.Series:
         "raw_close", "raw_open", "raw_high", "raw_low",
     }
     if name in numeric or pd.api.types.is_numeric_dtype(series):
-        return np.isfinite(pd.to_numeric(series, errors="coerce")).fillna(False)
+        if pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+            return pd.Series(False, index=series.index)
+        values = pd.to_numeric(series, errors="coerce")
+        valid = np.isfinite(values)
+        if name in numeric:
+            valid &= values.ge(0) if name in {"volume", "amount"} else values.gt(0)
+        return valid.fillna(False)
     return series.notna()
+
+
+def _invalid_ohlc(frame: pd.DataFrame) -> int:
+    """Compare prices only within the same adjustment convention."""
+    invalid = pd.Series(False, index=frame.index)
+    for prefix in ("", "raw_"):
+        values = {
+            name: pd.to_numeric(frame[prefix + name], errors="coerce")
+            for name in ("open", "high", "low", "close") if prefix + name in frame
+        }
+        for name in ("open", "close", "high"):
+            if name not in values:
+                continue
+            if "low" in values:
+                invalid |= values[name].lt(values["low"])
+            if "high" in values and name != "high":
+                invalid |= values[name].gt(values["high"])
+    return int(invalid.sum())
 
 
 def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
@@ -637,6 +672,23 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
             # empty slice can also mean every security was suspended.
             if frame.empty:
                 continue
+            invalid = _invalid_ohlc(frame)
+            if invalid:
+                findings.append(Finding(
+                    "coverage.fields", "blocked", "Inconsistent OHLC prices",
+                    {"dataset": dataset, "rows": invalid},
+                ))
+            if "volume" in frame:
+                states = ctx.suspension_states()
+                suspended = states.loc[states["paused"].eq(True), ["symbol", "__date"]]
+                if not suspended.empty:
+                    traded = frame.loc[pd.to_numeric(frame["volume"], errors="coerce").gt(0)]
+                    conflicts = len(traded.merge(suspended, on=["symbol", "__date"]))
+                    if conflicts:
+                        findings.append(Finding(
+                            "coverage.fields", "blocked", "Positive volume during suspension",
+                            {"dataset": dataset, "rows": conflicts},
+                        ))
             for name in required:
                 if name not in frame.columns:
                     findings.append(
@@ -767,7 +819,7 @@ def _rule_session_coverage(ctx: _Context) -> list[Finding]:
         return findings + [
             Finding(SESSION_RULE, "not_evaluated", str(exc), {"dataset": "rq.bars"})
         ]
-    ctx.session_evidence = source
+    ctx.session_evidence = {**source, "scan_complete": days.empty, "windows": 0}
     if days.empty:
         return findings
     # Reserve work before allocating a symbol-by-session grid.
@@ -778,7 +830,7 @@ def _rule_session_coverage(ctx: _Context) -> list[Finding]:
                 SESSION_RULE,
                 "not_evaluated",
                 f"Session grid exceeds {MAX_SESSION_KEYS:,} keys; narrow the scope",
-                {"keys": cells, "dataset": "rq.bars"},
+                {"keys": cells, "dataset": "rq.bars", "calendar": source},
             )
         ]
     ctx.budget.spend(cells)
@@ -816,14 +868,27 @@ def _rule_session_coverage(ctx: _Context) -> list[Finding]:
     )
     for key, gaps, level, reason in categories:
         if counts[key] and not gaps:
+            message = f"{reason}. Detail budget exceeded for {key} across the scope, narrow it"
+            detail = {**evidence, "truncated": True, "category": key}
+            findings.append(Finding(SESSION_RULE, level, message, detail))
+            if level == "blocked":
+                findings.append(Finding(SESSION_RULE, "not_evaluated", message, detail))
+            continue
+        if len(gaps) > MAX_RANGES:
+            # The old inline finding list stays bounded. Persist lossless detail
+            # once per category and never give the summary a broad remedy.
+            spans = [
+                {"symbols": list(g.symbols), "start": g.start, "end": g.end} for g in gaps
+            ]
             findings.append(
                 Finding(
                     SESSION_RULE,
                     level,
-                    f"{reason} in more than {MAX_RANGES} ranges; narrow the scope",
-                    {**evidence, "truncated": True},
+                    f"{reason} in {len(gaps)} ranges (see segmented evidence)",
+                    {**evidence, "category": key, "truncated": True, "ranges": spans},
                 )
             )
+            continue
         for gap in gaps:
             detail = {**evidence, "symbols": list(gap.symbols), "start": gap.start, "end": gap.end}
             remedy = None

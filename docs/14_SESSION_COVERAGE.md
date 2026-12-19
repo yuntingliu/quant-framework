@@ -38,9 +38,8 @@ for a local reproduction with temporary Parquet partitions.
   bar, suspension or instrument batch prevents a confirmed session repair.
   Two bars at different times on the same local day are duplicate daily keys.
 - Count the candidate grid against the shared row budget before allocation. The grid
-  has a hard ceiling of 5 million keys. More than 100 distinct ranges in one category
-  produce a summary for that category with no bulk remedy. Narrow the project scope
-  before retrying. A scope containing more datasets can require a larger row budget.
+  has a hard ceiling of 5 million keys. A scope containing more datasets can
+  require a larger row budget.
   The budget counts rows after scope filtering plus grid cells. It does not cap
   file metadata reads, catalog indexing, physical bytes or process memory.
 
@@ -55,7 +54,10 @@ for a local reproduction with temporary Parquet partitions.
 | Observed session bar outside the known listing interval | Blocked | Inspect instrument evidence |
 
 A missing flag beside a present bar is handled by `execution.partial_state`.
-Only consistent boolean flags count as evidence. Numbers and strings require
+Only consistent boolean flags count as evidence. If a retrieval timestamp
+is supplied for a status or instrument, it must be available by the end of
+the decision day in Shanghai. Naive timestamps are treated as UTC. Historical
+rows without a retrieval timestamp retain their previous behavior. Numbers and strings require
 review. Confirmed suspensions permit a whole range without observed bars.
 A report with only unevaluated gaps is `partial` and has `complete=false`.
 A mixed report can be blocked and incomplete simultaneously. Confirmed suspensions
@@ -67,6 +69,42 @@ and suspensions without bars. Calendar version, session digest, bounds and the
 partition metadata of instruments and suspension states support reproducibility.
 The calendar package is a historical reference and does not archive publication
 vintages of exchange announcements.
+
+## Adaptive evidence and repair batches
+
+Up to 100 distinct intervals per category retain their individual findings.
+Above that limit the scanner partitions the run index by the first session
+of each interval, in windows of 64 exchange sessions. The full row determines
+the end of a run, including across holidays or years. Each run belongs to one
+window. The two categories use independent indexes over the same in-memory
+grid. There is no recursion or repeated partition read.
+
+The summary finding still has `truncated=true` for older readers of the inline
+list. New readers use its `category` and `ranges` (inclusive dates and symbols).
+Only `missing_keys` with confirmed trading can generate bar jobs.
+`data_version.session_coverage` gives `segmented`, `windows` (maximum occupied
+start windows in either category, one on the fast path) and `scan_complete`.
+This describes supported calendar coverage, independent of the report's
+overall `complete` flag. The limit per category is 10,000 different ranges
+and 150,000 symbol/run pairs. On overflow the *whole* affected category is
+listed under `incomplete`, its counts are retained and no partial list is
+submitted. Narrow the original scope, keeping the decision cutoff in mind.
+The other category remains usable. Memory for the grid is linear in the
+candidate key count. Range extraction scans each mask once and sorts the
+distinct intervals within windows.
+
+Inspect all targets with `plan_repair(report).iter_steps()`. Each bar request
+has at most 1,000 symbols. Up to 100 steps use the original `plan.steps`.
+For larger plans `steps` is empty and `batches` holds the exact ordered
+requests. Select exactly one batch via `plan.for_batch(i)` before calling
+`execute_repair`. An unselected or oversized plan stops without submitting.
+The repair API requires `confirm_repair=true` and a zero-based `batch_index`
+for these plans (otherwise HTTP 422 after confirmation). The CLI equivalent
+is `--confirm --batch-index 0`. Use the same stored report and warning policy
+for successive batches. A running repair excludes overlapping submissions
+to the same operations store (HTTP 409). Stop on any failure and refresh the report. A verified
+batch can leave outstanding gaps elsewhere in the scope. Refresh legacy
+truncated reports to obtain the additional evidence.
 
 ## Repair verification
 
@@ -80,7 +118,10 @@ open interval for the same symbol cannot cause a false failure. Rechecking must
 still evaluate the rule. Each repaired key needs a unique stored bar, finite
 positive adjusted and raw closes, a reliable false suspension flag and usable
 values for the explicitly requested bar fields. Required numeric values must
-be finite. The adjustment check excludes invalid ratios from jump samples.
+be finite, requested prices positive and volume and amount nonnegative.
+Request all OHLC fields to check their ordering and volume to detect positive
+trades during a confirmed suspension. A repair also checks available OHLC
+columns and both closing prices before accepting a write. The adjustment check excludes invalid ratios from jump samples.
 Older plans also require live evidence before any bar request can run.
 A stale plan or failed verification stops the remaining steps.
 The benchmark restores synthetic bars directly in a temporary store.

@@ -537,6 +537,14 @@ class OperationsStore:
     def create_repair(self, report_id: str, plan: dict, *, status: str = "running") -> str:
         repair_id = uuid4().hex[:16]
         with self._connect() as connection:
+            if status == "running":
+                # Atomically reserve one repair, including across API and CLI callers.
+                connection.execute("BEGIN IMMEDIATE")
+                active = connection.execute(
+                    "SELECT 1 FROM repair_runs WHERE status='running' LIMIT 1"
+                ).fetchone()
+                if active:
+                    raise DataLoadError("A repair is already running. Wait for its result")
             connection.execute(
                 """INSERT INTO repair_runs
                    (id, report_id, status, plan_json, created_at)

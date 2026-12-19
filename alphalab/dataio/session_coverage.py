@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -12,6 +11,10 @@ import pandas as pd
 
 SESSION_RULE = "coverage.sessions"
 MAX_RANGES = 100
+WINDOW_SESSIONS = 64
+# Separate caps for each category, including symbols repeated across runs.
+MAX_DETAIL_RANGES = 10_000
+MAX_DETAIL_MEMBERS = 150_000
 MAX_SESSION_KEYS = 5_000_000
 # Use the documented XSHG holiday coverage, even if older dates are enumerable.
 _FIRST_YEAR = 1999
@@ -131,19 +134,50 @@ class Gap:
     symbols: tuple[str, ...]
 
 
-def _ranges(mask: np.ndarray, symbols: pd.Index, days: pd.DatetimeIndex) -> Iterator[Gap]:
-    """Group equal runs, never bridging a present session or crossing symbol sets."""
-    grouped: dict[tuple[int, int], list[str]] = {}
+def _ranges(
+    mask: np.ndarray, symbols: pd.Index, days: pd.DatetimeIndex, summary: dict, category: str
+) -> list[Gap]:
+    """Assign each maximal run to the window containing its first session.
+
+    Keep the small one-window path. On overflow, repartition just the existing
+    run index. Endpoints come from whole rows, so a run crossing any number
+    of window boundaries remains a single interval. Never rescan source files.
+    """
+    windows: dict[int, dict[tuple[int, int], list[str]]] = {0: {}}
+    segmented = False
+    ranges = members = 0
     for symbol, row in zip(symbols, mask):
         if not row.any():
             continue
         edges = np.flatnonzero(np.diff(row, prepend=False, append=False))
         for first, stop in edges.reshape(-1, 2):
-            grouped.setdefault((first, stop), []).append(symbol)
-            if len(grouped) > MAX_RANGES:
-                return
-    for (first, stop), members in sorted(grouped.items()):
-        yield Gap(str(days[first].date()), str(days[stop - 1].date()), tuple(members))
+            key = (first, stop)
+            window = int(first // WINDOW_SESSIONS) if segmented else 0
+            group = windows.setdefault(window, {})
+            if key not in group:
+                group[key] = []
+                ranges += 1
+            members += 1
+            if ranges > MAX_DETAIL_RANGES or members > MAX_DETAIL_MEMBERS:
+                summary["segmented"] |= segmented
+                summary["windows"] = max(summary["windows"], len(windows))
+                summary.setdefault("incomplete", []).append(category)
+                summary["scan_complete"] = False
+                return []
+            group[key].append(symbol)
+            if not segmented and ranges > MAX_RANGES:
+                segmented = True
+                windows = {}
+                for span, codes in group.items():
+                    windows.setdefault(int(span[0] // WINDOW_SESSIONS), {})[span] = codes
+    if segmented:
+        summary["segmented"] = True
+        summary["windows"] = max(summary["windows"], len(windows))
+    return [
+        Gap(str(days[first].date()), str(days[stop - 1].date()), tuple(group[first, stop]))
+        for _, group in sorted(windows.items())
+        for first, stop in sorted(group)
+    ]
 
 
 def audit_sessions(
@@ -187,4 +221,7 @@ def audit_sessions(
             if len(samples) == 5:
                 break
         summary["outside_lifetime_examples"] = samples
-    return summary, list(_ranges(confirmed, codes, days)), list(_ranges(uncertain, codes, days))
+    summary.update(segmented=False, windows=1, scan_complete=True)
+    gaps = _ranges(confirmed, codes, days, summary, "missing_keys")
+    unknown = _ranges(uncertain, codes, days, summary, "unknown_keys")
+    return summary, gaps, unknown

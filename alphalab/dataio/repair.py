@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
@@ -22,6 +22,7 @@ from alphalab.dataio.readiness import (
     ReadinessReport,
     ResearchScope,
     _Context,
+    _invalid_ohlc,
     _rule_session_coverage,
     _usable_bar_values,
     evaluate,
@@ -30,6 +31,8 @@ from alphalab.dataio.runtime import RuntimeStore
 from alphalab.dataio.session_coverage import SESSION_RULE, market_sessions
 
 _TERMINAL = {"succeeded", "failed", "cancelled", "interrupted"}
+MAX_REPAIR_STEPS = 100
+MAX_BAR_SYMBOLS = 1_000
 _DEFAULT_SYNC_FIELDS = ("market_cap", "roe")
 _DATASETS_BY_SYNC: dict[str, frozenset[str]] = {
     "daily-factors": frozenset({"rq.daily_factors"}),
@@ -91,13 +94,31 @@ class RepairPlan:
     skipped: tuple[Mapping[str, Any], ...]
     warnings: tuple[str, ...]
     created_at: str
+    batches: tuple[tuple[RepairStep, ...], ...] = ()
+
+    def iter_steps(self) -> Iterator[RepairStep]:
+        """Inspect all targets, including those requiring batch selection."""
+        yield from self.steps
+        for batch in self.batches:
+            yield from batch
+
+    def for_batch(self, index: int | None) -> RepairPlan:
+        """Select one zero-based batch from a stored plan."""
+        if not self.batches:
+            raise ValueError("This plan has no batches. Omit batch_index")
+        if index is None or not 0 <= index < len(self.batches):
+            raise ValueError(f"Select batch_index in [0, {len(self.batches)})")
+        return replace(
+            self, steps=self.batches[index], batches=(),
+            warnings=(*self.warnings, f"Selected batch {index + 1} of {len(self.batches)}"),
+        )
 
     @property
     def digest(self) -> str:
         payload = {
             "report_id": self.report_id,
             "scope": dict(self.scope),
-            "steps": [step.to_dict() for step in self.steps],
+            "steps": [step.to_dict() for step in self.iter_steps()],
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8")
@@ -109,6 +130,7 @@ class RepairPlan:
             "digest": self.digest,
             "scope": dict(self.scope),
             "status_before": self.status_before,
+            **({"batches": [[s.to_dict() for s in b] for b in self.batches]} if self.batches else {}),
             "steps": [step.to_dict() for step in self.steps],
             "skipped": [dict(item) for item in self.skipped],
             "warnings": list(self.warnings),
@@ -117,11 +139,8 @@ class RepairPlan:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> RepairPlan:
-        return cls(
-            report_id=str(value.get("report_id") or ""),
-            scope=dict(value.get("scope") or {}),
-            status_before=str(value.get("status_before") or "blocked"),
-            steps=tuple(
+        def decode(items):
+            return tuple(
                 RepairStep(
                     id=str(item["id"]),
                     rules=tuple(item.get("rules") or ()),
@@ -133,8 +152,15 @@ class RepairPlan:
                     reason=str(item.get("reason") or ""),
                     levels=tuple(item.get("levels") or ("blocked",)),
                 )
-                for item in value.get("steps") or ()
-            ),
+                for item in items
+            )
+
+        return cls(
+            report_id=str(value.get("report_id") or ""),
+            scope=dict(value.get("scope") or {}),
+            status_before=str(value.get("status_before") or "blocked"),
+            steps=decode(value.get("steps") or ()),
+            batches=tuple(decode(batch) for batch in value.get("batches") or ()),
             skipped=tuple(value.get("skipped") or ()),
             warnings=tuple(value.get("warnings") or ()),
             created_at=str(value.get("created_at") or ""),
@@ -187,6 +213,23 @@ def _normalize(value: Any) -> str:
     return str(value).strip()
 
 
+def _repair_findings(payload: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    """Only a complete, confirmed session category can supply segmented remedies."""
+    for finding in payload.get("findings") or ():
+        evidence = finding.get("evidence") or {}
+        if (
+            finding.get("rule") == SESSION_RULE
+            and finding.get("level") == "blocked"
+            and evidence.get("category") == "missing_keys"
+            and "missing_keys" not in (evidence.get("incomplete") or ())
+            and evidence.get("ranges")
+        ):
+            for span in evidence["ranges"]:
+                yield {**finding, "remedy": {**span, "dataset": "bars"}}
+        else:
+            yield finding
+
+
 def plan_repair(
     report: ReadinessReport | Mapping[str, Any],
     *,
@@ -206,7 +249,7 @@ def plan_repair(
     grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
     skipped: list[dict[str, Any]] = []
     warnings: list[str] = []
-    for finding in payload.get("findings") or ():
+    for finding in _repair_findings(payload):
         level = finding.get("level")
         remedy = finding.get("remedy")
         if level == "not_evaluated":
@@ -306,25 +349,35 @@ def plan_repair(
         symbols = tuple(sorted(entry["symbols"]))
         fields = tuple(sorted(entry["fields"]))
         levels = tuple(sorted(entry["levels"]))
-        step_id = hashlib.sha256(
-            json.dumps(
-                [dataset, start, end, list(symbols), list(fields), list(levels)],
-                ensure_ascii=True,
-            ).encode("utf-8")
-        ).hexdigest()[:12]
-        steps.append(
-            RepairStep(
-                id=step_id,
-                rules=tuple(sorted(entry["rules"])),
-                dataset=dataset,
-                symbols=symbols,
-                start=start,
-                end=end,
-                fields=fields,
-                reason="; ".join(dict.fromkeys(entry["reasons"])),
-                levels=levels,
+        limit = MAX_BAR_SYMBOLS if dataset == "bars" else len(symbols)
+        for offset in range(0, len(symbols), limit):
+            chunk = symbols[offset : offset + limit]
+            step_id = hashlib.sha256(
+                json.dumps(
+                    [dataset, start, end, list(chunk), list(fields), list(levels)],
+                    ensure_ascii=True,
+                ).encode("utf-8")
+            ).hexdigest()[:12]
+            steps.append(
+                RepairStep(
+                    id=step_id,
+                    rules=tuple(sorted(entry["rules"])),
+                    dataset=dataset,
+                    symbols=chunk,
+                    start=start,
+                    end=end,
+                    fields=fields,
+                    reason="; ".join(dict.fromkeys(entry["reasons"])),
+                    levels=levels,
+                )
             )
+    batches = ()
+    if len(steps) > MAX_REPAIR_STEPS:
+        batches = tuple(
+            tuple(steps[i : i + MAX_REPAIR_STEPS]) for i in range(0, len(steps), MAX_REPAIR_STEPS)
         )
+        warnings.append(f"Execution is limited to one of {len(batches)} batches at a time")
+        steps = []
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
     return RepairPlan(
         report_id=str(payload.get("report_id") or ""),
@@ -334,6 +387,7 @@ def plan_repair(
         skipped=tuple(skipped),
         warnings=tuple(dict.fromkeys(warnings)),
         created_at=stamp,
+        batches=batches,
     )
 
 
@@ -426,15 +480,17 @@ def _session_matches(
     # A successful write can still contain placeholder prices. Only judge
     # the sessions targeted by this step, even if the wider report is partial.
     required = scope.fields.get("rq.bars", ())
-    prices = ctx.collect("rq.bars", ("date", "symbol", "close", "raw_close", *required))
+    columns = ("open", "high", "low", "close", "raw_open", "raw_high", "raw_low", "raw_close")
+    prices = ctx.collect("rq.bars", ("date", "symbol", *columns, *required))
     if not {"close", "raw_close", "__date", *required} <= set(prices):
         return False
     prices = prices.loc[prices["__date"].isin(days)]
-    if any(not _usable_bar_values(name, prices[name]).all() for name in required):
+    if _invalid_ohlc(prices) or any(
+        not _usable_bar_values(name, prices[name]).all() for name in required
+    ):
         return False
-    for column in ("close", "raw_close"):
-        values = pd.to_numeric(prices[column], errors="coerce")
-        if not (values.gt(0) & values.lt(float("inf"))).fillna(False).all():
+    for column in columns:
+        if column in prices and not _usable_bar_values(column, prices[column]).all():
             return False
     return len(prices) == expected
 
@@ -498,6 +554,18 @@ def execute_repair(
     submit = submit or _default_submit(runtime)
     wait = wait or _default_wait(runtime, timeout_seconds, poll_seconds)
     recheck = recheck or (lambda current: evaluate(current, store=runtime))
+    oversized = any(
+        step.dataset == "bars" and len(step.symbols) > MAX_BAR_SYMBOLS for step in plan.steps
+    )
+    if plan.batches or len(plan.steps) > MAX_REPAIR_STEPS or oversized:
+        return RepairOutcome(
+            status="failed",
+            stopped=True,
+            steps=(),
+            status_before=plan.status_before,
+            status_after=plan.status_before,
+            message="Execution budget exceeded. Select one batch or regenerate the plan",
+        )
     if not plan.steps:
         return RepairOutcome(
             status="nothing_to_repair",

@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from alphalab.dataio.catalog import DataCatalog
+from alphalab.dataio.errors import DataLoadError
 from alphalab.dataio.quality import validate_all, validate_dataset
 from alphalab.dataio.readiness import ResearchScope, evaluate
 from alphalab.dataio.repair import execute_repair, plan_repair
@@ -67,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     repair.add_argument("report_id")
     repair.add_argument("--confirm", action="store_true", help="Required to submit sync jobs")
     repair.add_argument("--timeout", type=float, default=600.0)
+    repair.add_argument("--batch-index", type=int, help="Select one zero-based repair batch")
     repair.add_argument(
         "--include-warnings",
         action="store_true",
@@ -176,7 +178,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if payload is None:
             raise SystemExit(f"Readiness report not found: {args.report_id}")
         plan = plan_repair(payload, include_warnings=args.include_warnings)
-        repair_id = store.operations.create_repair(args.report_id, plan.to_dict())
+        if plan.batches or args.batch_index is not None:
+            try:
+                plan = plan.for_batch(args.batch_index)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from exc
+        try:
+            repair_id = store.operations.create_repair(args.report_id, plan.to_dict())
+        except DataLoadError as exc:
+            raise SystemExit(str(exc)) from exc
         outcome = execute_repair(
             plan,
             store=store,

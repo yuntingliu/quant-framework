@@ -306,12 +306,17 @@ def repair_readiness(
     report_id: str,
     confirm_repair: bool = Query(default=False),
     include_warnings: bool = Query(default=False),
+    batch_index: int | None = Query(default=None, ge=0),
 ) -> dict:
     _confirmed(confirm_repair, "Running a data repair requires confirmation")
     try:
         return data_sync_service.start_repair(
-            report_id, include_warnings=include_warnings
+            report_id, include_warnings=include_warnings, batch_index=batch_index
         )
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="readiness report not found") from exc
 
