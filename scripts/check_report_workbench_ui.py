@@ -14,6 +14,8 @@ from pathlib import Path
 from uuid import uuid4
 
 SEED = '''
+import hashlib
+import json
 from alphalab import StrategyRepository
 from alphalab.dataio.runtime import OperationsStore
 from alphalab.validation.repository import ValidationRepository
@@ -27,9 +29,30 @@ repo.record_factor_evidence('research', 'momentum_20d', 'main', {
 }, {'start_date': '2024-01-01', 'end_date': '2025-01-01', 'parameters': {'window': 20}},
     {'universe': 'research_universe', 'start_date': '2024-01-01', 'end_date': '2025-01-01'},
     {'forward_return': 'next_open_to_open'}, {'scope': 'strategy_package'})
-repo.close()
-ValidationRepository().get_or_create('research')
+validation = ValidationRepository()
+validation.get_or_create('research')
+validation.close()
 OperationsStore().save_recipe_draft('research', '# recipe\\n')
+manifest = {'version': 1, 'datasets': ['rq.bars'], 'files': [], 'captured_at': '2026-01-01T00:00:00Z'}
+manifest_id = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+provenance = json.dumps({
+    'data_manifest_id': manifest_id,
+    'data': {'kind': 'data_snapshot', 'manifest': {'id': manifest_id, **manifest}},
+})
+with repo._conn as db:
+    for group, costs in [('original', (0, 10)), ('swapped', (10, 0)), ('replay', (0, 10))]:
+        for revision, cost in enumerate(costs, start=1):
+            db.execute(
+                """INSERT INTO backtests(
+                       id, config_yaml, strategy_project_id, strategy_revision, strategy_source_sha256,
+                       validation_revision, validation_source_sha256, start_date, end_date,
+                       settings_json, provenance_json
+                   ) VALUES (?, '', 'research', ?, ?, 1, 'validation-fixture', '2024-01-01', '2025-01-01', ?, ?)""",
+                (f'{group}-{revision}', revision, f'strategy-fixture-{revision}',
+                 json.dumps({'commission_bps': cost}), provenance),
+            )
+repo.close()
+print(manifest_id)
 '''
 HARNESS = '''
 import React from 'react'
@@ -38,12 +61,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LanguageProvider } from '/src/contexts/LanguageContext'
 import { ThemeProvider } from '/src/contexts/ThemeContext'
 import { WorkspaceProvider } from '/src/contexts/WorkspaceContext'
+import { StrategySdkProvider } from '/src/contexts/StrategySdkContext'
 import { AgentPromptProvider } from '/src/contexts/AgentPromptContext'
 import { ReportWorkbenchWidget } from '/src/widgets/research/ReportWorkbench'
 import '/src/index.css'
 import '/src/styles.css'
 createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient()}>
-  <LanguageProvider><ThemeProvider><WorkspaceProvider><AgentPromptProvider><ReportWorkbenchWidget /></AgentPromptProvider></WorkspaceProvider></ThemeProvider></LanguageProvider>
+  <LanguageProvider><ThemeProvider><WorkspaceProvider><StrategySdkProvider><AgentPromptProvider><ReportWorkbenchWidget /></AgentPromptProvider></StrategySdkProvider></WorkspaceProvider></ThemeProvider></LanguageProvider>
 </QueryClientProvider>)
 '''
 
@@ -83,7 +107,8 @@ def main():
             state = Path(temp)
             env = {**os.environ, 'PYTHONPATH': str(root), 'ALPHALAB_RUNTIME_DIR': str(state / 'runtime'),
                    'ALPHALAB_APP_DATA_DIR': str(state / 'app'), 'ALPHALAB_CACHE_DIR': str(state / 'cache')}
-            subprocess.run([args.python, '-c', SEED], cwd=root, env=env, check=True)
+            seed = subprocess.run([args.python, '-c', SEED], cwd=root, env=env, check=True, capture_output=True, text=True)
+            manifest_id = seed.stdout.strip()
             api_port, web_port = free_port(), free_port()
             api_url = f'http://127.0.0.1:{api_port}'
             with (state / 'servers.log').open('w+') as log:
@@ -104,12 +129,21 @@ def main():
                     {'kind': 'data_manifest'},
                 ]
                 nodes = []
-                for index, title in enumerate(['Momentum review', 'Second report'], start=1):
+                reports = [
+                    ('evidence', 'Momentum review', references),
+                    ('second', 'Second report', references),
+                ]
+                for group in ('original', 'swapped', 'replay'):
+                    runs = [{'kind': 'backtest', 'id': f'{group}-{revision}'} for revision in (1, 2)]
+                    if group == 'replay':
+                        runs.reverse()
+                    reports.append((group, group.title(), [*runs, {'kind': 'data_manifest', 'id': manifest_id}]))
+                for report_id, title, report_references in reports:
                     nodes.append({
-                        'id': f'report-{index}', 'type': 'document', 'description': 'AlphaLab quantitative report',
+                        'id': report_id, 'type': 'document', 'description': 'AlphaLab quantitative report',
                         'label': title, 'updatedAt': '2026-01-01T00:00:00Z',
                         'values': {'content': f'# {title}\n\nFixed evidence.', 'data': {
-                            'provenance': {'projectId': 'research', 'references': references},
+                            'provenance': {'projectId': 'research', 'references': report_references},
                         }},
                     })
                 with sync_playwright() as browser_api:
@@ -122,14 +156,32 @@ def main():
                     ))
                     page.goto(url)
                     page.get_by_role('button', name='证据', exact=True).click()
-                    expect(page.get_by_text('策略包 v1')).to_be_visible()
-                    expect(page.get_by_text('验证包 v1')).to_be_visible()
+                    evidence = page.get_by_role('region', name='报告证据')
+                    expect(evidence).to_have_attribute('aria-busy', 'false')
+                    for kind in ('strategy_package', 'validation_package'):
+                        expect(evidence.locator('article').filter(has_text=kind)).to_contain_text('已验证')
                     expect(page.get_by_text('Data manifest unavailable', exact=False).first).to_be_visible()
                     if args.output:
                         args.output.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(args.output / 'report-evidence.png'))
                     page.get_by_role('button', name='比较', exact=True).click()
-                    expect(page.get_by_text('Fixed evidence.', exact=False).first).to_be_visible()
+                    compare = page.locator('.report-compare-panel')
+                    expect(compare.get_by_text('Fixed evidence.', exact=False)).to_have_count(2)
+                    compare.get_by_label('原报告').select_option('original')
+                    target = compare.get_by_label('目标报告')
+                    target.select_option('swapped')
+                    difference = '各次回测的代码版本、日期、执行设置或快照组合不同。'
+                    expect(compare.get_by_text(difference, exact=True)).to_be_visible()
+                    with page.expect_download() as exported:
+                        compare.get_by_role('button', name='导出比较').click()
+                    result = json.loads(exported.value.path().read_text())
+                    assert result['validation_state'] == 'ready' and result['comparability'] == difference
+                    assert result['left']['report']['id'] == 'original'
+                    assert result['right']['report']['id'] == 'swapped'
+                    if args.output:
+                        page.screenshot(path=str(args.output / 'report-comparison-swapped.png'))
+                    target.select_option('replay')
+                    expect(compare.get_by_text('已核对双方的代码版本、样本、设置和数据快照。')).to_be_visible()
                     page.get_by_label('搜索报告正文或 ID…').fill('Second')
                     expect(page.get_by_text('Second report', exact=True).first).to_be_visible()
                     expect(page.get_by_text('Momentum review', exact=True)).to_have_count(0)
@@ -141,7 +193,7 @@ def main():
                         page.screenshot(path=str(args.output / 'report-evidence-narrow.png'))
                     assert not errors, errors
                     browser.close()
-                print('PASS: report evidence, search, comparison, export and narrow layout')
+                print('PASS: evidence, search, swapped costs, matching replay, JSON export and narrow layout')
     finally:
         for process in reversed(processes):
             process.terminate()

@@ -114,6 +114,33 @@ def test_backtest_reports_mismatched_frozen_revisions(stores):
     assert backtest["issues"][0]["actual_revision"] == 1
 
 
+def test_backtest_reference_uses_frozen_settings_with_empty_config_yaml(stores):
+    import sqlite3
+    from contextlib import closing
+
+    store, _ = stores
+    refs = [{"kind": "backtest", "id": "run-1"}]
+
+    assert store.validate("research", refs)["references"][0]["details"]["settings_sha256"] is None
+    from alphalab import ResultStore
+
+    ResultStore(store.alphalab_path).close()
+
+    def digest(raw):
+        with closing(sqlite3.connect(store.alphalab_path)) as db, db:
+            db.execute("UPDATE backtests SET settings_json=? WHERE id='run-1'", (raw,))
+        details = store.validate("research", refs)["references"][0]["details"]
+        assert details["config_yaml"] == ""
+        return details["settings_sha256"]
+
+    original = digest('{"portfolio_value":1000000,"limits":{"max_weight":0.1,"lookback":20}}')
+    assert original
+    assert digest('{"limits":{"lookback":20,"max_weight":0.1},"portfolio_value":1000000}') == original
+    assert digest('{"portfolio_value":500000}') != original
+    for missing in (None, "", "{}", "invalid JSON"):
+        assert digest(missing) is None
+
+
 def test_missing_recipe_store_does_not_break_other_evidence(stores, tmp_path):
     existing, _ = stores
     absent = tmp_path / "uninitialized.db"

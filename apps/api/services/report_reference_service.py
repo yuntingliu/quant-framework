@@ -71,6 +71,11 @@ class ReportReferenceStore:
             alphalab.execute("BEGIN")
             if alphalab.execute("SELECT 1 FROM strategy_projects WHERE id=?", (project_id,)).fetchone() is None:
                 raise KeyError(project_id)
+            # ResultStore adds settings_json when it first opens a legacy backtest database.
+            settings_column = "NULL AS settings_json"
+            if any(ref.get("kind") == "backtest" for ref in references):
+                if any(row["name"] == "settings_json" for row in alphalab.execute("PRAGMA table_info(backtests)")):
+                    settings_column = "settings_json"
             results = []
             for reference in references:
                 kind = reference.get("kind")
@@ -131,8 +136,8 @@ class ReportReferenceStore:
                         )
                 elif kind == "backtest":
                     row = alphalab.execute(
-                        """SELECT id, strategy_revision, strategy_source_sha256, validation_revision,
-                                  validation_source_sha256, config_yaml, provenance_json,
+                        f"""SELECT id, strategy_revision, strategy_source_sha256, validation_revision,
+                                  validation_source_sha256, config_yaml, {settings_column}, provenance_json,
                                   start_date, end_date, n_periods, total_return, max_drawdown
                            FROM backtests WHERE id=? AND strategy_project_id=?""",
                         (reference.get("id"), project_id),
@@ -146,6 +151,7 @@ class ReportReferenceStore:
                             "strategy_source_sha256": row["strategy_source_sha256"],
                             "validation_source_sha256": row["validation_source_sha256"],
                             "config_yaml": row["config_yaml"],
+                            "settings_sha256": self._settings_digest(row["settings_json"]),
                             "data_manifest": self._frozen_manifest(row["provenance_json"]),
                         }
                     else:
@@ -225,6 +231,17 @@ class ReportReferenceStore:
                 raise KeyError(trial_id)
             # Only expose result IDs whose backtests belong to this project.
             return [{key: row[key] for key in row.keys() if key != "result_id"} for row in rows]
+
+    @staticmethod
+    def _settings_digest(raw: str | None) -> str | None:
+        try:
+            settings = json.loads(raw) if raw else None
+            if not isinstance(settings, dict) or not settings:
+                return None
+            encoded = json.dumps(settings, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except ValueError:
+            return None
+        return hashlib.sha256(encoded.encode()).hexdigest()
 
     @staticmethod
     def _frozen_manifest(provenance_json: str | None) -> dict[str, Any] | None:
