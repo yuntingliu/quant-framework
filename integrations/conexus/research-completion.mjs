@@ -2,7 +2,7 @@
 export function researchCompletion(complete, { maxToolCalls = 40 } = {}) {
   if (!Number.isSafeInteger(maxToolCalls) || maxToolCalls < 1) throw new Error('Invalid research tool budget')
   const runs = new WeakMap()
-  return async request => {
+  const budgeted = async request => {
     let state = runs.get(request.signal)
     if (!state) { state = { attempted: 0 }; runs.set(request.signal, state) }
     const remaining = maxToolCalls - state.attempted
@@ -15,4 +15,7 @@ export function researchCompletion(complete, { maxToolCalls = 40 } = {}) {
     if (state.attempted > maxToolCalls) throw new Error('Research tool budget exceeded; entire tool batch rejected')
     return result
   }
+  // The host reads tool and confirmation events from `complete.trace`; a wrapper that drops it loses them.
+  if (complete.trace) budgeted.trace = complete.trace
+  return budgeted
 }

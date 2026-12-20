@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { configuredCompletion } from '../integrations/conexus/model-providers.mjs'
+import { researchCompletion } from '../integrations/conexus/research-completion.mjs'
 import { bundleMetadata, createTraceRecorder, estimateTokens, toolLabel } from '../integrations/conexus/agent-trace.mjs'
 import { researchCanvas } from '../integrations/conexus/research-canvas.mjs'
 import { summarizeDirectory } from '../scripts/agent_trace_summary.mjs'
@@ -124,6 +125,27 @@ test('tool events record duration, repeats and failures; model errors are record
     assert.equal(model.ok, false)
     assert.equal(model.error_code, 'model_provider_error')
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('the composed host completion keeps tool events and confirmations next to model rows', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'alphalab-trace-'))
+  const endpoint = await modelEndpoint([{ content: 'OK' }])
+  try {
+    const trace = createTraceRecorder({ dir })
+    // Same composition as local-host.mjs.
+    const complete = researchCompletion(configuredCompletion('/nonexistent/providers.json', fakeCreate,
+      { CONEXUS_MODEL_BASE_URL: endpoint.baseUrl, CONEXUS_MODEL_ID: 'm' }, { trace }))
+    assert.equal(typeof complete.trace, 'function')
+    await complete({ model: 'a', signal: new AbortController().signal, messages: [], trace: { requestId: 'req-c', modelCallId: 'm1', iteration: 1 } })
+    const args = { node_id: 'alphalab-project-run', input: { command: 'recipe.sync', args: { project_id: 'p' }, confirm_python_execution: true } }
+    complete.trace({ type: 'tool.started', requestId: 'req-c', toolCallId: 't1', toolName: 'use', arguments: args })
+    await complete.trace({ type: 'tool.completed', requestId: 'req-c', toolCallId: 't1', toolName: 'use', result: { output: { status: 'queued' } } })
+    await trace.flush()
+    const rows = await readRows(dir, 'req-c')
+    assert.deepEqual(rows.map(row => row.type), ['run.meta', 'model', 'tool'])
+    assert.equal(rows[2].label, 'use:recipe.sync')
+    assert.deepEqual(rows[2].confirms, ['confirm_python_execution'])
+  } finally { await endpoint.close(); await rm(dir, { recursive: true, force: true }) }
 })
 
 test('the summary keeps failed runs and attributes polling calls to waiting', async () => {
