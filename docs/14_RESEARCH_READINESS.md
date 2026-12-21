@@ -24,12 +24,13 @@ hashed into the report digest.
 | `indexes` | Optional index ids whose constituent snapshots are audited. |
 | `max_rows` | Scan budget for one evaluation. |
 
-`scope.datasets` is derived: every declared dataset plus `rq.bars`, which is the
-local research calendar.
+`scope.datasets` includes each declared dataset plus `rq.bars`. Daily bar coverage
+uses an independent [exchange calendar](14_SESSION_COVERAGE.md) with suspension
+and instrument evidence. The calendar check also runs without a field list.
 
 The contract is intentionally explicit. A project's `DATA_REQUIREMENTS` already
 lists factor inputs; the caller maps those to dataset fields. A readiness check
-without declared fields can only judge dataset presence and date coverage.
+without declared fields still checks session coverage and the state of observed bars.
 
 ## Statuses
 
@@ -53,7 +54,8 @@ from `evaluated_rules` instead of reporting a pass.
 | Rule | Checks | Default level |
 | --- | --- | --- |
 | `coverage.fields` | Required field coverage over scoped bar keys, canonical rows, and symbol coverage | `blocked` at zero, `warning` below complete |
-| `coverage.dates` | Each dataset's stored date range against the requested bounds; 7 days for daily data, one annual reporting deadline (121 days) for quarterly statements | `blocked` |
+| `coverage.dates` | Catalog health and non-bar date bounds through the decision date | `blocked` |
+| `coverage.sessions` | Expected security-days, listing boundaries and suspension evidence for mainland daily bars | `blocked` for confirmed defects, `not_evaluated` for uncertainty |
 | `keys.duplicates` | Duplicate primary keys inside the scope | `blocked` |
 | `schema.partitions` | Partition columns against the dataset contract; emits a schema fingerprint | `blocked` when a key column is missing, otherwise `warning` |
 | `pit.available_date` | Canonical `available_date` against the later first disclosure of both statements | `blocked` when availability precedes disclosure, `warning` after 31 days |
@@ -116,22 +118,41 @@ The rules are:
 - Repair never deletes rows and never removes a symbol to make a report pass.
 - A job that is still running when the wait times out is reported as `timeout`
   with its job id, not as a failure; the data was never verified.
-- The API submits through its single sync manager. The CLI path refuses to start
-  while a queued or running sync job exists, because a new manager would requeue
-  and execute that job a second time.
+- The API and CLI hold a shared local process lock (`repair-run`) for a
+  complete repair. A second lock (`sync-job-queue`) protects job admission and
+  execution through the last write, including work that outlives a caller timeout.
+  A waiting client cannot clear either lock. OS process exit releases ownership.
 
-Repair runs are stored in `repair_runs` with the plan, per-step job ids, and the
-resulting report, so a repaired result can be audited later. A run left
-`running` by a restart is marked `interrupted` when the API starts or when the
-next repair is requested.
+Repair runs and per-step outcomes are stored in `repair_runs`. Recovery may mark
+an abandoned coordinator interrupted only after acquiring its lock. A crashed
+repair requires another explicit decision. Never blindly replay a legacy forced
+range update whose purpose cannot be established. Health and history reads do
+not resume work. This protocol assumes cooperating processes on one local
+filesystem and cannot fence older binaries or writers bypassing RuntimeStore.
+Issue #13 owns general scheduling, resumability and provider rate limiting.
+
+The readiness POST includes `repair_preview` with step and exact bar-key counts,
+datasets, security counts and date bounds. Large plans require exactly one
+zero-based `batch_index` and explicit confirmation. Pass the preview's
+`plan_digest` to bind confirmation to a new live check of the stored report.
+HTTP 409 signals competing work or a stale confirmation. HTTP 422 signals an
+invalid selection or request. Refresh the report after each batch. In the CLI
+use `--confirm --batch-index 0` for the first batch. A timeout is unverified
+and exits nonzero. Small plans omit the index.
+
+Index-component repairs require explicit index symbols. Daily-factor requests
+preserve the declared factors. All requests end by the decision date. The
+1,000-symbol step limit applies to daily bars. Other sync types retain their
+own provider chunking and dataset-specific scopes. A financial statement
+refresh uses the paired income and balance inputs for canonical derivation.
 
 ## Bounds
 
 - Every read is projected to the columns a rule needs and filtered to the scope.
-- Partitions outside the scope range are skipped through the catalog.
+- Catalog date pruning retains partitions with undecidable market dates for scoped inspection.
 - `max_rows` bounds the work; exceeding it turns the rule into `not_evaluated`
   with the scanned row count.
-- Schema checks read Parquet footers only.
+- For an incomplete market schema, the symbol projection distinguishes unrelated partitions.
 - `data_version` hashes file metadata, not file contents.
 - `/api/health` is unchanged and never evaluates readiness.
 
@@ -166,8 +187,8 @@ report.
   so the audit reports snapshot age rather than daily accuracy.
 - No corporate-action dataset exists. Adjustment audits can detect impossible
   ratios and unexplained jumps, but cannot confirm the corporate action.
-- The local calendar is the observed sessions in stored market data. A session
-  missing from every dataset cannot be detected.
+- The fixed universe uses XSHG as a proxy for Shenzhen. Session gaps without
+  reliable trading evidence require investigation before any automatic bar repair.
 - Canonical fundamentals do not retain `info_date` or `if_adjusted`; point-in-time
   rules join statement staging. If staging is missing, the rule reports
   `not_evaluated` rather than assuming the canonical row is correct.
@@ -183,6 +204,9 @@ report.
   to investigate; it is never treated as proof that the data is complete.
 
 ## Verification
+
+- `tests/dataio/test_session_*.py` covers missing security-days, snapshot and
+  budget boundaries, ambiguous trading evidence and stale repair plans.
 
 - `tests/dataio/test_research_readiness.py` seeds missing fields, late
   disclosure, revisions, future constituents, old partitions, duplicate keys,

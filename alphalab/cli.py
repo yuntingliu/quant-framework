@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from alphalab.dataio.catalog import DataCatalog
+from alphalab.dataio.errors import DataLoadError
 from alphalab.dataio.quality import validate_all, validate_dataset
 from alphalab.dataio.readiness import ResearchScope, evaluate
 from alphalab.dataio.repair import execute_repair, plan_repair
@@ -58,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="dataset:field[,field]; repeat for multiple datasets",
     )
     readiness.add_argument("--index", action="append", default=[], help="Index membership id")
+    readiness.add_argument("--require-trading", action="store_true")
     readiness.add_argument("--max-rows", type=int, default=2_000_000)
     readiness.add_argument("--no-store", action="store_true", help="Do not persist the report")
 
@@ -67,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     repair.add_argument("report_id")
     repair.add_argument("--confirm", action="store_true", help="Required to submit sync jobs")
     repair.add_argument("--timeout", type=float, default=600.0)
+    repair.add_argument("--batch-index", type=int, help="Select one zero-based repair batch")
     repair.add_argument(
         "--include-warnings",
         action="store_true",
@@ -162,6 +165,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fields=_parse_fields(args.field),
             indexes=tuple(args.index),
             max_rows=args.max_rows,
+            require_trading=args.require_trading,
         )
         store = RuntimeStore()
         report = evaluate(scope, store=store)
@@ -176,18 +180,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         if payload is None:
             raise SystemExit(f"Readiness report not found: {args.report_id}")
         plan = plan_repair(payload, include_warnings=args.include_warnings)
-        repair_id = store.operations.create_repair(args.report_id, plan.to_dict())
-        outcome = execute_repair(
-            plan,
-            store=store,
-            timeout_seconds=max(1.0, args.timeout),
-        )
-        store.operations.update_repair(
-            repair_id,
-            status=outcome.status,
-            result=outcome.to_dict(),
-            finished=True,
-        )
+        if plan.batches or args.batch_index is not None:
+            try:
+                plan = plan.for_batch(args.batch_index)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from exc
+        try:
+            with store.operations.repair_owner(args.report_id, plan.to_dict()) as repair_id:
+                outcome = execute_repair(
+                    plan,
+                    store=store,
+                    timeout_seconds=max(1.0, args.timeout),
+                )
+                store.operations.update_repair(
+                    repair_id,
+                    status=outcome.status,
+                    result=outcome.to_dict(),
+                    finished=True,
+                )
+        except DataLoadError as exc:
+            raise SystemExit(str(exc)) from exc
         result = {"id": repair_id, **outcome.to_dict()}
     elif args.data_command in {"plan", "sync"}:
         request = SyncRequest(
@@ -206,6 +218,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         return 2
     print(json.dumps(result, indent=2, ensure_ascii=True, default=str))
+    if args.data_command in {"repair", "sync"}:
+        return 0 if result.get("status") in {"succeeded", "nothing_to_repair"} else 1
     if isinstance(result, dict) and result.get("status") in {"failed", "invalid", "blocked"}:
         return 1
     if isinstance(result, list) and any(

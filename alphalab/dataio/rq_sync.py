@@ -11,6 +11,7 @@ import pandas as pd
 from alphalab.dataio.errors import DataLoadError, DataValidationError
 from alphalab.dataio.providers.rq import RQDataClient
 from alphalab.dataio.rq_frames import (
+    check_bar_bounds,
     normalize_rq_bars,
     normalize_rq_daily_factor,
     normalize_rq_index_components,
@@ -195,6 +196,7 @@ class RQAcquirer:
                 )
                 normalized = normalize_rq_bars(adjusted, unadjusted)
                 if not normalized.empty:
+                    check_bar_bounds(normalized, [to_framework_symbol(v) for v in rq_batch], chunk_start, chunk_end)
                     parts.append(normalized)
                 if progress:
                     progress(f"bars {chunk_start}..{chunk_end} batch {index}")

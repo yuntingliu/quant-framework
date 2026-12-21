@@ -149,3 +149,40 @@ def test_repair_requires_a_known_report(tmp_path, monkeypatch) -> None:
         "/api/data-sync/readiness/missing/repair", params={"confirm_repair": True}
     )
     assert response.status_code == 404
+
+def test_repair_api_requires_an_explicit_batch_for_large_plans(tmp_path, monkeypatch):
+    from alphalab.dataio.session_coverage import market_sessions
+
+    store = RuntimeStore(tmp_path)
+    monkeypatch.setattr(data_sync_service, "RuntimeStore", lambda: store)
+    dates, _ = market_sessions(pd.Timestamp("2024-01-01"), pd.Timestamp("2024-12-31"))
+    flags = pd.DataFrame({"date": dates, "symbol": SYMBOLS[0], "paused": False})
+    bars = flags.drop(columns="paused").drop(flags.index[1:202:2])
+    for name in ("open", "high", "low", "close", "raw_close", "volume", "amount"):
+        bars[name] = 1.0
+    store.write("rq.bars", bars)
+    store.write("rq.paused", flags)
+    client = TestClient(app)
+    response = client.post(
+        "/api/data-sync/readiness",
+        json=_body(symbols=[SYMBOLS[0]], end="2024-12-31", as_of="2024-12-31", fields={}),
+    )
+    assert response.status_code == 200
+    report = response.json()
+    assert report["data_version"]["session_coverage"]["missing_keys"] == 101
+    url = f"/api/data-sync/readiness/{report['report_id']}/repair"
+    confirmed = {"confirm_repair": True}
+    assert client.post(url, params=confirmed).status_code == 422
+    assert client.post(url, params={**confirmed, "batch_index": 2}).status_code == 422
+    assert not store.operations.list_repairs()
+    submitted = []
+    monkeypatch.setattr(data_sync_service._REPAIR_EXECUTOR, "submit", lambda *args: submitted.append(args))
+    result = client.post(url, params={**confirmed, "batch_index": 1})
+    assert result.status_code == 202
+    [step] = result.json()["plan"]["steps"]
+    assert step["start"] == step["end"] == str(dates[201].date())
+    assert len(submitted) == 1
+    second = client.post(url, params={**confirmed, "batch_index": 0})
+    assert second.status_code == 409
+    assert len(submitted) == 1
+    assert store.operations.get_repair(result.json()["id"])["status"] == "running"

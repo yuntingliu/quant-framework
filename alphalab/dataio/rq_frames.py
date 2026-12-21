@@ -86,18 +86,45 @@ def normalize_rq_bars(adjusted_raw: Any, unadjusted_raw: Any) -> pd.DataFrame:
     """Combine adjusted and unadjusted ``rq.get_price`` OHLC results."""
 
     adjusted = _normalize_discovered_bars(adjusted_raw)
-    unadjusted = _normalize_selected_bars(unadjusted_raw, _RAW_PRICE_FIELDS).rename(
+    unadjusted = _normalize_selected_bars(unadjusted_raw, _RAW_PRICE_FIELDS, strict_keys=True).rename(
         columns={field: f"raw_{field}" for field in _RAW_PRICE_FIELDS}
     )
+    # Deduplicating after a many-to-many merge would silently choose one price.
+    for name, side in (("adjusted", adjusted), ("raw", unadjusted)):
+        if side.empty:
+            continue
+        if side["date"].isna().any():
+            raise DataValidationError(f"BAR_DATE: invalid {name} date")
+        if side.duplicated(["date", "symbol"]).any():
+            raise DataValidationError(f"BAR_DUPLICATE: duplicate {name} key")
     _require_same_keys(adjusted, unadjusted, ("date", "symbol"), label="adjusted/raw bars")
     if adjusted.empty:
         return pd.DataFrame()
     return (
-        adjusted.merge(unadjusted, on=["date", "symbol"], how="inner")
-        .drop_duplicates(["date", "symbol"], keep="last")
+        adjusted.merge(unadjusted, on=["date", "symbol"], how="inner", validate="one_to_one")
         .sort_values(["date", "symbol"])
         .reset_index(drop=True)
     )
+
+
+def check_bar_bounds(
+    frame: pd.DataFrame, symbols: Iterable[str], start: str, end: str
+) -> None:
+    """Require daily keys inside the particular provider call, before combining chunks."""
+    if frame.empty:
+        return
+    if not {"date", "symbol"}.issubset(frame) or not frame.columns.is_unique:
+        raise DataValidationError("BAR_SCHEMA: invalid key columns")
+    dates = pd.to_datetime(frame["date"], errors="coerce")
+    if (
+        dates.dt.tz is not None
+        or not dates.eq(dates.dt.normalize()).all()
+        or not dates.between(pd.Timestamp(start), pd.Timestamp(end)).all()
+        or not frame["symbol"].isin(symbols).all()
+    ):
+        raise DataValidationError("BAR_SCOPE: unexpected symbol or date in response")
+    if pd.DataFrame({"date": dates, "symbol": frame["symbol"]}).duplicated().any():
+        raise DataValidationError("BAR_DUPLICATE: duplicate daily key")
 
 
 def require_same_keys(
@@ -339,10 +366,12 @@ def _normalize_discovered_bars(raw: Any) -> pd.DataFrame:
     missing = sorted(set(_REQUIRED_BAR_FIELDS) - set(output))
     if missing:
         raise DataValidationError(f"RQData daily bars do not include required fields: {missing}")
-    return output.dropna(subset=["date", "symbol"]).reset_index(drop=True)
+    return output.reset_index(drop=True)
 
 
-def _normalize_selected_bars(raw: Any, fields: Iterable[str]) -> pd.DataFrame:
+def _normalize_selected_bars(
+    raw: Any, fields: Iterable[str], *, strict_keys: bool = False
+) -> pd.DataFrame:
     frame = _reset(pd.DataFrame(raw))
     if frame.empty:
         return pd.DataFrame()
@@ -365,6 +394,8 @@ def _normalize_selected_bars(raw: Any, fields: Iterable[str]) -> pd.DataFrame:
             if column is not None
             else pd.Series(float("nan"), index=frame.index)
         )
+    if strict_keys:
+        return output.reset_index(drop=True)
     return output.dropna(subset=["date", "symbol"]).reset_index(drop=True)
 
 

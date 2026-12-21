@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button"
 import { useConfirm } from "@/hooks/useConfirm"
 import { api } from "@/lib/api"
 
+import { repairError, repairUrl, selection, type RepairPreview } from "./repairPreview"
+
 interface Finding {
   rule: string
   level: "blocked" | "warning" | "not_evaluated"
@@ -16,6 +18,8 @@ interface Finding {
 
 interface ReadinessReport {
   report_id: string
+  repair_preview?: RepairPreview
+  data_version: { session_coverage?: { missing_keys?: number; unknown_keys?: number } }
   status: "ready" | "warning" | "partial" | "blocked"
   complete: boolean
   counts: { blocked: number; warning: number; not_evaluated: number }
@@ -37,7 +41,7 @@ interface RepairStep {
 interface RepairRun {
   id: string
   status: string
-  result?: { status: string; steps: RepairStep[]; message: string } | null
+  result?: { status: string; steps?: RepairStep[]; message: string } | null
 }
 
 interface Props {
@@ -77,7 +81,12 @@ function levelClass(level: Finding["level"]): string {
   return "border-slate-300 text-slate-500"
 }
 
-export function ReadinessPanel({ projectId, start, end, symbols, requirements }: Props) {
+export function ReadinessPanel(props: Props) {
+  // Changing a contract discards the previous confirmation and its polling loop.
+  return <ScopedReadiness key={JSON.stringify(props)} {...props} />
+}
+
+function ScopedReadiness({ projectId, start, end, symbols, requirements }: Props) {
   const confirm = useConfirm()
   const [report, setReport] = useState<ReadinessReport | null>(null)
   const [repair, setRepair] = useState<RepairRun | null>(null)
@@ -86,15 +95,32 @@ export function ReadinessPanel({ projectId, start, end, symbols, requirements }:
   const fields = useMemo(() => scopeFields(requirements), [requirements])
   const indexes = useMemo(() => asStrings(requirements.index_components), [requirements])
   const timer = useRef<number | null>(null)
+  const mounted = useRef(true)
+  const [index, setIndex] = useState<number | null>(null)
+  const plan = report?.repair_preview
+  const current = selection(plan, index)
+  const sessions = report?.data_version.session_coverage
+  const running = repair?.status === "running" || repair?.status === "queued"
+  const scope = current && [
+    index === null ? "本次" : `第 ${index + 1} 批`, current.datasets.join("、"),
+    `${current.start} 至 ${current.end}`, `${current.symbols} 只证券`,
+    `${current.targets} 个行情目标`, `${current.steps} 步`,
+  ].join(" · ")
 
-  useEffect(() => () => {
-    if (timer.current !== null) window.clearInterval(timer.current)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (timer.current !== null) window.clearTimeout(timer.current)
+    }
   }, [])
 
   async function check(keepRepair = false) {
     if (!symbols.length) return
     setBusy(true)
     setError("")
+    setIndex(null)
+    setReport(null)
     if (!keepRepair) setRepair(null)
     try {
       const result = await api.post<ReadinessReport>("/data-sync/readiness", {
@@ -115,38 +141,40 @@ export function ReadinessPanel({ projectId, start, end, symbols, requirements }:
   }
 
   function watchRepair(id: string) {
-    if (timer.current !== null) window.clearInterval(timer.current)
-    timer.current = window.setInterval(() => {
-      void api.get<RepairRun>(`/data-sync/repairs/${id}`).then((current) => {
-        setRepair(current)
-        if (current.status !== "running") {
-          if (timer.current !== null) window.clearInterval(timer.current)
-          timer.current = null
-          void check(true)
-        }
-      }).catch(() => undefined)
+    if (!mounted.current) return
+    timer.current = window.setTimeout(async () => {
+      try {
+        const run = await api.get<RepairRun>(`/data-sync/repairs/${id}`, { timeoutMs: 15000 })
+        if (!mounted.current) return
+        setRepair(run)
+        if (run.status === "running" || run.status === "queued") watchRepair(id)
+        else await check(true)
+      } catch (reason) {
+        setError(repairError(reason))
+        setRepair(null)
+      }
     }, 2000)
   }
 
   async function repairBlocked() {
-    if (!report || report.status !== "blocked") return
-    if (!await confirm({
-      title: "修复 blocked 数据缺口",
-      description: "只会请求报告里列出的数据集、股票和日期；修复完成后会用同一套规则重新检查。",
-      confirmText: "开始修复",
-      tone: "danger",
-    })) return
+    if (!plan || !report || !scope || running || busy || report.status !== "blocked") return
     setBusy(true)
     setError("")
     try {
-      const run = await api.post<RepairRun>(
-        `/data-sync/readiness/${report.report_id}/repair?confirm_repair=true`,
-        {},
-      )
+      const accepted = await confirm({
+        title: index === null ? "确认修复数据缺口" : `确认修复第 ${index + 1} 批`,
+        description: `${scope}。完成后重新检查，其他批次需另行确认。`,
+        confirmText: "开始修复",
+        tone: "danger",
+      })
+      if (!accepted || !mounted.current) return
+      const run = await api.post<RepairRun>(repairUrl(report.report_id, plan, index), {})
+      setReport(null)
       setRepair(run)
       watchRepair(run.id)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
+      setReport(null)
+      setError(repairError(reason))
     } finally {
       setBusy(false)
     }
@@ -162,21 +190,21 @@ export function ReadinessPanel({ projectId, start, end, symbols, requirements }:
             {report && <Badge variant="outline" className={levelClass(report.status === "blocked" ? "blocked" : report.status === "warning" ? "warning" : "not_evaluated")}>{report.status}</Badge>}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            按项目、股票池、日期和策略声明的字段检查；不会自动扫描，也不会使用决策日之后的信息。
+            按当前项目、股票池、日期和策略字段检查。缺少披露或取回时间的旧记录需另行核实。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={busy || !symbols.length} onClick={() => void check()}>
+          <Button size="sm" variant="outline" disabled={busy || running || !symbols.length} onClick={() => void check()}>
             {busy ? <Loader2 className="animate-spin" /> : <ClipboardCheck />}检查就绪
           </Button>
-          <Button size="sm" disabled={busy || !report || report.status !== "blocked"} onClick={() => void repairBlocked()}>
-            <Wrench />修复 blocked 缺口
+          <Button size="sm" disabled={busy || running || !current || !report || report.status !== "blocked"} onClick={() => void repairBlocked()}>
+            <Wrench />确认修复
           </Button>
         </div>
       </div>
 
       {!symbols.length && <p className="text-xs text-amber-600">先在“常用参数”里填写股票池，再运行检查。</p>}
-      {error && <p className="text-xs text-red-600">检查失败：{error}</p>}
+      {error && <p className="text-xs text-red-600">{error}</p>}
 
       {report && (
         <div className="space-y-2">
@@ -184,10 +212,32 @@ export function ReadinessPanel({ projectId, start, end, symbols, requirements }:
             <Badge variant="outline">{report.scope.symbols.length} 只股票</Badge>
             <span>{report.scope.start} — {report.scope.end}</span>
             <span>阻塞 {report.counts.blocked} · 警示 {report.counts.warning} · 未评估 {report.counts.not_evaluated}</span>
-            <span className="font-mono">{report.rule_version.split(":")[0]}</span>
+            <span className="font-mono">{report.rule_version}</span>
             {!report.complete && <Badge variant="outline">未完全评估</Badge>}
           </div>
 
+          {plan && (
+            <div className="space-y-2 rounded border border-border p-2 text-xs">
+              <div>
+                行情缺口 {sessions?.missing_keys ?? "未评估"} · 待核实 {sessions?.unknown_keys ?? "未评估"} ·
+                行情目标 {plan.targets} · 总步骤 {plan.steps} · 批次 {plan.batches.length || Number(plan.steps > 0)}
+              </div>
+              {!plan.steps && <p>没有可自动修复的目标。</p>}
+              {plan.batches.length > 0 && (
+                <label className="flex items-center gap-2">仅执行所选批次
+                  <select className="rounded border border-input bg-background p-1"
+                    disabled={busy || running} value={index ?? ""}
+                    onChange={event => setIndex(event.target.value === "" ? null : Number(event.target.value))}>
+                    <option value="">请选择批次</option>
+                    {plan.batches.map((batch, i) => (
+                      <option key={i} value={i}>第 {i + 1} 批 · {batch.steps} 步 · {batch.targets} 个行情目标</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {scope && <p className="text-muted-foreground">{scope}</p>}
+            </div>
+          )}
           <ul className="max-h-72 space-y-1 overflow-auto text-xs">
             {report.findings.map((finding, index) => (
               <li key={`${finding.rule}-${index}`} className="flex gap-2 rounded border border-border p-2">
@@ -213,9 +263,10 @@ export function ReadinessPanel({ projectId, start, end, symbols, requirements }:
         <div className="mt-2 rounded border border-border p-2 text-xs">
           <div className="flex items-center gap-2">
             <Badge variant="outline">{repair.status}</Badge>
-            <span>{repair.result?.message ?? "后台修复中…"}</span>
+            <span>{repair.status === "timeout" ? "等待超时，底层任务可能仍在运行，请先核对状态。" :
+              repair.result?.message ?? (running ? "后台修复中…" : "请查看任务记录。")}</span>
           </div>
-          {repair.result?.steps.map((step) => (
+          {repair.result?.steps?.map((step) => (
             <div key={step.step_id} className="mt-1 text-muted-foreground">
               {step.status} · {step.message}
             </div>
