@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from alphalab.dataio.catalog import DataCatalog
 from alphalab.dataio.quality import validate_dataset
+from alphalab.dataio.readiness import ResearchScope, evaluate
 from alphalab.dataio.rq_templates import list_rq_sync_templates
 from alphalab.dataio.runtime import RuntimeStore
 from alphalab.dataio.sync import SyncJobManager, SyncRequest, build_sync_plan
@@ -18,6 +19,17 @@ from alphalab.dataio.sync import SyncJobManager, SyncRequest, build_sync_plan
 
 class EmptyInput(BaseModel):
     pass
+
+
+class ReadinessInput(BaseModel):
+    project_id: str
+    symbols: list[str] = Field(min_length=1)
+    start: str
+    end: str
+    as_of: str | None = None
+    fields: dict[str, list[str]] = Field(default_factory=dict)
+    indexes: list[str] = Field(default_factory=list)
+    max_rows: int = Field(default=2_000_000, ge=1)
 
 
 class DatasetInput(BaseModel):
@@ -134,6 +146,26 @@ def create_data_tool_registry(root: str | Path | None = None) -> ToolRegistry:
                 as_of_date=value.as_of,
                 fail_on_gap=value.fail_on_gap,
             ),
+        )
+    )
+    registry.register(
+        ToolSpec(
+            "data.readiness",
+            "Evaluate data readiness for an explicit research scope and return evidence.",
+            ReadinessInput,
+            lambda value: evaluate(
+                ResearchScope(
+                    project_id=value.project_id,
+                    symbols=tuple(value.symbols),
+                    start=value.start,
+                    end=value.end,
+                    as_of=value.as_of,
+                    fields={name: tuple(fields) for name, fields in value.fields.items()},
+                    indexes=tuple(value.indexes),
+                    max_rows=value.max_rows,
+                ),
+                store=runtime,
+            ).to_dict(),
         )
     )
     registry.register(

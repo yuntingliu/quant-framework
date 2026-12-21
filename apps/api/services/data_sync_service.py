@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import date
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
@@ -14,6 +16,8 @@ from alphalab.dataio.catalog import DataCatalog
 from alphalab.dataio.errors import DataLoadError
 from alphalab.dataio.providers.rq import RQDataClient
 from alphalab.dataio.quality import validate_all, validate_dataset
+from alphalab.dataio.readiness import ResearchScope
+from alphalab.dataio.readiness import evaluate as evaluate_scope
 from alphalab.dataio.recipes import (
     RQDATA_PYTHON_DOCS_URL,
     builtin_recipe_catalog,
@@ -25,11 +29,13 @@ from alphalab.dataio.recipes import (
 from alphalab.dataio.recipes import (
     update_recipe_parameters as project_recipe_parameters,
 )
+from alphalab.dataio.repair import execute_repair, plan_repair
 from alphalab.dataio.rq_templates import (
     DEFAULT_RQ_SYNC_TEMPLATE_ID,
     get_rq_sync_template,
     list_rq_sync_templates,
 )
+from alphalab.dataio.runtime import RuntimeStore
 from alphalab.dataio.sync import SyncJobManager, SyncRequest, build_sync_plan
 from alphalab.strategy.repository import normalize_project_id
 from alphalab.tools import create_data_tool_registry
@@ -38,6 +44,7 @@ from apps.api.services import strategy_service
 
 _RQ_KEYS = ("RQ_USER", "RQ_PASSWORD", "RQ_HOST")
 _DEFAULT_RECIPE_PROJECT_ID = "sdk-v1-default"
+_REPAIR_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="data-repair")
 _PREVIOUS_DEFAULT_RECIPE_ID = "rq.a_share_daily"
 
 
@@ -107,7 +114,9 @@ def _public_job(value: dict) -> dict:
 
 @lru_cache(maxsize=1)
 def get_job_manager() -> SyncJobManager:
-    return SyncJobManager()
+    # The desktop opens a recipe, health and history together. None of these
+    # reads should resume old downloads or execute a persisted Python recipe.
+    return SyncJobManager(recover=False)
 
 
 def get_health(*, runtime_summary: dict | None = None) -> dict:
@@ -525,6 +534,91 @@ def validate(
         as_of_date=as_of,
         fail_on_gap=fail_on_gap,
     )
+
+
+def evaluate_readiness(scope: dict) -> dict:
+    """Run one scoped readiness evaluation and persist its report."""
+
+    store = RuntimeStore()
+    contract = ResearchScope.from_dict(scope)
+    payload = evaluate_scope(contract, store=store).to_dict()
+    payload["report_id"] = store.operations.record_readiness(payload)
+    payload["repair_preview"] = plan_repair(payload).preview()
+    return payload
+
+
+def readiness_report(report_id: str) -> dict | None:
+    return RuntimeStore().operations.get_readiness(report_id)
+
+
+def readiness_reports(project_id: str | None = None, limit: int = 20) -> list[dict]:
+    return RuntimeStore().operations.list_readiness(project_id, limit)
+
+
+def start_repair(
+    report_id: str, *, include_warnings: bool = False, batch_index: int | None = None,
+    plan_digest: str | None = None,
+) -> dict:
+    """Plan the smallest repair for a stored report and run it in the background."""
+
+    store = RuntimeStore()
+    payload = store.operations.get_readiness(report_id)
+    if payload is None:
+        raise KeyError(report_id)
+    plan = plan_repair(payload, include_warnings=include_warnings)
+    if plan_digest is not None:
+        if plan.digest != plan_digest:
+            raise DataLoadError("The selected plan has changed. Run readiness again")
+        current = evaluate_scope(ResearchScope.from_dict(payload["scope"]), store=store)
+        if current.digest != payload["digest"] or current.data_version != payload["data_version"]:
+            raise DataLoadError("The readiness report is stale. Run readiness again")
+    if plan.batches or batch_index is not None:
+        plan = plan.for_batch(batch_index)
+    owner = ExitStack()
+    repair_id = owner.enter_context(store.operations.repair_owner(report_id, plan.to_dict()))
+    try:
+        _REPAIR_EXECUTOR.submit(_run_repair, store, repair_id, plan, owner)
+    except Exception:
+        with owner:
+            store.operations.update_repair(repair_id, status="failed", finished=True)
+        raise
+    return store.operations.get_repair(repair_id) or {}
+
+
+def repair_run(repair_id: str) -> dict | None:
+    return RuntimeStore().operations.get_repair(repair_id)
+
+
+def repair_runs(report_id: str | None = None, limit: int = 20) -> list[dict]:
+    return RuntimeStore().operations.list_repairs(report_id, limit)
+
+
+def _run_repair(store: RuntimeStore, repair_id: str, plan, owner: ExitStack) -> None:
+    with owner:
+        _execute_owned_repair(store, repair_id, plan)
+
+
+def _execute_owned_repair(store: RuntimeStore, repair_id: str, plan) -> None:
+    try:
+        manager = get_job_manager()
+        outcome = execute_repair(
+            plan,
+            store=store,
+            submit=lambda request: manager.submit(SyncRequest(**dict(request)), repair=True),
+        )
+        store.operations.update_repair(
+            repair_id,
+            status=outcome.status,
+            result=outcome.to_dict(),
+            finished=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - recorded on the repair record
+        store.operations.update_repair(
+            repair_id,
+            status="failed",
+            result={"status": "failed", "message": _safe_error_summary(str(exc))},
+            finished=True,
+        )
 
 
 def _recipe_bounds() -> dict[str, str]:

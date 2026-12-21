@@ -17,6 +17,7 @@ import { useStrategySdk } from "@/contexts/StrategySdkContext"
 import { useConfirm } from "@/hooks/useConfirm"
 import { api } from "@/lib/api"
 import { Widget } from "@/widgets/Widget"
+import { ReadinessPanel } from "./ReadinessPanel"
 
 interface RecipeParameter {
   name: string
@@ -437,6 +438,14 @@ export function DataWorkbenchWidget() {
             </div>
           )}
         </section>
+
+        <ReadinessPanel
+          projectId={project.id}
+          start={syncStart}
+          end={syncEnd}
+          symbols={splitSymbols(syncSymbols)}
+          requirements={project.inspection.data_requirements}
+        />
       </div>
     </Widget>
   )

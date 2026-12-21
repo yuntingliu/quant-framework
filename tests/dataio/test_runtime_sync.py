@@ -837,6 +837,7 @@ def test_data_tool_registry_returns_bounded_structured_rows(tmp_path) -> None:
         "data.plan_sync",
         "data.run_sync",
         "data.validate",
+        "data.readiness",
         "data.query",
     }
     result = registry.invoke(
