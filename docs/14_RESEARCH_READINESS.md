@@ -118,22 +118,41 @@ The rules are:
 - Repair never deletes rows and never removes a symbol to make a report pass.
 - A job that is still running when the wait times out is reported as `timeout`
   with its job id, not as a failure; the data was never verified.
-- The API submits through its single sync manager. The CLI path refuses to start
-  while a queued or running sync job exists, because a new manager would requeue
-  and execute that job a second time.
+- The API and CLI hold a shared local process lock (`repair-run`) for a
+  complete repair. A second lock (`sync-job-queue`) protects job admission and
+  execution through the last write, including work that outlives a caller timeout.
+  A waiting client cannot clear either lock. OS process exit releases ownership.
 
-Repair runs are stored in `repair_runs` with the plan, per-step job ids, and the
-resulting report, so a repaired result can be audited later. A run left
-`running` by a restart is marked `interrupted` when the API starts or when the
-next repair is requested.
+Repair runs and per-step outcomes are stored in `repair_runs`. Recovery may mark
+an abandoned coordinator interrupted only after acquiring its lock. A crashed
+repair requires another explicit decision. Never blindly replay a legacy forced
+range update whose purpose cannot be established. Health and history reads do
+not resume work. This protocol assumes cooperating processes on one local
+filesystem and cannot fence older binaries or writers bypassing RuntimeStore.
+Issue #13 owns general scheduling, resumability and provider rate limiting.
+
+The readiness POST includes `repair_preview` with step and exact bar-key counts,
+datasets, security counts and date bounds. Large plans require exactly one
+zero-based `batch_index` and explicit confirmation. Pass the preview's
+`plan_digest` to bind confirmation to a new live check of the stored report.
+HTTP 409 signals competing work or a stale confirmation. HTTP 422 signals an
+invalid selection or request. Refresh the report after each batch. In the CLI
+use `--confirm --batch-index 0` for the first batch. A timeout is unverified
+and exits nonzero. Small plans omit the index.
+
+Index-component repairs require explicit index symbols. Daily-factor requests
+preserve the declared factors. All requests end by the decision date. The
+1,000-symbol step limit applies to daily bars. Other sync types retain their
+own provider chunking and dataset-specific scopes. A financial statement
+refresh uses the paired income and balance inputs for canonical derivation.
 
 ## Bounds
 
 - Every read is projected to the columns a rule needs and filtered to the scope.
-- Partitions outside the scope range are skipped through the catalog.
+- Catalog date pruning retains partitions with undecidable market dates for scoped inspection.
 - `max_rows` bounds the work; exceeding it turns the rule into `not_evaluated`
   with the scanned row count.
-- Schema checks read Parquet footers only.
+- For an incomplete market schema, the symbol projection distinguishes unrelated partitions.
 - `data_version` hashes file metadata, not file contents.
 - `/api/health` is unchanged and never evaluates readiness.
 

@@ -153,6 +153,7 @@ class _FileCoverage:
     end: pd.Timestamp | None
     symbols: frozenset[str]
     dated_symbols: frozenset[str]
+    has_invalid_dates: bool
 
 
 _COVERAGE_LOCK = RLock()
@@ -216,7 +217,10 @@ def _file_coverage(
                     str(value).upper() for value in valid_rows["symbol"].unique().to_pylist()
                     if value is not None
                 )
-        return _FileCoverage(parquet.metadata.num_rows, start, end, symbols, dated_symbols)
+        return _FileCoverage(
+            parquet.metadata.num_rows, start, end, symbols, dated_symbols,
+            bool(date_column and date_column in names and parsed.isna().any()),
+        )
 
 
 def _coverage(path: Path, date_column: str | None) -> _FileCoverage:
@@ -257,6 +261,10 @@ class DataCatalog:
         date_column = self.spec(dataset).date_column
         for path in files:
             info = _coverage(path, date_column)
+            # A corrupt date cannot be pruned by the bounds of other rows.
+            if info.has_invalid_dates and dataset in {"rq.bars", "rq.paused", "rq.instruments"}:
+                selected.append(path)
+                continue
             if lower is not None and info.end is not None and info.end < lower:
                 continue
             if upper is not None and info.start is not None and info.start > upper:

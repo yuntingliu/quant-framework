@@ -6,6 +6,7 @@ import os
 import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import date
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
@@ -113,7 +114,9 @@ def _public_job(value: dict) -> dict:
 
 @lru_cache(maxsize=1)
 def get_job_manager() -> SyncJobManager:
-    return SyncJobManager()
+    # The desktop opens a recipe, health and history together. None of these
+    # reads should resume old downloads or execute a persisted Python recipe.
+    return SyncJobManager(recover=False)
 
 
 def get_health(*, runtime_summary: dict | None = None) -> dict:
@@ -540,6 +543,7 @@ def evaluate_readiness(scope: dict) -> dict:
     contract = ResearchScope.from_dict(scope)
     payload = evaluate_scope(contract, store=store).to_dict()
     payload["report_id"] = store.operations.record_readiness(payload)
+    payload["repair_preview"] = plan_repair(payload).preview()
     return payload
 
 
@@ -552,7 +556,8 @@ def readiness_reports(project_id: str | None = None, limit: int = 20) -> list[di
 
 
 def start_repair(
-    report_id: str, *, include_warnings: bool = False, batch_index: int | None = None
+    report_id: str, *, include_warnings: bool = False, batch_index: int | None = None,
+    plan_digest: str | None = None,
 ) -> dict:
     """Plan the smallest repair for a stored report and run it in the background."""
 
@@ -561,13 +566,21 @@ def start_repair(
     if payload is None:
         raise KeyError(report_id)
     plan = plan_repair(payload, include_warnings=include_warnings)
+    if plan_digest is not None:
+        if plan.digest != plan_digest:
+            raise DataLoadError("The selected plan has changed. Run readiness again")
+        current = evaluate_scope(ResearchScope.from_dict(payload["scope"]), store=store)
+        if current.digest != payload["digest"] or current.data_version != payload["data_version"]:
+            raise DataLoadError("The readiness report is stale. Run readiness again")
     if plan.batches or batch_index is not None:
         plan = plan.for_batch(batch_index)
-    repair_id = store.operations.create_repair(report_id, plan.to_dict())
+    owner = ExitStack()
+    repair_id = owner.enter_context(store.operations.repair_owner(report_id, plan.to_dict()))
     try:
-        _REPAIR_EXECUTOR.submit(_run_repair, repair_id, plan)
-    except RuntimeError:
-        store.operations.update_repair(repair_id, status="failed", finished=True)
+        _REPAIR_EXECUTOR.submit(_run_repair, store, repair_id, plan, owner)
+    except Exception:
+        with owner:
+            store.operations.update_repair(repair_id, status="failed", finished=True)
         raise
     return store.operations.get_repair(repair_id) or {}
 
@@ -580,14 +593,18 @@ def repair_runs(report_id: str | None = None, limit: int = 20) -> list[dict]:
     return RuntimeStore().operations.list_repairs(report_id, limit)
 
 
-def _run_repair(repair_id: str, plan) -> None:
-    store = RuntimeStore()
+def _run_repair(store: RuntimeStore, repair_id: str, plan, owner: ExitStack) -> None:
+    with owner:
+        _execute_owned_repair(store, repair_id, plan)
+
+
+def _execute_owned_repair(store: RuntimeStore, repair_id: str, plan) -> None:
     try:
         manager = get_job_manager()
         outcome = execute_repair(
             plan,
             store=store,
-            submit=lambda request: manager.submit(SyncRequest(**dict(request))),
+            submit=lambda request: manager.submit(SyncRequest(**dict(request)), repair=True),
         )
         store.operations.update_repair(
             repair_id,

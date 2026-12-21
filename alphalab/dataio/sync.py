@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import threading
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import Any, Literal
 
 import pandas as pd
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from alphalab.dataio.errors import DataLoadError, MissingDataError
+from alphalab.dataio.errors import DataLoadError, DataValidationError, MissingDataError
 from alphalab.dataio.factor_returns import build_factor_returns
 from alphalab.dataio.fundamentals import (
     BALANCE_FIELDS,
@@ -19,14 +21,24 @@ from alphalab.dataio.fundamentals import (
     build_canonical_fundamentals,
 )
 from alphalab.dataio.quality import validate_dataset
+from alphalab.dataio.readiness import ResearchScope
 from alphalab.dataio.recipes import (
     DataRecipeError,
     execute_data_recipe,
     inspect_data_recipe_source,
 )
+from alphalab.dataio.repair import (
+    MAX_BAR_SYMBOLS,
+    RepairStep,
+    _session_matches,
+    publish_bar_repair,
+    validate_bar_values,
+)
+from alphalab.dataio.rq_frames import check_bar_bounds
 from alphalab.dataio.rq_sync import RQAcquirer
 from alphalab.dataio.rq_templates import DEFAULT_RQ_SYNC_TEMPLATE_ID, get_rq_sync_template
 from alphalab.dataio.runtime import OperationsStore, RuntimeStore
+from alphalab.dataio.session_coverage import SESSION_RULE, market_sessions
 from alphalab.dataio.symbols import canonical_a_share_symbol, is_a_share_symbol
 from alphalab.utils.paths import RUNTIME_DIR
 
@@ -62,6 +74,10 @@ class SyncRequest(BaseModel):
     end: str | None = None
     force: bool = False
     bar_chunk_days: int = Field(default=366, ge=1, le=3660)
+    # Ordinary force-sync permits revision. Repairs are strictly insert-only.
+    bar_repair_as_of: str | None = None
+    bar_repair_fields: list[str] = Field(default_factory=list)
+    bar_repair_max_rows: int = Field(default=2_000_000, ge=1)
     market_state_chunk_days: int = Field(default=366, ge=1, le=3660)
     daily_factors: list[str] = Field(default_factory=lambda: ["market_cap", "roe"])
     index_symbols: list[str] = Field(default_factory=lambda: list(_DEFAULT_INDEXES))
@@ -77,6 +93,15 @@ class SyncRequest(BaseModel):
         normalized["template_id"] = template.id
         normalized["datasets"] = list(template.resolve_datasets(normalized.get("datasets")))
         return normalized
+
+    @model_validator(mode="after")
+    def check_repair_scope(self) -> SyncRequest:
+        if self.bar_repair_as_of is not None and not (
+            self.datasets == ["bars"] and self.force and self.start and self.end
+            and self.symbols and len(self.symbols) <= MAX_BAR_SYMBOLS
+        ):
+            raise ValueError("A bar repair requires one explicit bounded interval and symbols")
+        return self
 
     @field_validator("datasets")
     @classmethod
@@ -300,7 +325,11 @@ def build_sync_plan(
         "requested_start": start.strftime("%Y-%m-%d"),
         "requested_end": end.strftime("%Y-%m-%d"),
         "force": request.force,
-        "force_semantics": "rewrite_requested_range_keep_rows_outside_range",
+        "force_semantics": (
+            "insert_confirmed_missing_sessions_only"
+            if request.bar_repair_as_of is not None
+            else "rewrite_requested_range_keep_rows_outside_range"
+        ),
         "steps": steps,
         "estimated_batches": (_estimate_batches(steps, len(symbols)) if symbols_resolved else None),
         "writes_are_local": True,
@@ -318,11 +347,20 @@ class RQSyncService:
         self.store = RuntimeStore(self.root)
         self.operations = self.store.operations
         self.acquirer = acquirer
+        self._claimed_job: str | None = None
 
     def run(self, job_id: str) -> dict:
+        if self._claimed_job == job_id:
+            return self._run_owned(job_id)
+        with self.store.dataset_lock("sync-job-queue"):
+            return self._run_owned(job_id)
+
+    def _run_owned(self, job_id: str) -> dict:
         job = self.operations.get_job(job_id)
         if job is None:
             raise KeyError(job_id)
+        if job["status"] not in {"queued", "running"}:
+            return job
         request = SyncRequest.model_validate(job["request"])
         template = get_rq_sync_template(request.template_id)
         progress = 0
@@ -399,7 +437,10 @@ class RQSyncService:
                 self.store.write("rq.instruments", frame)
                 progress = self._complete_step(job_id, "rq.instruments", progress, total)
 
-            if "bars" in datasets:
+            if request.bar_repair_as_of is not None:
+                self._repair_bars(job_id, request, acquirer, template.market)
+                progress += 1
+            elif "bars" in datasets:
                 self._check_cancel(job_id)
                 step = _step(plan, "rq.bars")
                 wrote_bars = False
@@ -430,6 +471,8 @@ class RQSyncService:
                         cancelled=lambda: self.operations.is_cancel_requested(job_id),
                     ):
                         self._check_cancel(job_id)
+                        check_bar_bounds(bars, group_symbols, group_start, step["end"])
+                        validate_bar_values(bars)
                         self.store.write("rq.bars", bars)
                         self.operations.save_checkpoint(
                             job_id,
@@ -477,6 +520,9 @@ class RQSyncService:
                         cancelled=lambda: self.operations.is_cancel_requested(job_id),
                     ):
                         self._check_cancel(job_id)
+                        check_bar_bounds(paused, group_symbols, group_start, paused_step["end"])
+                        if include_st:
+                            check_bar_bounds(is_st, group_symbols, group_start, paused_step["end"])
                         self.store.write("rq.paused", paused)
                         if include_st:
                             self.store.write("rq.is_st", is_st)
@@ -525,6 +571,9 @@ class RQSyncService:
                             cancelled=lambda: self.operations.is_cancel_requested(job_id),
                         ):
                             self._check_cancel(job_id)
+                            check_bar_bounds(daily_factors, group_symbols, group_start, factor_step["end"])
+                            if not daily_factors["field"].isin([field]).all():
+                                raise DataValidationError("Unexpected daily factor in response")
                             self.store.write("rq.daily_factors", daily_factors)
                             self.operations.save_checkpoint(
                                 job_id,
@@ -559,6 +608,15 @@ class RQSyncService:
                         cancelled=lambda: self.operations.is_cancel_requested(job_id),
                     )
                     self._check_cancel(job_id)
+                    actual = pd.to_datetime(components["date"], errors="coerce")
+                    expected = pd.MultiIndex.from_product([indexes, pd.to_datetime(dates)])
+                    received = pd.MultiIndex.from_arrays([components["index_symbol"], actual]).unique()
+                    if (
+                        not expected.symmetric_difference(received).empty
+                        or components["symbol"].isna().any()
+                        or components["symbol"].astype(str).str.strip().eq("").any()
+                    ):
+                        raise DataValidationError("Incomplete or unexpected index snapshot in response")
                     self.store.write("rq.index_components", components)
                     self.operations.save_checkpoint(
                         job_id,
@@ -587,6 +645,7 @@ class RQSyncService:
                     cancelled=lambda: self.operations.is_cancel_requested(job_id),
                 )
                 self._check_cancel(job_id)
+                _check_statements(income, plan["symbols"], income_step)
                 self.store.write("rq.financials.income", income)
                 progress = self._complete_step(
                     job_id,
@@ -608,6 +667,7 @@ class RQSyncService:
                     cancelled=lambda: self.operations.is_cancel_requested(job_id),
                 )
                 self._check_cancel(job_id)
+                _check_statements(balance, plan["symbols"], balance_step)
                 self.store.write("rq.financials.balance", balance)
                 progress = self._complete_step(
                     job_id,
@@ -622,12 +682,19 @@ class RQSyncService:
                     raise MissingDataError(
                         "Canonical fundamentals require runtime bars. Sync bars first."
                     ) from exc
+                def scoped(frame: pd.DataFrame) -> pd.DataFrame:
+                    return frame.loc[frame["symbol"].isin(plan["symbols"])]
+
                 canonical = build_canonical_fundamentals(
-                    self.store.read("rq.financials.income"),
-                    self.store.read("rq.financials.balance"),
-                    all_bars,
+                    scoped(self.store.read("rq.financials.income")),
+                    scoped(self.store.read("rq.financials.balance")),
+                    scoped(all_bars),
                     asof_date=plan["requested_end"],
                 )
+                # Historical rows remain inputs for TTM, never implicit write targets.
+                canonical = canonical.loc[
+                    canonical["quarter"].between(income_step["start_quarter"], income_step["end_quarter"])
+                ]
                 self.store.write("canonical.fundamentals", canonical)
                 progress = self._complete_step(
                     job_id,
@@ -699,6 +766,72 @@ class RQSyncService:
         assert result is not None
         return result
 
+    def _repair_bars(
+        self, job_id: str, request: SyncRequest, acquirer: RQAcquirer, market: str
+    ) -> None:
+        """Validate a complete response off-store, then publish one authorized step."""
+        assert request.symbols and request.start and request.end and request.bar_repair_as_of
+        symbols = tuple(request.symbols)
+        fields = tuple(request.bar_repair_fields)
+        scope = ResearchScope(
+            job_id, symbols, request.start, request.bar_repair_as_of,
+            fields={"rq.bars": fields} if fields else {}, max_rows=request.bar_repair_max_rows,
+        )
+        step = RepairStep(job_id, (SESSION_RULE,), "bars", symbols, request.start, request.end, fields, "")
+        expected = received = 0
+        try:
+            self._check_cancel(job_id)
+            if not _session_matches(self.store, scope, step, restored=False):
+                raise DataLoadError("BAR_STALE: the requested gap is no longer authorized")
+            days, _ = market_sessions(pd.Timestamp(step.start), pd.Timestamp(step.end))
+            expected = len(days) * len(symbols)
+            chunks = []
+            for frame in _daily_bar_chunks(
+                acquirer, request.symbols, step.start, step.end, market=market,
+                date_chunk_days=request.bar_chunk_days,
+                cancelled=lambda: self.operations.is_cancel_requested(job_id),
+                progress=lambda message: self.operations.update_job(job_id, message=message),
+            ):
+                self._check_cancel(job_id)
+                received += len(frame)
+                if received > expected:
+                    raise DataValidationError("BAR_TARGETS: too many response rows")
+                check_bar_bounds(frame, symbols, step.start, step.end)
+                validate_bar_values(frame, required=fields)
+                chunks.append(frame)
+            self._check_cancel(job_id)
+            if received != expected or not chunks:
+                raise DataValidationError("BAR_TARGETS: incomplete repair response")
+            response = pd.concat(chunks, ignore_index=True)
+            check_bar_bounds(response, symbols, step.start, step.end)
+            # Exercise the existing RQ quality gate on the response alone. A sparse
+            # provider response must never pass by borrowing rows from live data.
+            with TemporaryDirectory(dir=self.root, prefix=".bar-validation-") as directory:
+                staged = RuntimeStore(directory)
+                staged.write("rq.bars", response)
+                report = validate_dataset(
+                    "rq.bars", directory, start_date=step.start, as_of_date=step.end,
+                    symbols=symbols, fail_on_gap=True,
+                )
+                if report["status"] != "passed":
+                    raise DataLoadError("BAR_QUALITY: quality validation failed for rq.bars")
+            self._check_cancel(job_id)
+            publish_bar_repair(self.store, scope, step, response, provider=True)
+        except SyncCancelled:
+            raise
+        except Exception as exc:
+            code = str(exc).partition(":")[0]
+            if not code.startswith("BAR_") or not code.isidentifier() or len(code) > 32:
+                code = "BAR_RESPONSE" if isinstance(exc, DataValidationError) else "BAR_FAILURE"
+            self.operations.record_quality("rq.bars", {
+                "job_id": job_id, "dataset": "rq.bars", "status": "failed",
+                "metrics": {"expected": expected, "normalized_rows": received},
+                "issues": [{"code": code, "severity": "error", "message": "Repair rejected"}],
+            })
+            raise DataLoadError(f"{code}: bar repair rejected for job {job_id}") from exc
+        self.operations.record_quality("rq.bars", {**report, "job_id": job_id})
+        self.operations.save_checkpoint(job_id, "rq.bars", "complete")
+
     def _complete_step(
         self,
         job_id: str,
@@ -741,108 +874,132 @@ class RQSyncService:
 
 
 class SyncJobManager:
-    """One-process, single-worker queue backed by the runtime operations DB."""
+    """Single worker per manager, one execution lane per runtime across processes."""
 
-    def __init__(self, root: str | Path | None = None):
+    def __init__(self, root: str | Path | None = None, *, recover: bool = True):
         self.root = Path(root) if root is not None else RUNTIME_DIR
         self.operations = OperationsStore(self.root)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rq-sync")
-        self._futures: dict[str, Future] = {}
-        self._lock = threading.Lock()
-        for job in self.operations.recover_jobs():
-            self._schedule(job["id"], job["request"])
+        if recover:
+            for job in self.operations.recover_jobs():
+                self._schedule(job["id"], job["request"])
 
-    def submit(self, request: SyncRequest) -> dict:
-        self._ensure_idle()
+    def submit(self, request: SyncRequest, *, repair: bool = False) -> dict:
         payload = request.model_dump(mode="json")
-        job_id = self.operations.create_job(payload)
-        self._schedule(job_id, payload)
-        result = self.operations.get_job(job_id)
-        assert result is not None
-        return result
+        if repair:
+            payload["kind"] = "readiness_repair"
+        return self._start(payload, background=True)
 
     def submit_recipe(self, source: str, *, project_id: str) -> dict:
-        self._ensure_idle()
-        inspection = inspect_data_recipe_source(source)
-        job_id = self.operations.create_job(
-            {
-                "source": "rq",
-                "kind": "python_recipe",
-                "project_id": project_id,
-                "recipe_source": source,
-                "recipe_source_sha256": inspection.source_sha256,
-            }
-        )
-        self._schedule(job_id, {"kind": "python_recipe"})
-        result = self.operations.get_job(job_id)
-        assert result is not None
-        return result
+        return self._start(self._recipe(source, project_id), background=True)
 
     def run_now(self, request: SyncRequest) -> dict:
-        job_id = self.operations.create_job(request.model_dump(mode="json"))
-        return RQSyncService(self.root).run(job_id)
+        return self._start(request.model_dump(mode="json"), background=False)
 
     def run_recipe_now(self, source: str, *, project_id: str = "test") -> dict:
-        inspection = inspect_data_recipe_source(source)
-        job_id = self.operations.create_job(
-            {
-                "source": "rq",
-                "kind": "python_recipe",
-                "project_id": project_id,
-                "recipe_source": source,
-                "recipe_source_sha256": inspection.source_sha256,
-            }
-        )
-        return _run_recipe_job(self.root, job_id)
+        return self._start(self._recipe(source, project_id), background=False)
+
+    @staticmethod
+    def _recipe(source: str, project_id: str) -> dict:
+        return {
+            "source": "rq",
+            "kind": "python_recipe",
+            "project_id": project_id,
+            "recipe_source": source,
+            "recipe_source_sha256": inspect_data_recipe_source(source).source_sha256,
+        }
 
     def cancel(self, job_id: str) -> dict | None:
-        if not self.operations.request_cancel(job_id):
-            return self.operations.get_job(job_id)
-        with self._lock:
-            future = self._futures.get(job_id)
-            if future and future.cancel():
-                self.operations.update_job(
-                    job_id,
-                    status="cancelled",
-                    message="Cancelled before start",
-                )
+        # Only the owner can declare a job cancelled and release its lane.
+        self.operations.request_cancel(job_id)
         return self.operations.get_job(job_id)
 
     def shutdown(self, *, wait: bool = True) -> None:
         self._executor.shutdown(wait=wait, cancel_futures=False)
 
-    def _ensure_idle(self) -> None:
-        active = [
-            item
-            for item in self.operations.list_jobs(limit=100)
-            if item["status"] in {"queued", "running"}
-        ]
-        if active:
-            raise DataLoadError(f"An RQ sync job is already active: {active[0]['id']}")
+    def _start(self, payload: dict, *, background: bool) -> dict:
+        # Hold the same lock from admission through the last write. In particular,
+        # a second manager must not recover a queued job before its worker starts.
+        payload.setdefault("kind", "sync")
+        repair = payload["kind"] == "readiness_repair"
+        # An ordinary writer must also respect the coordinator between steps
+        # and during verification. Acquire lanes in the same order as repair_owner.
+        with ExitStack() as admission:
+            if not repair:
+                gate = self.operations.try_claim("repair-run")
+                if gate is None:
+                    raise DataLoadError("A repair is already running. Wait for its result")
+                admission.enter_context(gate)
+            owner = self.operations.try_claim("sync-job-queue")
+        if owner is None:
+            raise DataLoadError("An RQ sync job is already active")
+        job_id = None
+        try:
+            if not repair:
+                # The API creates a passive manager for reads. Reconcile abandoned
+                # work only on explicit submission, never alongside a new job.
+                pending = self.operations._recover_owned(requeue=True)
+                if pending:
+                    for job in pending:
+                        self._schedule(job["id"], job["request"])
+                    raise DataLoadError("Previous sync work resumed. Review it before retrying")
+            job_id = self.operations.create_job(payload, exclusive=True)
+            if not background:
+                return self._run(job_id, owner)
+            self._schedule(job_id, payload, owner)
+        except Exception:
+            with owner:
+                if job_id:
+                    self.operations.update_job(job_id, status="failed", message="Dispatch failed")
+            raise
+        result = self.operations.get_job(job_id)
+        assert result is not None
+        return result
 
-    def _schedule(self, job_id: str, request: dict) -> None:
-        target = (
-            (_run_recipe_job, self.root, job_id)
-            if request.get("kind") == "python_recipe"
-            else (RQSyncService(self.root).run, job_id)
-        )
-        with self._lock:
-            future = self._executor.submit(target[0], *target[1:])
-            self._futures[job_id] = future
-        future.add_done_callback(lambda _: self._forget(job_id))
+    def _schedule(self, job_id: str, request: dict, owner: ExitStack | None = None) -> None:
+        self._executor.submit(self._run, job_id, owner)
 
-    def _forget(self, job_id: str) -> None:
-        with self._lock:
-            self._futures.pop(job_id, None)
-
-
-def _run_recipe_job(root: Path, job_id: str) -> dict:
-    # The workstation and the private Agent API are separate processes over the
-    # same runtime. Both may discover a persisted queued job during lazy manager
-    # initialization, so claim the shared execution lane before inspecting its
-    # status and skip work another process already completed.
-    with RuntimeStore(root).dataset_lock("sync-job-queue", timeout_seconds=1800.0):
-        return _run_recipe_job_exclusive(root, job_id)
+    def _run(self, job_id: str, owner: ExitStack | None) -> dict:
+        # Recovered jobs may have been discovered by multiple managers. Always
+        # reread the persisted job under the lock, including cancellation state.
+        # A stale recovery callback can precede a new admission on this very
+        # executor. Stop waiting as soon as its old job is no longer queued.
+        if owner is None:
+            store = RuntimeStore(self.root)
+            owner = ExitStack()
+            deadline = monotonic() + 1800
+            while True:
+                try:
+                    owner.enter_context(store.dataset_lock("sync-job-queue", timeout_seconds=0.25))
+                    break
+                except DataLoadError:
+                    existing = self.operations.get_job(job_id)
+                    if not existing or existing["status"] != "queued":
+                        return existing or {}
+                    if monotonic() >= deadline:
+                        raise
+        with owner:
+            job = self.operations.get_job(job_id)
+            if job is None:
+                raise KeyError(job_id)
+            if job["status"] != "queued":
+                return job
+            if job["cancel_requested"]:
+                self.operations.update_job(job_id, status="cancelled", message="Cancelled before start")
+                return self.operations.get_job(job_id) or {}
+            try:
+                if job["request"].get("kind") == "python_recipe":
+                    return _run_recipe_job_exclusive(self.root, job_id)
+                service = RQSyncService(self.root)
+                service._claimed_job = job_id
+                return service.run(job_id)
+            except BaseException as exc:
+                self.operations.update_job(
+                    job_id,
+                    status="failed" if isinstance(exc, Exception) else "interrupted",
+                    message="Sync worker stopped unexpectedly",
+                )
+                raise
 
 
 def _run_recipe_job_exclusive(root: Path, job_id: str) -> dict:
@@ -888,7 +1045,7 @@ def _run_recipe_job_exclusive(root: Path, job_id: str) -> dict:
                 result = operations.get_job(job_id)
                 assert result is not None
                 return result
-            return RQSyncService(root).run(job_id)
+            return RQSyncService(root)._run_owned(job_id)
         operations.replace_job_request(job_id, {**request, **audit})
         completed = max(1, len(execution["published"]) + len(execution["outputs"]))
         operations.update_job(
@@ -1052,6 +1209,16 @@ def _daily_bar_chunks(
     frame = acquirer.daily_bars(symbols, start, end, **fallback_kwargs)
     if frame is not None and not frame.empty:
         yield frame
+
+
+def _check_statements(frame: pd.DataFrame, symbols: list[str], step: dict) -> None:
+    quarters = frame["quarter"].astype("string")
+    if (
+        not frame["symbol"].isin(symbols).all()
+        or not quarters.str.fullmatch(r"[0-9]{4}q[1-4]", na=False).all()
+        or not quarters.between(step["start_quarter"], step["end_quarter"]).all()
+    ):
+        raise DataValidationError("Unexpected symbol or quarter in financial statements")
 
 
 def _group_starts(values: dict[str, str]) -> dict[str, list[str]]:

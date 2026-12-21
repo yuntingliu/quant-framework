@@ -100,8 +100,8 @@ requests. Select exactly one batch via `plan.for_batch(i)` before calling
 `execute_repair`. An unselected or oversized plan stops without submitting.
 The repair API requires `confirm_repair=true` and a zero-based `batch_index`
 for these plans (otherwise HTTP 422 after confirmation). The CLI equivalent
-is `--confirm --batch-index 0`. Use the same stored report and warning policy
-for successive batches. A running repair excludes overlapping submissions
+is `--confirm --batch-index 0`. Refresh the report and review the new batch numbering
+after each batch. A running repair excludes overlapping submissions
 to the same operations store (HTTP 409). Stop on any failure and refresh the report. A verified
 batch can leave outstanding gaps elsewhere in the scope. Refresh legacy
 truncated reports to obtain the additional evidence.
@@ -119,10 +119,43 @@ still evaluate the rule. Each repaired key needs a unique stored bar, finite
 positive adjusted and raw closes, a reliable false suspension flag and usable
 values for the explicitly requested bar fields. Required numeric values must
 be finite, requested prices positive and volume and amount nonnegative.
-Request all OHLC fields to check their ordering and volume to detect positive
-trades during a confirmed suspension. A repair also checks available OHLC
+Default checks inspect observed OHLC values and activity even without
+explicit field requirements. A repair also checks available OHLC
 columns and both closing prices before accepting a write. The adjustment check excludes invalid ratios from jump samples.
 Older plans also require live evidence before any bar request can run.
 A stale plan or failed verification stops the remaining steps.
 The benchmark restores synthetic bars directly in a temporary store.
 It never submits a real sync job.
+
+## Scope integrity and execution evidence
+
+Filter by canonical security before validating market dates. Ambiguous ownership
+or a bad in-scope date leaves coverage unevaluated. Missing raw range columns
+on legacy rows are allowed when all three are absent and the contract only
+needs raw close. A partial raw range, impossible OHLC ordering, nonfinite or
+nonpositive prices and negative activity are invalid. No activity is distinct
+from a missing bar. A suspended placeholder can be valid price history.
+An open flag with zero volume or turnover warrants review. It does not prove
+an executable market, a halt or a missing quote. This can occur near listing
+or delisting boundaries. Avoid inferring the reason from the price alone.
+
+Set `require_trading=true` in the scope or use `--require-trading` for a
+conservative activity check. A suspended or zero-activity session then prevents
+complete execution evidence. Positive turnover does not guarantee a fill.
+Missing state remains unevaluated. Bad values never create a download remedy.
+
+## Publication boundaries
+
+A targeted bar job carries the decision date, fields and row budget. Check both
+price legs for equal, unique keys and restrict each response to its request.
+Validate the union against the exact authorized symbols and market sessions,
+then run quality checks in temporary storage. Under the dataset locks recheck
+live evidence before inserting only missing keys. Stage affected partitions,
+preserve other rows, replace each file atomically and verify the published keys
+before checkpointing. Catchable publication failures restore affected files.
+A hard process exit can leave verified partitions, stale metadata and temporary
+files. Inspect the store and regenerate the plan. Earlier successful steps
+remain committed. There is no multi-file crash transaction. Ordinary sync
+retains incremental chunk publication and may refresh existing requested rows.
+Use the built-in executor for these guarantees. Arbitrary callbacks that write
+directly to files or launch unrelated writers are outside this protocol.

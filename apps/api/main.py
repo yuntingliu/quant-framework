@@ -42,8 +42,7 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "build" / "web"
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    # A repair running when the service stopped cannot finish; mark it so the
-    # record does not stay "running" forever.
+    # Reconcile only if no other API or CLI still owns this runtime's repair.
     RuntimeStore().operations.mark_interrupted_repairs()
     yield
 

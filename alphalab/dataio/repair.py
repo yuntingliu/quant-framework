@@ -11,13 +11,15 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
-from alphalab.dataio.errors import DataLoadError
+from alphalab.dataio.errors import DataLoadError, DataValidationError
 from alphalab.dataio.readiness import (
     ReadinessReport,
     ResearchScope,
@@ -27,6 +29,7 @@ from alphalab.dataio.readiness import (
     _usable_bar_values,
     evaluate,
 )
+from alphalab.dataio.rq_frames import check_bar_bounds
 from alphalab.dataio.runtime import RuntimeStore
 from alphalab.dataio.session_coverage import SESSION_RULE, market_sessions
 
@@ -58,6 +61,7 @@ class RepairStep:
     fields: tuple[str, ...]
     reason: str
     levels: tuple[str, ...] = ("blocked",)
+    indexes: tuple[str, ...] = ()
 
     def to_request(self) -> dict[str, Any]:
         request: dict[str, Any] = {
@@ -67,6 +71,10 @@ class RepairStep:
             "end": self.end,
             "force": True,
         }
+        if self.dataset == "index-components":
+            if not self.indexes:
+                raise ValueError("Refresh this plan with explicit index symbols")
+            request["index_symbols"] = list(self.indexes)
         if self.dataset == "daily-factors":
             request["daily_factors"] = list(self.fields or _DEFAULT_SYNC_FIELDS)
         return request
@@ -82,6 +90,7 @@ class RepairStep:
             "fields": list(self.fields),
             "reason": self.reason,
             "levels": list(self.levels),
+            **({"indexes": list(self.indexes)} if self.indexes else {}),
         }
 
 
@@ -101,6 +110,31 @@ class RepairPlan:
         yield from self.steps
         for batch in self.batches:
             yield from batch
+
+    def preview(self) -> dict[str, Any]:
+        """Summarize exact bar targets separately from other dataset requests."""
+        steps = tuple(self.iter_steps())
+        sessions = pd.DatetimeIndex([])
+        if any(step.dataset == "bars" for step in steps):
+            sessions, _ = market_sessions(
+                pd.Timestamp(self.scope["start"]), pd.Timestamp(self.scope["as_of"])
+            )
+
+        def summary(group: tuple[RepairStep, ...]) -> dict[str, Any]:
+            targets = 0
+            for step in group:
+                if step.dataset == "bars":
+                    first, stop = sessions.slice_locs(step.start, step.end)
+                    targets += len(step.symbols) * int(stop - first)
+            return {
+                "steps": len(group), "targets": targets,
+                "symbols": len({code for step in group for code in step.symbols}),
+                "datasets": sorted({step.dataset for step in group}),
+                "start": min((step.start for step in group), default=""),
+                "end": max((step.end for step in group), default=""),
+            }
+
+        return {**summary(steps), "digest": self.digest, "batches": [summary(b) for b in self.batches]}
 
     def for_batch(self, index: int | None) -> RepairPlan:
         """Select one zero-based batch from a stored plan."""
@@ -151,6 +185,7 @@ class RepairPlan:
                     fields=tuple(item.get("fields") or ()),
                     reason=str(item.get("reason") or ""),
                     levels=tuple(item.get("levels") or ("blocked",)),
+                    indexes=tuple(item.get("indexes") or ()),
                 )
                 for item in items
             )
@@ -305,9 +340,14 @@ def plan_repair(
                 continue
             symbols = set(scope.symbols)
         start = max(str(remedy.get("start") or scope.start), scope.start)
-        end = min(str(remedy.get("end") or scope.end), scope.end)
-        if dataset == "bars":
-            end = min(end, scope.as_of or scope.end)
+        end = min(str(remedy.get("end") or scope.end), scope.as_of or scope.end)
+        indexes = ()
+        if dataset == "index-components":
+            requested = remedy.get("indexes", scope.indexes)
+            indexes = tuple(index for index in scope.indexes if index in requested)
+            if not indexes:
+                skipped.append({"rule": finding.get("rule"), "reason": "no explicit index symbols"})
+                continue
         if start > end:
             skipped.append(
                 {"rule": finding.get("rule"), "reason": "gap lies outside the scope dates"}
@@ -316,6 +356,8 @@ def plan_repair(
         fields = tuple(
             sorted({str(name) for name in remedy.get("fields") or () if str(name).strip()})
         )
+        if dataset == "daily-factors" and not fields:
+            fields = scope.fields.get("rq.daily_factors", ())
         key = (dataset, start, end)
         entry = grouped.setdefault(
             key,
@@ -324,6 +366,7 @@ def plan_repair(
                 "start": start,
                 "end": end,
                 "symbols": set(),
+                "indexes": set(),
                 "fields": set(),
                 "rules": set(),
                 "levels": set(),
@@ -331,6 +374,7 @@ def plan_repair(
             },
         )
         entry["symbols"].update(symbols)
+        entry["indexes"].update(indexes)
         entry["fields"].update(fields)
         entry["rules"].add(str(finding.get("rule")))
         entry["levels"].add(str(level))
@@ -348,13 +392,14 @@ def plan_repair(
     for (dataset, start, end), entry in ordered:
         symbols = tuple(sorted(entry["symbols"]))
         fields = tuple(sorted(entry["fields"]))
+        indexes = tuple(index for index in scope.indexes if index in entry["indexes"])
         levels = tuple(sorted(entry["levels"]))
         limit = MAX_BAR_SYMBOLS if dataset == "bars" else len(symbols)
         for offset in range(0, len(symbols), limit):
             chunk = symbols[offset : offset + limit]
             step_id = hashlib.sha256(
                 json.dumps(
-                    [dataset, start, end, list(chunk), list(fields), list(levels)],
+                    [dataset, start, end, list(chunk), list(fields), list(levels), *indexes],
                     ensure_ascii=True,
                 ).encode("utf-8")
             ).hexdigest()[:12]
@@ -369,6 +414,7 @@ def plan_repair(
                     fields=fields,
                     reason="; ".join(dict.fromkeys(entry["reasons"])),
                     levels=levels,
+                    indexes=indexes,
                 )
             )
     batches = ()
@@ -392,12 +438,7 @@ def plan_repair(
 
 
 def _default_submit(store: RuntimeStore) -> Callable[[Mapping[str, Any]], Mapping[str, Any]]:
-    """Submit through one lazily built manager, refusing to disturb active work.
-
-    ``SyncJobManager`` requeues every ``queued``/``running`` job it finds when it
-    is constructed, so building one while a job is in flight would execute that
-    job a second time. Refuse instead, and let the caller retry after it ends.
-    """
+    """Refuse active work before initializing the manager and its recovery path."""
 
     manager = None
 
@@ -418,7 +459,7 @@ def _default_submit(store: RuntimeStore) -> Callable[[Mapping[str, Any]], Mappin
 
         if manager is None:
             manager = SyncJobManager(store.root)
-        return manager.submit(SyncRequest(**dict(request)))
+        return manager.submit(SyncRequest(**dict(request)), repair=True)
 
     return submit
 
@@ -479,8 +520,8 @@ def _session_matches(
         return False
     # A successful write can still contain placeholder prices. Only judge
     # the sessions targeted by this step, even if the wider report is partial.
-    required = scope.fields.get("rq.bars", ())
-    columns = ("open", "high", "low", "close", "raw_open", "raw_high", "raw_low", "raw_close")
+    required = (*_BAR_FIELDS, *scope.fields.get("rq.bars", ()))
+    columns = _RAW_RANGE
     prices = ctx.collect("rq.bars", ("date", "symbol", *columns, *required))
     if not {"close", "raw_close", "__date", *required} <= set(prices):
         return False
@@ -495,6 +536,74 @@ def _session_matches(
     return len(prices) == expected
 
 
+_BAR_FIELDS = ("open", "high", "low", "close", "raw_close", "volume", "amount")
+_RAW_RANGE = ("raw_open", "raw_high", "raw_low")
+
+
+def validate_bar_values(
+    frame: pd.DataFrame, *, required: tuple[str, ...] = (), provider: bool = True
+) -> None:
+    """Require both OHLC legs from RQ, allowing legacy stores with only raw_close."""
+    fields = {*_BAR_FIELDS, *required}
+    if provider or set(_RAW_RANGE).intersection(frame):
+        fields.update(_RAW_RANGE)
+    if not fields.issubset(frame):
+        raise DataValidationError("BAR_SCHEMA: missing required bar fields")
+    if _invalid_ohlc(frame) or any(
+        not _usable_bar_values(name, frame[name]).all() for name in fields
+    ):
+        raise DataValidationError("BAR_VALUES: invalid OHLC, activity or required field")
+
+
+def publish_bar_repair(
+    store: RuntimeStore,
+    scope: ResearchScope,
+    step: RepairStep,
+    frame: pd.DataFrame,
+    *,
+    provider: bool,
+) -> None:
+    """An authorized step is a rectangle of symbols and exchange sessions."""
+    check_bar_bounds(frame, step.symbols, step.start, step.end)
+    days, _ = market_sessions(pd.Timestamp(step.start), pd.Timestamp(step.end))
+    expected = len(step.symbols) * len(days)
+    # Uniqueness + membership + cardinality gives exact equality without a large key set.
+    if not expected or len(frame) != expected or not pd.to_datetime(frame["date"]).isin(days).all():
+        raise DataValidationError(f"BAR_TARGETS: expected {expected} keys, got {len(frame)}")
+    validate_bar_values(frame, required=scope.fields.get("rq.bars", ()), provider=provider)
+    with (
+        store.dataset_lock("rq.bars"),
+        store.dataset_read_lock("rq.instruments"),
+        store.dataset_read_lock("rq.paused"),
+    ):
+        # A successful request can be delayed, or race an independent dataset writer.
+        if not _session_matches(store, scope, step, restored=False):
+            raise DataLoadError("BAR_STALE: trading evidence or gap changed before publication")
+        with store._insert_repair_bars(frame):
+            if not _session_matches(store, scope, step, restored=True):
+                raise DataLoadError("BAR_READBACK: could not verify the stored targets")
+
+
+def _daily_factors_match(store: RuntimeStore, scope: ResearchScope, step: RepairStep) -> bool:
+    """Reporting thresholds are not acceptance thresholds for a requested field."""
+    ctx = _Context(store, replace(scope, start=step.start, symbols=step.symbols))
+    ctx.end = pd.Timestamp(step.end)
+    keys = ["symbol", "__date"]
+    bars = ctx.bar_keys()
+    frame = ctx.collect("rq.daily_factors", ("date", "symbol", "field", "value"))
+    if bars.empty or frame.empty or bars.duplicated(keys).any():
+        return False
+    targets = pd.MultiIndex.from_frame(bars[keys])
+    for name in step.fields:
+        rows = frame.loc[frame["field"].eq(name)]
+        values = pd.to_numeric(rows["value"], errors="coerce")
+        if rows.duplicated(keys).any() or not np.isfinite(values).fillna(False).all():
+            return False
+        if not targets.isin(pd.MultiIndex.from_frame(rows[keys])).all():
+            return False
+    return bool(step.fields)
+
+
 def _unresolved(report: ReadinessReport, step: RepairStep) -> bool:
     """True when a finding this step was meant to fix is still present."""
 
@@ -503,6 +612,8 @@ def _unresolved(report: ReadinessReport, step: RepairStep) -> bool:
     allowed = _DATASETS_BY_SYNC.get(step.dataset, frozenset())
     step_symbols = set(step.symbols)
     if SESSION_RULE in rules and SESSION_RULE not in report.evaluated_rules:
+        return True
+    if step.dataset == "index-components" and "coverage.dates" not in report.evaluated_rules:
         return True
     for finding in report.findings:
         if finding.rule not in rules:
@@ -596,7 +707,23 @@ def execute_repair(
                 runtime, scope, step, restored=False
             ):
                 raise DataLoadError("The confirmed trading gap changed; refresh the repair plan")
-            job = dict(submit(step.to_request()))
+            if step.dataset != "bars" and (
+                not step.symbols
+                or not set(step.symbols).issubset(scope.symbols)
+                or not scope.start <= step.start <= step.end <= (scope.as_of or scope.end)
+                or not set(step.indexes).issubset(scope.indexes)
+            ):
+                raise DataLoadError("Repair step exceeds the original research scope")
+            request = step.to_request()
+            staged: list[pd.DataFrame] = []
+            if step.dataset == "bars":
+                request.update(
+                    bar_repair_as_of=scope.as_of,
+                    bar_repair_fields=list(scope.fields.get("rq.bars", ())),
+                    bar_repair_max_rows=scope.max_rows,
+                )
+            with runtime.stage_bar_writes(staged) if step.dataset == "bars" else nullcontext():
+                job = dict(submit(request))
         except Exception as exc:  # noqa: BLE001 - surfaced as a failed step
             outcomes.append(
                 RepairStepOutcome(
@@ -609,7 +736,8 @@ def execute_repair(
             continue
         job_id = str(job.get("id") or "")
         try:
-            final = dict(wait(job_id)) if job_id else {"status": "failed"}
+            with runtime.stage_bar_writes(staged) if step.dataset == "bars" else nullcontext():
+                final = dict(wait(job_id)) if job_id else {"status": "failed"}
         except Exception as exc:  # noqa: BLE001 - never continue an unconfirmed job
             final = {"status": "failed", "error": f"Could not verify job ({type(exc).__name__})"}
         status = str(final.get("status") or "failed")
@@ -639,10 +767,16 @@ def execute_repair(
             stopped = True
             continue
         try:
+            if staged:
+                publish_bar_repair(
+                    runtime, scope, step, pd.concat(staged, ignore_index=True), provider=False
+                )
             report_after = recheck(scope)
             verified = not _unresolved(report_after, step)
             if verified and step.dataset == "bars":
                 verified = _session_matches(runtime, scope, step, restored=True)
+            if verified and step.dataset == "daily-factors" and "rq.daily_factors" in scope.fields:
+                verified = _daily_factors_match(runtime, scope, step)
             failure = "The job succeeded but the required data is still missing or unverified"
         except Exception as exc:  # noqa: BLE001 - failed reads must stop later submissions
             verified = False

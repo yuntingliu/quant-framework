@@ -45,18 +45,19 @@ Status = Literal["ready", "warning", "partial", "blocked"]
 
 # Bump one entry when a rule's meaning changes so stored reports stay comparable.
 _RULE_VERSIONS: dict[str, int] = {
-    "coverage.fields": 4,
-    "coverage.dates": 2,
-    SESSION_RULE: 4,
+    "coverage.fields": 6,
+    "coverage.dates": 3,
+    SESSION_RULE: 6,
     "keys.duplicates": 3,
-    "schema.partitions": 2,
-    "pit.available_date": 1,
-    "pit.first_disclosure": 1,
+    "schema.partitions": 3,
+    "pit.available_date": 2,
+    "pit.first_disclosure": 2,
     "pit.revision_present": 1,
-    "pit.late_disclosure": 1,
-    "universe.future_constituent": 1,
+    "pit.late_disclosure": 2,
+    "universe.future_constituent": 3,
     "prices.adjustment": 3,
-    "execution.partial_state": 3,
+    "prices.integrity": 1,
+    "execution.partial_state": 5,
 }
 RULE_VERSION = "readiness-v1:" + hashlib.sha256(
     json.dumps(_RULE_VERSIONS, sort_keys=True).encode("utf-8")
@@ -133,6 +134,7 @@ class ResearchScope:
     fields: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     indexes: tuple[str, ...] = ()
     max_rows: int = 2_000_000
+    require_trading: bool = False
 
     def __post_init__(self) -> None:
         project = str(self.project_id).strip()
@@ -166,6 +168,8 @@ class ResearchScope:
         indexes = tuple(
             dict.fromkeys(str(value).strip().upper() for value in self.indexes if str(value).strip())
         )
+        if not isinstance(self.require_trading, bool):
+            raise ValueError("require_trading must be a boolean")
         if isinstance(self.max_rows, bool) or not isinstance(self.max_rows, int):
             raise ValueError("max_rows must be an integer")
         if self.max_rows <= 0:
@@ -194,6 +198,7 @@ class ResearchScope:
             "fields": {dataset: list(names) for dataset, names in sorted(self.fields.items())},
             "indexes": list(self.indexes),
             "max_rows": self.max_rows,
+            "require_trading": self.require_trading,
         }
 
     @classmethod
@@ -210,6 +215,7 @@ class ResearchScope:
             },
             indexes=tuple(value.get("indexes") or ()),
             max_rows=int(value.get("max_rows", 2_000_000)),
+            require_trading=value.get("require_trading", False),
         )
 
     @property
@@ -325,7 +331,9 @@ class _Context:
         self._disclosures: pd.DataFrame | None = None
         self._canonical: pd.DataFrame | None = None
         self._bar_keys: pd.DataFrame | None = None
+        self._index_snapshots: pd.DataFrame | None = None
         self._states: pd.DataFrame | None = None
+        self._prices: pd.DataFrame | None = None
         self.session_evidence: dict[str, Any] = {}
 
     # -- bounded readers ---------------------------------------------------
@@ -348,20 +356,36 @@ class _Context:
             self.budget.spend(0, files=1)
             with pq.ParquetFile(path) as parquet:
                 available = set(parquet.schema_arrow.names)
-                if (date_column and date_column not in available) or (
-                    dataset in {"rq.bars", "rq.paused", "rq.instruments"}
-                    and "symbol" not in available
-                ):
-                    raise _InvalidPartition(f"Missing date or symbol key in {dataset}/{path.name}")
+                if "symbol" in spec.key_columns and "symbol" not in available:
+                    raise _InvalidPartition(f"Missing symbol key in {dataset}/{path.name}")
                 selected = [name for name in dict.fromkeys(columns) if name in available]
-                if date_column and date_column not in selected:
+                if date_column in available and date_column not in selected:
                     selected.append(date_column)
+                if "retrieved_at" in available and "retrieved_at" not in selected:
+                    selected.append("retrieved_at")
                 if dataset_symbols and "symbol" not in selected and "symbol" in available:
                     selected.append("symbol")
                 # Bound projection memory even for a sparse scope in a large partition.
                 for batch in parquet.iter_batches(columns=selected, batch_size=65_536):
                     frame = batch.to_pandas()
+                    if dataset == "rq.index_components" and self.scope.indexes:
+                        if "index_symbol" not in frame or "symbol" not in frame:
+                            raise _InvalidPartition(f"Missing index membership keys in {path.name}")
+                        indexes = frame["index_symbol"].astype("string").str.strip().str.upper()
+                        frame = frame.assign(index_symbol=indexes).loc[indexes.isin(self.scope.indexes)]
+                    if dataset_symbols and "symbol" in frame:
+                        codes = frame["symbol"].astype("string").str.strip().str.upper()
+                        if dataset in {"rq.bars", "rq.paused", "rq.instruments"}:
+                            # Only exclude a row if its owner can be established.
+                            unique = codes.drop_duplicates()
+                            if not unique.str.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", na=False).all():
+                                raise _InvalidPartition(f"Unattributed symbol in {dataset}/{path.name}")
+                        frame = frame.assign(symbol=codes).loc[codes.isin(self.symbols)]
+                        if frame.empty:
+                            continue
                     if date_column:
+                        if date_column not in frame:
+                            raise _InvalidPartition(f"Missing date key in {dataset}/{path.name}")
                         if date_column in {"date", "snapshot_date"}:
                             dates = market_dates(frame[date_column])
                             if dates.isna().any() and dataset in {"rq.bars", "rq.paused", "rq.instruments"}:
@@ -369,12 +393,16 @@ class _Context:
                         else:
                             dates = pd.to_datetime(frame[date_column], errors="coerce").dt.normalize()
                         frame = frame.assign(__date=dates).loc[dates.between(lower, upper)]
-                    if dataset_symbols and "symbol" in frame:
-                        codes = frame["symbol"].astype(str).str.strip().str.upper()
-                        frame = frame.assign(symbol=codes).loc[codes.isin(self.symbols)]
                     if frame.empty:
                         continue
                     self.budget.spend(len(frame))
+                    # Reference flags and instrument snapshots select visible vintages
+                    # separately. Never turn a late observation into a new download.
+                    if "retrieved_at" in frame and dataset not in {"rq.paused", "rq.instruments"}:
+                        if len(self._available(frame)) != len(frame):
+                            raise _InvalidPartition(
+                                f"Late or invalid retrieval time in {dataset}/{path.name}"
+                            )
                     yield frame
 
     def collect(self, dataset: str, columns: Sequence[str], **kwargs: Any) -> pd.DataFrame:
@@ -383,14 +411,34 @@ class _Context:
             return pd.DataFrame(columns=list(columns))
         return pd.concat(frames, ignore_index=True)
 
+    def index_snapshots(self) -> pd.DataFrame:
+        """A snapshot can be valid even if no portfolio symbol is a constituent."""
+        if self._index_snapshots is None:
+            frame = self.collect(
+                "rq.index_components", ("date", "index_symbol", "symbol"),
+                start=min(self.start, self.as_of - timedelta(days=800)),
+                end=self.as_of + timedelta(days=800), dataset_symbols=False,
+            )
+            if frame.empty:
+                frame["__date"] = pd.NaT
+            valid = frame["symbol"].astype("string").str.strip().ne("")
+            self._index_snapshots = frame.loc[valid, ["index_symbol", "__date"]].drop_duplicates()
+        return self._index_snapshots
+
     def bar_keys(self) -> pd.DataFrame:
         """Observed (date, symbol) bars in the scope; not a reference calendar."""
 
         if self._bar_keys is None:
             self._bar_keys = self.collect(
-                "rq.bars", ("date", "symbol"), dataset_symbols=True
+                "rq.bars", ("date", "symbol", "volume", "amount"), dataset_symbols=True
             )
         return self._bar_keys
+
+    def prices(self) -> pd.DataFrame:
+        if self._prices is None:
+            columns = (*_REQUIRED_COLUMNS["rq.bars"], "raw_open", "raw_high", "raw_low")
+            self._prices = self.collect("rq.bars", columns)
+        return self._prices
 
     def _available(self, frame: pd.DataFrame) -> pd.DataFrame:
         """Retrieval timestamps are UTC unless offset-aware. Keep legacy undated rows."""
@@ -444,14 +492,14 @@ class _Context:
         if self._disclosures is None:
             parts = []
             for dataset in ("rq.financials.income", "rq.financials.balance"):
-                parts.append(
-                    self.collect(
-                        dataset,
-                        ("symbol", "quarter", "info_date", "if_adjusted"),
-                        start=pd.Timestamp("1990-01-01"),
-                        end=self.as_of,
-                    ).assign(dataset=dataset)
+                rows = self.collect(
+                    dataset,
+                    ("symbol", "quarter", "info_date", "if_adjusted"),
+                    start=pd.Timestamp("1990-01-01"),
+                    end=self.as_of,
                 )
+                if not rows.empty:
+                    parts.append(rows.assign(dataset=dataset))
             self._disclosures = (
                 pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
             )
@@ -609,6 +657,19 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                             _remedy(dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat(), fields=[name]),
                         )
                     )
+        elif dataset in {"rq.is_st", "rq.paused"}:
+            flag = "paused" if dataset == "rq.paused" else "is_st"
+            if flag == "paused":
+                flags = ctx.suspension_states()
+            else:
+                rows = ctx.collect(dataset, ("date", "symbol", flag))
+                flags = known_states(rows.rename(columns={flag: "paused"}))
+            covered = len(bars.merge(flags, on=["symbol", "__date"])) if expected else 0
+            if set(required) - {"symbol", "date", flag} or not expected or covered != expected:
+                findings.append(Finding(
+                    "coverage.fields", "not_evaluated", "Cannot verify all required market-state fields",
+                    {"dataset": dataset, "fields": list(required), "covered": covered, "expected": expected},
+                ))
         elif dataset == "canonical.fundamentals":
             frame = ctx.canonical()
             if frame.empty:
@@ -678,17 +739,6 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                     "coverage.fields", "blocked", "Inconsistent OHLC prices",
                     {"dataset": dataset, "rows": invalid},
                 ))
-            if "volume" in frame:
-                states = ctx.suspension_states()
-                suspended = states.loc[states["paused"].eq(True), ["symbol", "__date"]]
-                if not suspended.empty:
-                    traded = frame.loc[pd.to_numeric(frame["volume"], errors="coerce").gt(0)]
-                    conflicts = len(traded.merge(suspended, on=["symbol", "__date"]))
-                    if conflicts:
-                        findings.append(Finding(
-                            "coverage.fields", "blocked", "Positive volume during suspension",
-                            {"dataset": dataset, "rows": conflicts},
-                        ))
             for name in required:
                 if name not in frame.columns:
                     findings.append(
@@ -710,6 +760,14 @@ def _rule_coverage_fields(ctx: _Context) -> list[Finding] | None:
                             {"dataset": dataset, "field": name, "coverage": round(coverage, 4), "rows": len(frame)},
                         )
                     )
+        elif not (
+            dataset == "rq.index_components" and ctx.scope.indexes
+            and set(required) <= set(_REQUIRED_COLUMNS[dataset])
+        ):
+            findings.append(Finding(
+                "coverage.fields", "not_evaluated", "No scoped coverage rule for these fields",
+                {"dataset": dataset, "fields": list(required)},
+            ))
     return findings
 
 
@@ -729,6 +787,25 @@ def _rule_coverage_dates(ctx: _Context) -> list[Finding] | None:
     findings: list[Finding] = []
     for dataset in ctx.scope.datasets:
         tolerance = _date_tolerance(dataset)
+        if dataset == "rq.index_components" and ctx.scope.indexes:
+            snapshots = ctx.index_snapshots()
+            current = snapshots.loc[snapshots["__date"].between(ctx.start, ctx.end)]
+            ranges = current.groupby("index_symbol")["__date"].agg(["min", "max"])
+            missing = [
+                index for index in ctx.scope.indexes
+                if index not in ranges.index
+                or ranges.at[index, "min"] > ctx.start + timedelta(days=tolerance)
+                or ranges.at[index, "max"] < ctx.end - timedelta(days=tolerance)
+            ]
+            if missing:
+                remedy = _remedy(
+                    dataset, symbols=ctx.symbols, start=ctx.scope.start, end=ctx.end.date().isoformat()
+                )
+                findings.append(Finding(
+                    "coverage.dates", "blocked", "Missing index snapshot coverage",
+                    {"dataset": dataset, "indexes": missing}, {**remedy, "indexes": missing},
+                ))
+            continue
         status = ctx.store.catalog.status(dataset)
         # Session checks select exact bar repairs. A catalog-wide request could
         # otherwise include suspended days and override the point-in-time cutoff.
@@ -945,6 +1022,14 @@ def _rule_schema_partitions(ctx: _Context) -> list[Finding]:
             missing = sorted(set(required) - names)
             if not missing:
                 continue
+            if "symbol" in names and dataset in {"rq.bars", "rq.paused", "rq.instruments"}:
+                with pq.ParquetFile(path) as parquet:
+                    if not any(
+                        batch.column(0).to_pandas().astype("string").str.strip().str.upper()
+                        .isin(ctx.symbols).any()
+                        for batch in parquet.iter_batches(columns=["symbol"], batch_size=65_536)
+                    ):
+                        continue
             level: Level = "blocked" if set(key_columns) - names else "warning"
             fingerprint = hashlib.sha256(
                 json.dumps(sorted(names), ensure_ascii=True).encode("utf-8")
@@ -1000,20 +1085,19 @@ def _disclosure_join(ctx: _Context) -> tuple[pd.DataFrame | None, str | None]:
     frame["info_date"] = pd.to_datetime(frame["info_date"], errors="coerce")
     frame["quarter"] = frame["quarter"].astype(str).str.lower()
     frame["symbol"] = frame["symbol"].astype(str).str.upper()
-    original = frame.loc[pd.to_numeric(frame["if_adjusted"], errors="coerce").fillna(0).eq(0)]
-    first = (
-        original.dropna(subset=["info_date"])
-        .groupby(["symbol", "quarter", "dataset"], as_index=False)["info_date"]
-        .min()
-        .groupby(["symbol", "quarter"], as_index=False)["info_date"]
-        .max()
-        .rename(columns={"info_date": "original_date"})
-    )
+    # Match the builder's two-statement inner join. An unknown revision flag
+    # cannot establish an original vintage, even when the other side is valid.
+    original = frame.loc[pd.to_numeric(frame["if_adjusted"], errors="coerce").eq(0)]
+    first = original.groupby(["symbol", "quarter", "dataset"], as_index=False)["info_date"].min()
+    first = first.groupby(["symbol", "quarter"])["info_date"].agg(["min", "max", "count"])
+    period_end = pd.to_datetime(first.index.get_level_values("quarter").map(_quarter_end))
+    valid = first["count"].eq(2) & first["min"].ge(period_end)
+    first["original_date"] = first["max"].where(valid)
     rows = canonical.copy()
     rows["symbol"] = rows["symbol"].astype(str).str.upper()
     rows["quarter"] = rows["quarter"].astype(str).str.lower()
     rows["available_date"] = pd.to_datetime(rows["available_date"], errors="coerce")
-    merged = rows.merge(first, on=["symbol", "quarter"], how="left")
+    merged = rows.merge(first[["original_date"]], on=["symbol", "quarter"], how="left")
     return merged, None
 
 
@@ -1038,7 +1122,7 @@ def _rule_pit_available_date(ctx: _Context) -> list[Finding] | None:
             Finding(
                 "pit.available_date",
                 "not_evaluated",
-                f"{unverifiable} canonical rows have no original disclosure in staging",
+                f"{unverifiable} canonical rows lack a valid pair of original disclosures",
                 {"canonical_rows": len(merged), "unverifiable": unverifiable},
             )
         )
@@ -1155,10 +1239,12 @@ def _rule_pit_late_disclosure(ctx: _Context) -> list[Finding] | None:
     frame = disclosures.copy()
     frame["info_date"] = pd.to_datetime(frame["info_date"], errors="coerce")
     frame["quarter"] = frame["quarter"].astype(str).str.lower()
-    frame = frame.loc[pd.to_numeric(frame["if_adjusted"], errors="coerce").fillna(0).eq(0)]
+    frame = frame.loc[pd.to_numeric(frame["if_adjusted"], errors="coerce").eq(0)]
     frame = frame.dropna(subset=["info_date"])
     frame["period_end"] = frame["quarter"].map(_quarter_end)
     frame = frame.dropna(subset=["period_end"])
+    if frame.empty:
+        return None
     frame["lag_days"] = (frame["info_date"] - frame["period_end"]).dt.days
     frame["deadline"] = frame["quarter"].str[-1].astype(int).map(_QUARTER_DEADLINES)
     late = frame.loc[frame["lag_days"].gt(frame["deadline"])]
@@ -1190,14 +1276,11 @@ def _rule_universe_future_constituent(ctx: _Context) -> list[Finding] | None:
     if not ctx.scope.indexes:
         return None
     findings: list[Finding] = []
-    frame = ctx.collect(
-        "rq.index_components",
-        ("date", "index_symbol", "symbol"),
-        start=ctx.as_of - timedelta(days=800),
-        end=ctx.as_of + timedelta(days=800),
-    )
+    frame = ctx.index_snapshots()
     for index in ctx.scope.indexes:
-        scoped = frame.loc[frame["index_symbol"].astype(str).str.upper().eq(index)]
+        scoped = frame.loc[
+            frame["index_symbol"].eq(index) & frame["__date"].ge(ctx.as_of - timedelta(days=800))
+        ]
         if scoped.empty:
             findings.append(
                 Finding(
@@ -1208,7 +1291,7 @@ def _rule_universe_future_constituent(ctx: _Context) -> list[Finding] | None:
                 )
             )
             continue
-        dates = pd.to_datetime(scoped["date"], errors="coerce").dropna().dt.normalize()
+        dates = scoped["__date"]
         eligible = dates.loc[dates.le(ctx.as_of)]
         later = dates.loc[dates.gt(ctx.as_of)]
         if eligible.empty and not later.empty:
@@ -1244,10 +1327,42 @@ def _rule_universe_future_constituent(ctx: _Context) -> list[Finding] | None:
     return findings
 
 
-def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
-    frame = ctx.collect("rq.bars", ("date", "symbol", "close", "raw_close"))
+def _rule_prices_integrity(ctx: _Context) -> list[Finding]:
+    frame = ctx.prices()
     if frame.empty:
         return []
+    # Use the existing price scan, even for a contract with no explicit fields.
+    # Legacy rows may carry only raw_close. Concatenating a newer partition
+    # creates three all-null range cells for each such row. Treat a partially
+    # populated raw range as invalid, while preserving explicit field checks.
+    invalid_fields = [
+        name for name in _REQUIRED_COLUMNS["rq.bars"][2:] if name in frame
+        and not _usable_bar_values(name, frame[name]).all()
+    ]
+    optional = ("raw_open", "raw_high", "raw_low")
+    present = [name for name in optional if name in frame]
+    if present:
+        active = frame[present].notna().any(axis=1)
+        if active.any():
+            invalid_fields.extend(
+                name for name in optional
+                if name not in frame or not _usable_bar_values(name, frame.loc[active, name]).all()
+            )
+    inconsistent = _invalid_ohlc(frame)
+    findings: list[Finding] = []
+    if inconsistent or invalid_fields:
+        findings.append(Finding(
+            "prices.integrity", "blocked", "Invalid bar values or inconsistent OHLC prices",
+            {"dataset": "rq.bars", "invalid_fields": invalid_fields, "inconsistent": inconsistent},
+        ))
+    return findings
+
+
+def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
+    frame = ctx.prices()
+    if frame.empty:
+        return []
+    findings: list[Finding] = []
     missing = _missing_columns(frame, ("close", "raw_close"))
     if missing:
         return [
@@ -1263,7 +1378,6 @@ def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
     ratio = close / raw.where(raw.gt(0))
     usable = (np.isfinite(ratio) & ratio.gt(0)).fillna(False)
     invalid = int((~usable).sum())
-    findings: list[Finding] = []
     if invalid:
         findings.append(
             Finding(
@@ -1303,6 +1417,11 @@ def _rule_prices_adjustment(ctx: _Context) -> list[Finding]:
 
 def _rule_execution_partial_state(ctx: _Context) -> list[Finding]:
     bars = ctx.bar_keys()
+    if ctx.scope.require_trading and not ctx.session_evidence.get("observed_keys"):
+        return [Finding(
+            "execution.partial_state", "not_evaluated", "No in-session bars demonstrate trading activity",
+            {"bar_keys": len(bars)},
+        )]
     if bars.empty:
         return []
     paused = ctx.suspension_states()
@@ -1315,21 +1434,48 @@ def _rule_execution_partial_state(ctx: _Context) -> list[Finding]:
                 {"bar_keys": len(bars)},
             )
         ]
-    merged = bars.merge(
-        paused[["__date", "symbol"]].drop_duplicates(), on=["__date", "symbol"], how="left", indicator=True
-    )
-    covered = int(merged["_merge"].eq("both").sum())
-    coverage = covered / len(merged)
-    if coverage >= 1.0:
-        return []
-    return [
-        Finding(
-            "execution.partial_state",
-            "not_evaluated",
-            f"Suspension state covers {coverage:.1%} of scoped bar keys",
+    merged = bars.merge(paused[["__date", "symbol", "paused"]], on=["__date", "symbol"], how="left")
+    covered = int(merged["paused"].notna().sum())
+    findings: list[Finding] = []
+    rule = "execution.partial_state"
+    if covered < len(merged):
+        coverage = covered / len(merged)
+        findings.append(Finding(
+            rule, "not_evaluated", f"Suspension state covers {coverage:.1%} of scoped bar keys",
             {"covered": covered, "required": len(merged), "coverage": round(coverage, 4)},
-        )
-    ]
+        ))
+    halted = merged["paused"].eq(True).fillna(False)
+    trading = merged["paused"].eq(False).fillna(False)
+    suspended = int(halted.sum()) + ctx.session_evidence.get("suspended_without_bar", 0)
+    if ctx.scope.require_trading and suspended:
+        findings.append(Finding(
+            rule, "not_evaluated", "Suspended sessions cannot demonstrate trade execution",
+            {"suspended": suspended},
+        ))
+    for column in ("volume", "amount"):
+        if column not in merged:
+            if ctx.scope.require_trading:
+                findings.append(Finding(
+                    rule, "not_evaluated", f"No {column} evidence for execution", {"field": column}
+                ))
+            continue
+        values = pd.to_numeric(merged[column], errors="coerce")
+        conflict = halted & values.gt(0)
+        if conflict.any():
+            findings.append(Finding(
+                "coverage.fields" if column in ctx.scope.fields.get("rq.bars", ()) else rule,
+                "blocked", f"Positive {column} during suspension",
+                {"field": column, "rows": int(conflict.sum())},
+            ))
+        zero = trading & values.eq(0)
+        if zero.any():
+            findings.append(Finding(
+                rule, "not_evaluated" if ctx.scope.require_trading else "warning",
+                f"Non-suspended bars with zero {column} do not establish tradability",
+                {"field": column, "rows": int(zero.sum()),
+                 "samples": merged.loc[zero, ["symbol", "__date"]].head(5).astype(str).to_dict("records")},
+            ))
+    return findings
 
 
 _RULES: dict[str, Any] = {
@@ -1344,6 +1490,7 @@ _RULES: dict[str, Any] = {
     "pit.late_disclosure": _rule_pit_late_disclosure,
     "universe.future_constituent": _rule_universe_future_constituent,
     "prices.adjustment": _rule_prices_adjustment,
+    "prices.integrity": _rule_prices_integrity,
     "execution.partial_state": _rule_execution_partial_state,
 }
 
@@ -1413,6 +1560,11 @@ def evaluate(
     warning = any(item.level == "warning" for item in findings)
     status: Status = "blocked" if blocked else "warning" if warning else "partial" if unevaluated else "ready"
     stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec="seconds")
+    inputs = {*scope.datasets, "rq.paused", "rq.instruments"}
+    if scope.indexes:
+        inputs.add("rq.index_components")
+    if "canonical.fundamentals" in scope.fields:
+        inputs.update(("rq.financials.income", "rq.financials.balance"))
     return ReadinessReport(
         scope=scope.to_dict(),
         status=status,
@@ -1420,9 +1572,7 @@ def evaluate(
         findings=tuple(findings),
         evaluated_rules=tuple(evaluated),
         unevaluated_rules=tuple(unevaluated),
-        data_version=_data_version(
-            runtime, {*scope.datasets, "rq.paused", "rq.instruments"}, context.session_evidence
-        ),
+        data_version=_data_version(runtime, inputs, context.session_evidence),
         checked_at=stamp,
     )
 

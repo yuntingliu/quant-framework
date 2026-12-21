@@ -59,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="dataset:field[,field]; repeat for multiple datasets",
     )
     readiness.add_argument("--index", action="append", default=[], help="Index membership id")
+    readiness.add_argument("--require-trading", action="store_true")
     readiness.add_argument("--max-rows", type=int, default=2_000_000)
     readiness.add_argument("--no-store", action="store_true", help="Do not persist the report")
 
@@ -164,6 +165,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             fields=_parse_fields(args.field),
             indexes=tuple(args.index),
             max_rows=args.max_rows,
+            require_trading=args.require_trading,
         )
         store = RuntimeStore()
         report = evaluate(scope, store=store)
@@ -184,20 +186,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             except ValueError as exc:
                 raise SystemExit(str(exc)) from exc
         try:
-            repair_id = store.operations.create_repair(args.report_id, plan.to_dict())
+            with store.operations.repair_owner(args.report_id, plan.to_dict()) as repair_id:
+                outcome = execute_repair(
+                    plan,
+                    store=store,
+                    timeout_seconds=max(1.0, args.timeout),
+                )
+                store.operations.update_repair(
+                    repair_id,
+                    status=outcome.status,
+                    result=outcome.to_dict(),
+                    finished=True,
+                )
         except DataLoadError as exc:
             raise SystemExit(str(exc)) from exc
-        outcome = execute_repair(
-            plan,
-            store=store,
-            timeout_seconds=max(1.0, args.timeout),
-        )
-        store.operations.update_repair(
-            repair_id,
-            status=outcome.status,
-            result=outcome.to_dict(),
-            finished=True,
-        )
         result = {"id": repair_id, **outcome.to_dict()}
     elif args.data_command in {"plan", "sync"}:
         request = SyncRequest(
@@ -216,6 +218,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         return 2
     print(json.dumps(result, indent=2, ensure_ascii=True, default=str))
+    if args.data_command in {"repair", "sync"}:
+        return 0 if result.get("status") in {"succeeded", "nothing_to_repair"} else 1
     if isinstance(result, dict) and result.get("status") in {"failed", "invalid", "blocked"}:
         return 1
     if isinstance(result, list) and any(
