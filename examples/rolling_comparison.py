@@ -1,4 +1,9 @@
-"""Compare moving-average selection with a fixed window on offline market data."""
+"""Compare moving-average selection with a fixed window on offline market data.
+
+To add the independent 30-stock sensitivity study, run
+python examples/rolling_research.py RUN_DIR/comparison.json RUN_DIR
+with the bundled historical market data available. Open RUN_DIR/Research.html.
+"""
 
 import argparse
 import json

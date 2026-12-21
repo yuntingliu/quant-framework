@@ -35,11 +35,20 @@ tr.picked{background:#e9f4ef;color:var(--a);font-weight:600}
 footer{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}
 @media(max-width:700px){.cards{grid-template-columns:1fr 1fr}section,.cards{padding:14px}canvas{height:220px}th,td{padding:8px 6px}header small{display:none}}
 @media print{button{display:none}section,.cards{break-inside:avoid}body{background:white}main{padding:0}.scroll{overflow:visible}}
+.bar{display:grid;grid-template-columns:82px 1fr 94px;align-items:center;width:100%;margin:3px 0;font-size:14px;text-align:left;border:1px solid transparent;padding:4px}
+.bar span{height:13px;background:linear-gradient(to right,transparent 49.8%,#839898 49.8% 50.2%,transparent 50.2%)}
+.bar i{display:block;height:100%}.bar b{text-align:right}
+.bar[aria-pressed=true]{background:#edf3f1;border-color:var(--a);color:var(--ink)}
+#grid button{width:100%;min-width:76px;border:2px solid transparent;color:var(--ink)}
+#grid button[aria-pressed=true]{border-color:var(--ink);font-weight:700}
+#grid td{padding:4px}#cost{width:min(300px,56vw);accent-color:var(--a)}
+a{color:var(--a)}#lab,#stability{scroll-margin-top:12px}
 </style>
 <main>
 <header><strong>AlphaLab</strong><small>Walk-forward comparison</small><button id="download">Export CSV ↓</button></header>
 <h1>Does reselecting the moving average help?</h1>
 <p id="context"></p>
+<nav><a href="#stability">Omit a period</a> <a href="#lab" id="jump" hidden>Explore 30 stocks →</a></nav>
 <div class="cards" id="metrics"></div>
 <section>
 <div class="row"><h2 id="chartTitle"></h2><div>
@@ -58,11 +67,28 @@ footer{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}
 <div class="note" id="choice"></div>
 </section>
 <section>
-<div class="row"><h2>Does one period change the result?</h2><label>Omit <select id="omit"></select></label></div>
+<div class="row" id="stability"><h2>Does one period change the result?</h2><label>Omit <select id="omit"></select></label></div>
+<p id="flips"></p><div id="bars"></div>
 <p id="best"></p>
 <div class="note" id="remaining"></div>
 <p id="interval"></p>
 <small>Both strategies exclude the same test period. All other selections remain unchanged.</small>
+</section>
+<section id="lab" hidden>
+<div class="row"><h2>Separate study of 30 stocks, 2022–2025</h2><button id="reset">Reset study</button></div>
+<p>First 30 A-shares in the course sample. Each line starts with 100. The fee applies to both purchases and sales. Changing it leaves the monthly choices unchanged.</p>
+<div class="row"><label>Cost per trade <input type="range" id="cost" min="0" max="20" step="0.5" value="4.5"> <output id="rate" for="cost"></output></label><button id="saveLab">Export study CSV ↓</button></div>
+<div class="note" id="headline" aria-live="polite"></div>
+<canvas id="paths" role="img" aria-label="Wealth of four strategies over time"></canvas>
+<div class="scroll"><table><thead><tr><th>Strategy</th><th>Total return</th><th>Max drawdown</th><th>Daily turnover</th></tr></thead><tbody id="bench"></tbody></table></div>
+<h2 style="margin-top:22px">How much do the settings matter?</h2>
+<p>Pick a cell to update the monthly strategy. Rows set training months. Columns change the longest candidate alongside 5 and 10 days. Darker shading indicates a higher return within this grid.</p>
+<div class="scroll"><table id="grid"><thead id="windows"></thead><tbody id="cells"></tbody></table></div>
+<p id="range"></p>
+<details><summary>Data and assumptions</summary>
+<p id="stocks"></p>
+<p>Adjusted course prices. Rank three windows by training return, compare the top two on the prior month, then trade the winner for one month. Selection always assumes 4.5 basis points. Use the prior close signal and trade at the next open. Hold buys equal amounts once. Equal daily restores equal weights every open. The fixed rule always uses 20 days.</p>
+<p>This simulation carries positions across months. It allows fractional shares and full fills, excludes taxes and price limits, and marks the final holdings to the last close without selling. Net growth each day equals gross growth times (1 − cost rate × traded share of wealth). This selected sample overlaps 2024. Results cannot establish future performance.</p></details>
 </section>
 <section><h2>Test returns by period</h2>
 <p>The gap is rolling return minus fixed return. A smaller loss counts as a win when both strategies lose money.</p>
@@ -148,8 +174,25 @@ selectPeriod();
 const best = folds[r.best_relative_fold-1];
 el("best").textContent = "Rolling had its best relative result in "+months(best.test)+", with a gap of "+gap(best.difference)+" percentage points.";
 el("omit").value = r.best_relative_fold;
+const flips = r.leave_one_out.filter(x => x.difference*r.difference < 0).length;
+el("flips").textContent = (r.difference===0 ? "The full comparison tied." :
+  flips+" of "+folds.length+" omissions reverse the lead.")+" Select a bar to omit that period. Gaps are rolling minus fixed in percentage points.";
+const largest = Math.max(1e-12,...r.leave_one_out.map(x=>Math.abs(x.difference)));
+for (const x of r.leave_one_out) {
+  const b=document.createElement("button"), bar=document.createElement("span");
+  const fill=document.createElement("i"), value=document.createElement("b");
+  const len=50*Math.abs(x.difference)/largest;
+  fill.style.cssText="width:"+len+"%;margin-left:"+(x.difference<0?50-len:50)+"%;background:"+(x.difference<0?"var(--b)":"var(--a)");
+  bar.append(fill);
+  value.textContent=gap(x.difference)+" pp";
+  b.className="bar";
+  b.append(months(folds[x.fold_index-1].test),bar,value);
+  b.onclick=()=>{el("omit").value=x.fold_index;omitPeriod()};
+  el("bars").append(b);
+}
 function omitPeriod() {
   const v = r.leave_one_out[Number(el("omit").value)-1];
+  [...el("bars").children].forEach((b,i)=>b.setAttribute("aria-pressed",String(i+1===v.fold_index)));
   el("remaining").textContent = "Without "+months(folds[v.fold_index-1].test)+", rolling returned "+pct(v.rolling_return)
     +" and the control returned "+pct(v.fixed_return)+". The gap becomes "+gap(v.difference)+" percentage points."
     +(v.difference*r.difference<0 ? " The lead changed hands." : "");
@@ -239,5 +282,105 @@ for (const key of ["nav","drawdown"]) el(key).onclick = ()=>{
 };
 new ResizeObserver(draw).observe(chart);
 draw();
+if (r.research) {
+  const study=r.research;
+  el("lab").hidden=el("jump").hidden=false;
+  el("stocks").textContent=study.dates.length+" sessions. "+study.symbols.join(", ");
+  let choice="2/20", results, seriesKeys;
+  const colors=["#006e61","#ba4e19","#3a50a0","#815282"];
+  const title=document.createElement("tr");
+  for(const name of ["Training",...study.long.map(n=>n+" days")]){
+    const th=document.createElement("th");
+    th.textContent=name;
+    title.append(th);
+  }
+  el("windows").append(title);
+  const buttons={};
+  for (const t of study.train){
+    const row=el("cells").insertRow();
+    row.insertCell().textContent=t+(t===1?" month":" months");
+    for (const n of study.long){
+      const key=t+"/"+n, b=document.createElement("button");
+      b.onclick=()=>{choice=key;update()};
+      row.insertCell().append(b);
+      buttons[key]=b;
+    }
+  }
+  function evaluate(path, bp){
+    const values=[100];
+    let peak=100, dd=0, total=0;
+    for(const [factor,trade] of path){
+      const v=values.at(-1)*factor*(1-trade*bp/10000);
+      peak=Math.max(peak,v);
+      dd=Math.min(dd,v/peak-1);
+      total+=trade;
+      values.push(v);
+    }
+    return {values,ret:values.at(-1)/100-1,dd,turn:total/path.length};
+  }
+  function plot(){
+    const canvas=el("paths"), w=canvas.clientWidth,h=canvas.clientHeight;
+    if(w<60)return;
+    const ctx=canvas.getContext("2d"), scale=window.devicePixelRatio||1;
+    canvas.width=w*scale;canvas.height=h*scale;ctx.scale(scale,scale);
+    const max=Math.ceil(Math.max(...seriesKeys.flatMap(k=>results[k].values))/20)*20;
+    const x=i=>38+(w-54)*i/study.dates.length,y=v=>h-30-(h-48)*v/max;
+    ctx.font="12px Segoe UI";ctx.fillStyle="#506467";
+    for(let j=0;j<=4;j++){
+      const v=j*max/4;
+      ctx.fillText(v.toFixed(0),3,y(v)+4);
+      ctx.fillStyle="#dae3de";ctx.fillRect(38,y(v),w-54,1);ctx.fillStyle="#506467";
+    }
+    study.dates.forEach((d,i)=>{
+      if(!i || d.slice(0,4)!==study.dates[i-1].slice(0,4))ctx.fillText(d.slice(0,4),x(i),h-7);
+    });
+    seriesKeys.forEach((key,j)=>{
+      ctx.strokeStyle=colors[j];ctx.lineWidth=j?1.7:2.4;
+      ctx.setLineDash(j%2?[5,3]:[]);
+      ctx.beginPath();results[key].values.forEach((v,i)=>ctx.lineTo(x(i),y(v)));ctx.stroke();
+    });
+  }
+  function update(){
+    const bp=Number(el("cost").value);
+    el("rate").textContent=bp+" bp ("+(bp/100).toFixed(3)+"%)";
+    results=Object.fromEntries(Object.entries(study.paths).map(([k,p])=>[k,evaluate(p,bp)]));
+    seriesKeys=[choice,"Fixed 20","Hold","Equal daily"];
+    el("bench").replaceChildren();
+    seriesKeys.forEach((key,j)=>{
+      const {ret,dd,turn}=results[key];
+      addRow("bench",[j?key:"Monthly "+choice,pct(ret),pct(dd),pct(turn)],!j);
+      const name=el("bench").lastChild.cells[0];
+      name.style.color=colors[j];name.style.fontWeight="bold";
+    });
+    const delta=results[choice].ret-results["Fixed 20"].ret;
+    el("headline").textContent="Training months / longest window: "+choice+
+      ". Monthly minus fixed: "+gap(delta)+" percentage points.";
+    const vals=Object.keys(buttons).map(k=>results[k].ret);
+    const hi=Math.max(...vals),lo=Math.min(...vals);
+    for(const [k,b] of Object.entries(buttons)){
+      const v=results[k].ret;
+      b.setAttribute("aria-pressed",String(choice===k));
+      b.textContent=pct(v);
+      b.style.backgroundColor="hsl(169, 46%, "+(97-34*(v-lo)/(hi-lo||1))+"%)";
+    }
+    el("range").textContent=vals.filter(v=>v>results["Fixed 20"].ret).length+" of "+vals.length+
+      " settings beat the fixed rule. Total returns range from "+pct(lo)+" to "+pct(hi)+".";
+    plot();
+  }
+  el("saveLab").onclick=()=>{
+    const rows=[["Training months or strategy","Longest candidate","Cost (bp)","Return","Max drawdown","Daily turnover"]];
+    for (const [k,v] of Object.entries(results)){
+      const [a,b=""]=k.split("/");
+      rows.push([a,b,el("cost").value,v.ret,v.dd,v.turn]);
+    }
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([rows.map(row=>row.join(",")).join("\r\n")],{type:"text/csv"}));
+    a.download="research.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+  el("cost").oninput=update;
+  el("reset").onclick=()=>{choice="2/20";el("cost").value="4.5";update()};
+  update();
+  new ResizeObserver(plot).observe(el("paths"));
+}
 </script>
 </html>
