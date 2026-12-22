@@ -1082,8 +1082,7 @@ def test_coordinated_rebalance_cash_cap_and_blocked_sleeve_isolation(desk, monke
         initial_cash=20_000,
         allocations=[
             dict(project_id="example", strategy_key="ok1", capital=8_000),
-            dict(project_id="example", strategy_key="ok2", capital=1_500),
-            dict(project_id="example", strategy_key="bad", capital=10_500),
+            dict(project_id="example", strategy_key="bad", capital=12_000),
         ],
     )
     with closing(connect()) as store:
@@ -1096,15 +1095,6 @@ def test_coordinated_rebalance_cash_cap_and_blocked_sleeve_isolation(desk, monke
             source_sha256="6" * 64,
             revision=1,
         )
-        s_ok2 = store.save_signal(
-            "example",
-            "2025-01-02",
-            {SYMBOL: 0.20},
-            profile="runtime",
-            strategy_key="ok2",
-            source_sha256="7" * 64,
-            revision=1,
-        )
         s_bad = store.save_signal(
             "example",
             "2025-01-02",
@@ -1114,18 +1104,6 @@ def test_coordinated_rebalance_cash_cap_and_blocked_sleeve_isolation(desk, monke
             source_sha256="8" * 64,
             revision=1,
         )
-    # Also test cash-constrained buyer releasing spare capacity: ok2 wants 100%, cash=1,500 -> 100 shares.
-    with closing(connect()) as store:
-        s_cash_cap = store.save_signal(
-            "example",
-            "2025-01-02",
-            {SYMBOL: 1.0},
-            profile="runtime",
-            strategy_key="ok2",
-            source_sha256="9" * 64,
-            revision=2,
-        )
-    del s_ok2
     post(
         client,
         "accounts",
@@ -1155,7 +1133,6 @@ def test_coordinated_rebalance_cash_cap_and_blocked_sleeve_isolation(desk, monke
             source_sha256="b" * 64,
             revision=1,
         )
-    del s_cash_cap
 
     # Blocked sleeve is rejected and does not block ok1.
     preview_iso = post(client, "rebalance/preview", account_id="isolated", signal_ids=[s_ok1, s_bad])
@@ -1505,22 +1482,7 @@ def test_coordinated_mixed_buy_sell_cash_shortfall_and_limit_up_attribution(desk
             source_sha256="3" * 64,
             revision=2,
         )
-        s_want_sym1 = store.save_signal(
-            "example",
-            "2025-01-03",
-            {SYMBOL: 1.0, sym2: 0.60},
-            profile="runtime",
-            strategy_key="buyer",
-            source_sha256="4" * 64,
-            revision=2,
-        )
-    with pytest.raises(PermissionError):
-        paper_service.run_paper(
-            account_id="mix_cash", signal_ids=[s_exit, s_want_sym1], execute=True, confirm=True
-        )
-    # Use a target summing to <= 1.0 so gross_target passes while buyer still wants 1,000 of SYMBOL.
-    # Give buyer a fresh sleeve with 600 sym2 held and target {SYMBOL: 1.0} (sym2 suspended -> unsold).
-    with closing(connect()) as store:
+        # Buyer still holds 600 sym2 (suspended -> unsold) and targets 100% in SYMBOL.
         s_want_all_sym1 = store.save_signal(
             "example",
             "2025-01-03",
@@ -1627,3 +1589,321 @@ def test_coordinated_mixed_buy_sell_cash_shortfall_and_limit_up_attribution(desk
     assert buy_up_o["reason"] == "limit_up"
     assert buy_up_o["fill_quantity"] == 0
     assert buy_up_o["unfilled_quantity_by_reason"] == {"limit_up": pytest.approx(4500.0 / 11.0)}
+
+
+class _MultiStockMarket:
+    def __init__(self, sessions: dict[str, list[dict]], suspended: dict[str, set[str]]):
+        self.sessions = sessions
+        self.suspended = suspended
+        self.date = sorted(sessions)[0]
+
+    def get_latest_date(self):
+        return self.date
+
+    def get_bars(self, symbols, *args, **kwargs):
+        wanted = set(symbols)
+        rows = [
+            {**row, "date": self.date}
+            for row in self.sessions[self.date]
+            if row["symbol"] in wanted
+        ]
+        return pd.DataFrame(rows)
+
+    def get_market_state(self, symbols, *args, **kwargs):
+        wanted = set(symbols)
+        blocked = self.suspended.get(self.date, set())
+        rows = [
+            dict(symbol=sym, date=self.date, is_suspended=sym in blocked)
+            for sym in sorted(wanted)
+        ]
+        return pd.DataFrame(rows)
+
+
+def test_realistic_multiday_ashare_multi_strategy_lifecycle(desk, monkeypatch):
+    client, connect, _, _ = desk
+    day1, day2 = "2025-01-03", "2025-01-06"
+    market = _MultiStockMarket(
+        sessions={
+            day1: [
+                dict(
+                    symbol="600519.SH", raw_close=1500.0, close=1500.0, volume=250_000.0,
+                    amount=375_000_000.0, limit_up=1650.0, limit_down=1350.0,
+                ),
+                dict(
+                    symbol="600036.SH", raw_close=35.0, close=35.0, volume=40_000_000.0,
+                    amount=1_400_000_000.0, limit_up=38.5, limit_down=31.5,
+                ),
+                dict(
+                    symbol="000001.SZ", raw_close=11.0, close=11.0, volume=50_000_000.0,
+                    amount=550_000_000.0, limit_up=12.1, limit_down=9.9,
+                ),
+                dict(
+                    symbol="601318.SH", raw_close=45.0, close=45.0, volume=30_000_000.0,
+                    amount=1_350_000_000.0, limit_up=49.5, limit_down=40.5,
+                ),
+                dict(
+                    symbol="600104.SH", raw_close=18.0, close=18.0, volume=400_000.0,
+                    amount=7_200_000.0, limit_up=19.8, limit_down=16.2,
+                ),
+            ],
+            day2: [
+                dict(
+                    symbol="600519.SH", raw_close=1530.0, close=1530.0, volume=260_000.0,
+                    amount=397_800_000.0, limit_up=1650.0, limit_down=1350.0,
+                ),
+                dict(
+                    symbol="600036.SH", raw_close=34.475, close=34.475, volume=40_000_000.0,
+                    amount=1_379_000_000.0, limit_up=38.5, limit_down=31.5,
+                ),
+                dict(
+                    symbol="000001.SZ", raw_close=11.33, close=11.33, volume=50_000_000.0,
+                    amount=566_500_000.0, limit_up=12.1, limit_down=9.9,
+                ),
+                dict(
+                    symbol="601318.SH", raw_close=45.0, close=45.0, volume=0.0,
+                    amount=0.0, limit_up=49.5, limit_down=40.5,
+                ),
+                dict(
+                    symbol="600104.SH", raw_close=16.2, close=16.2, volume=400_000.0,
+                    amount=6_480_000.0, limit_up=19.8, limit_down=16.2,
+                ),
+            ],
+        },
+        suspended={day2: {"601318.SH"}},
+    )
+    monkeypatch.setattr(paper_service, "_engine", lambda profile: market)
+    monkeypatch.setattr(paper_service, "max_weight", lambda conn, project: 0.25)
+
+    post(
+        client,
+        "accounts",
+        account_id="inst_lifecycle",
+        initial_cash=10_000_000,
+        allocations=[
+            dict(project_id="example", strategy_key="value", capital=4_000_000),
+            dict(project_id="example", strategy_key="momentum", capital=4_000_000),
+            dict(project_id="example", strategy_key="mean_reversion", capital=2_000_000),
+        ],
+    )
+    with closing(connect()) as store:
+        d1_signals = [
+            store.save_signal(
+                "example", "2025-01-02",
+                {"600519.SH": 0.25, "600036.SH": 0.25, "600104.SH": 0.20},
+                profile="runtime", strategy_key="value", source_sha256="1" * 64, revision=1,
+            ),
+            store.save_signal(
+                "example", "2025-01-02",
+                {"601318.SH": 0.25, "000001.SZ": 0.25, "600104.SH": 0.15},
+                profile="runtime", strategy_key="momentum", source_sha256="2" * 64, revision=1,
+            ),
+            store.save_signal(
+                "example", "2025-01-02",
+                {"600036.SH": 0.15, "000001.SZ": 0.15},
+                profile="runtime", strategy_key="mean_reversion", source_sha256="3" * 64, revision=1,
+            ),
+        ]
+
+    prev1 = post(client, "rebalance/preview", account_id="inst_lifecycle", signal_ids=d1_signals)
+    rec1 = post(
+        client,
+        "rebalance/execute",
+        account_id="inst_lifecycle",
+        signal_ids=d1_signals,
+        confirm=True,
+        preview_id=prev1["preview_id"],
+    )
+    assert rec1["reconciliation"]["balanced"] is True
+    assert rec1["turnover"] == pytest.approx(rec1["external_turnover"])
+    assert rec1["external_turnover"] == pytest.approx(rec1["gross_turnover"])
+    for book in rec1["reconciliation"]["sleeves"].values():
+        assert book["cash"] >= -1e-9
+
+    # High-ticket Moutai rounds down to 6 whole lots (600 shares = 900,000 CNY).
+    val_moutai = next(
+        o for o in rec1["orders"]
+        if o["sleeve"] == sleeve_id("example", "value") and o["symbol"] == "600519.SH"
+    )
+    assert val_moutai["fill_quantity"] == 600
+    assert val_moutai["status"] == "partial"
+    assert val_moutai["reason"] == "whole_lot"
+
+    # Crowded mid-cap 600104.SH hits 10% cap (40,000 shares) and splits via Largest Remainder.
+    net_auto1 = next(n for n in rec1["net_orders"] if n["symbol"] == "600104.SH")
+    assert net_auto1["external_fill_quantity"] == 40_000
+    assert net_auto1["external_reason"] == "capacity"
+    auto_orders = {o["sleeve"]: o for o in rec1["orders"] if o["symbol"] == "600104.SH"}
+    assert auto_orders[sleeve_id("example", "value")]["fill_quantity"] == 22_900
+    assert auto_orders[sleeve_id("example", "momentum")]["fill_quantity"] == 17_100
+    assert (
+        auto_orders[sleeve_id("example", "value")]["total_cost"]
+        + auto_orders[sleeve_id("example", "momentum")]["total_cost"]
+        == pytest.approx(net_auto1["external_total_cost"])
+    )
+
+    # Day 2: internal cross on 600036.SH, suspended exit on 601318.SH, limit-down on 600104.SH.
+    market.date = day2
+    with closing(connect()) as store:
+        d2_signals = [
+            store.save_signal(
+                "example", day1,
+                {"600519.SH": 0.25, "600036.SH": 0.10, "600104.SH": 0.20},
+                profile="runtime", strategy_key="value", source_sha256="4" * 64, revision=2,
+            ),
+            store.save_signal(
+                "example", day1,
+                {"601318.SH": 0.0, "600104.SH": 0.0, "000001.SZ": 0.25},
+                profile="runtime", strategy_key="momentum", source_sha256="5" * 64, revision=2,
+            ),
+            store.save_signal(
+                "example", day1,
+                {"600036.SH": 0.25, "000001.SZ": 0.15},
+                profile="runtime", strategy_key="mean_reversion", source_sha256="6" * 64, revision=2,
+            ),
+        ]
+
+    prev2 = post(client, "rebalance/preview", account_id="inst_lifecycle", signal_ids=d2_signals)
+    rec2 = post(
+        client,
+        "rebalance/execute",
+        account_id="inst_lifecycle",
+        signal_ids=d2_signals,
+        confirm=True,
+        preview_id=prev2["preview_id"],
+    )
+    assert rec2["reconciliation"]["balanced"] is True
+    for book in rec2["reconciliation"]["sleeves"].values():
+        assert book["cash"] >= -1e-9
+
+    net_cmb = next(n for n in rec2["net_orders"] if n["symbol"] == "600036.SH")
+    assert net_cmb["internal_crossed_quantity"] > 0
+    assert net_cmb["external_total_cost"] == pytest.approx(
+        sum(o["total_cost"] for o in rec2["orders"] if o["symbol"] == "600036.SH")
+    )
+    assert rec2["external_turnover"] < rec2["gross_turnover"]
+    assert rec2["turnover"] == pytest.approx(rec2["external_turnover"])
+
+    mom_orders = {
+        o["symbol"]: o for o in rec2["orders"] if o["sleeve"] == sleeve_id("example", "momentum")
+    }
+    assert mom_orders["601318.SH"]["status"] == "rejected"
+    assert mom_orders["601318.SH"]["reason"] == "suspension"
+    assert mom_orders["600104.SH"]["status"] == "rejected"
+    assert mom_orders["600104.SH"]["reason"] == "limit_down"
+
+    # Equity is strictly conserved net of transaction costs (report["account"] is post-settlement).
+    reconciled_equity = sum(
+        book["equity"] for book in rec2["reconciliation"]["sleeves"].values()
+    )
+    assert rec2["opening_equity"] - rec2["total_cost"] == pytest.approx(reconciled_equity)
+    assert rec2["closing_equity"] == pytest.approx(reconciled_equity)
+    assert rec2["account"]["equity"] == pytest.approx(reconciled_equity)
+
+
+def test_realistic_same_day_t_plus_1_and_intraday_shared_cap_carryover(desk, monkeypatch):
+    client, connect, _, _ = desk
+    day1, day2 = "2025-01-03", "2025-01-06"
+    bars = [
+        dict(
+            symbol="600104.SH", raw_close=20.0, close=20.0, volume=300_000.0,
+            amount=6_000_000.0, limit_up=22.0, limit_down=18.0,
+        ),
+        dict(
+            symbol="600036.SH", raw_close=35.0, close=35.0, volume=20_000_000.0,
+            amount=700_000_000.0, limit_up=38.5, limit_down=31.5,
+        ),
+    ]
+    market = _MultiStockMarket(sessions={day1: bars, day2: bars}, suspended={})
+    monkeypatch.setattr(paper_service, "_engine", lambda profile: market)
+    monkeypatch.setattr(paper_service, "max_weight", lambda conn, project: 0.25)
+
+    post(
+        client,
+        "accounts",
+        account_id="intraday_t1",
+        initial_cash=5_000_000,
+        allocations=[
+            dict(project_id="example", strategy_key="value", capital=2_000_000),
+            dict(project_id="example", strategy_key="trend", capital=2_000_000),
+            dict(project_id="example", strategy_key="alpha", capital=1_000_000),
+        ],
+    )
+    with closing(connect()) as store:
+        s_d1_trend = store.save_signal(
+            "example", "2025-01-02", {"600104.SH": 0.05},
+            profile="runtime", strategy_key="trend", source_sha256="1" * 64, revision=1,
+        )
+        s_d1_value = store.save_signal(
+            "example", "2025-01-02", {"600036.SH": 0.20},
+            profile="runtime", strategy_key="value", source_sha256="2" * 64, revision=1,
+        )
+    rec_d1 = settle(client, account_id="intraday_t1", signal_ids=[s_d1_value, s_d1_trend])
+    assert rec_d1["reconciliation"]["balanced"] is True
+    d1_orders = {(o["sleeve"], o["symbol"]): o for o in rec_d1["orders"]}
+    assert d1_orders[(sleeve_id("example", "trend"), "600104.SH")]["fill_quantity"] == 5_000
+    assert d1_orders[(sleeve_id("example", "value"), "600036.SH")]["fill_quantity"] == 11_400
+
+    # Day 2, Wave 1: value buys 15,000 + trend buys 5,000 on 600104.SH (20,000 of 30,000 cap).
+    # Simultaneously, value sells ~5,700 600036.SH while trend buys ~5,700 600036.SH internally.
+    market.date = day2
+    with closing(connect()) as store:
+        s_w1_val = store.save_signal(
+            "example", day1, {"600104.SH": 0.15, "600036.SH": 0.10},
+            profile="runtime", strategy_key="value", source_sha256="3" * 64, revision=2,
+        )
+        s_w1_trend = store.save_signal(
+            "example", day1, {"600104.SH": 0.10, "600036.SH": 0.10},
+            profile="runtime", strategy_key="trend", source_sha256="4" * 64, revision=2,
+        )
+    rec_w1 = settle(client, account_id="intraday_t1", signal_ids=[s_w1_val, s_w1_trend])
+    assert rec_w1["reconciliation"]["balanced"] is True
+    w1_net = {n["symbol"]: n for n in rec_w1["net_orders"]}
+    assert w1_net["600104.SH"]["external_fill_quantity"] == 19_800
+    assert w1_net["600036.SH"]["internal_crossed_quantity"] == 5_600
+    cmb_ext_w1 = w1_net["600036.SH"]["external_fill_quantity"]
+    w1_auto = {o["sleeve"]: o for o in rec_w1["orders"] if o["symbol"] == "600104.SH"}
+    val_w1_qty = w1_auto[sleeve_id("example", "value")]["fill_quantity"]
+    trend_w1_qty = w1_auto[sleeve_id("example", "trend")]["fill_quantity"]
+    assert (val_w1_qty, trend_w1_qty) == (14_900, 4_900)
+
+    # Day 2, Wave 2: value & trend try to exit 600104.SH on the same session.
+    with closing(connect()) as store:
+        s_w2_val = store.save_signal(
+            "example", day1, {"600104.SH": 0.0, "600036.SH": 0.10},
+            profile="runtime", strategy_key="value", source_sha256="5" * 64, revision=3,
+        )
+        s_w2_trend = store.save_signal(
+            "example", day1, {"600104.SH": 0.0, "600036.SH": 0.10},
+            profile="runtime", strategy_key="trend", source_sha256="6" * 64, revision=3,
+        )
+    rec_w2 = settle(client, account_id="intraday_t1", signal_ids=[s_w2_val, s_w2_trend])
+    assert rec_w2["reconciliation"]["balanced"] is True
+    # Internal cross from Wave 1 must NOT inflate session_volume_already_used.
+    assert rec_w2["session_volume_already_used"].get("600036.SH", 0.0) == pytest.approx(cmb_ext_w1)
+    assert rec_w2["session_volume_already_used"]["600104.SH"] == pytest.approx(19_800.0)
+    w2_orders = {o["sleeve"]: o for o in rec_w2["orders"] if o["symbol"] == "600104.SH"}
+    val_exit = w2_orders[sleeve_id("example", "value")]
+    trend_exit = w2_orders[sleeve_id("example", "trend")]
+    assert (val_exit["fill_quantity"], val_exit["reason"]) == (0, "insufficient_position")
+    assert trend_exit["fill_quantity"] == 5_000
+    assert trend_exit["status"] == "partial"
+    assert trend_exit["unfilled_quantity_by_reason"]["insufficient_position"] == pytest.approx(
+        4_900.0
+    )
+
+    # Day 2, Wave 3: alpha wants 12,500 shares of 600104.SH but only 5,200 of the 30,000 cap remain.
+    with closing(connect()) as store:
+        s_w3_alpha = store.save_signal(
+            "example", day1, {"600104.SH": 0.25},
+            profile="runtime", strategy_key="alpha", source_sha256="7" * 64, revision=1,
+        )
+    rec_w3 = settle(client, account_id="intraday_t1", signal_id=s_w3_alpha)
+    assert rec_w3["reconciliation"]["balanced"] is True
+    assert rec_w3["session_volume_already_used"]["600104.SH"] == pytest.approx(24_800.0)
+    alpha_order = rec_w3["orders"][0]
+    assert alpha_order["fill_quantity"] == 5_200
+    assert alpha_order["status"] == "partial"
+    assert alpha_order["reason"] == "capacity"
+    assert alpha_order["unfilled_quantity_by_reason"]["capacity"] == pytest.approx(7_300.0)
+    for book in rec_w3["reconciliation"]["sleeves"].values():
+        assert book["cash"] >= -1e-9

@@ -428,94 +428,88 @@ python -m pytest tests/api/test_paper_settlement.py -q
 
 The example creates temporary quote partitions, freezes two fixture signals, allocates one account
 across two strategies, runs a coordinated rebalance with internal netting and pro-rata whole-lot
-allocation, and replays the reversed signal order to verify idempotency. A synthetic session has
-10,000 shares traded at CNY 10 (10% account cap = 1,000 shares). Value (CNY 80,000) targets 10%
-(800 shares) and Trend (CNY 120,000) targets 5% (600 shares). The coordinated execution allocates
-600 shares to Value and 400 shares to Trend via the Largest Remainder Method, splits the single
-external cost (CNY 8.26) proportionally, and leaves CNY 189,991.74 in cash.
+allocation, and replays the reversed signal order to verify idempotency. In the synthetic session,
+10,000 shares trade at CNY 10, so the 10% account cap allows 1,000 shares. Value manages
+CNY 80,000 at a 10% target for 800 shares, and Trend manages CNY 120,000 at a 5% target for
+600 shares. Coordinated execution allocates 600 shares to Value and 400 shares to Trend via the
+Largest Remainder Method, splits the single CNY 8.26 external cost proportionally, and leaves
+CNY 189,991.74 in cash.
 
 #### Rules and timing
 
 Paper execution uses `cn-mainboard-v1` for ordinary Shanghai and Shenzhen main-board A shares.
 These are fixed research assumptions. Orders use 100-share increments, the unadjusted close,
-a commission of 0.03% with a CNY 5 floor per fill, a 0.05% sell tax and a 0.001% two-sided
+a 0.03% commission with a CNY 5 floor per fill, a 0.05% sell tax, and a 0.001% two-sided
 transfer fee. Impact is a cash cost of `notional * 0.001 * sqrt(filled_shares / session_volume)`.
 The share cap is 10% of the smaller of session volume and turnover divided by raw close.
 Each account shares this cap across its strategies and manual orders. Sales can use opening
-holdings. A strategy uses its own cash and holdings. Sells settle before buys, with symbols
-ordered alphabetically within a side. Remainders expire after this attempt.
+holdings. Each strategy uses its own cash and holdings. Sells settle before buys, with symbols
+ordered alphabetically within each side. Remainders expire after this attempt.
 
 A close-generated signal can execute at a later session close. Missing raw price, suspension
-state or the applicable price limit blocks execution. A previous mark can still value an existing
+state, or an applicable price limit blocks execution. A previous mark can still value an existing
 holding. Corporate actions in a persistent paper account require separately adjusted opening
-holdings. Fees are computed at ledger precision and displayed in CNY. The research parameters
-describe the simulator and should be checked before using another market or historical fee regime.
+holdings. Fees are computed at ledger precision and displayed in CNY. Check these research
+parameters before using another market or historical fee regime.
 
 SDK projects opt in with
 `ExecutionPolicy(activation="next_session_close", rules_version="cn-mainboard-v1")` and set
 `portfolio_value` in project settings to the initial CNY capital. The named version selects
 the complete cost and capacity schedule above. The default SDK policy retains its existing
-fractional execution behavior. The versioned path uses the same sizing, fees and tradability
+fractional execution behavior. The versioned path uses the same sizing, fees, and tradability
 checks as paper execution inside the daily event engine.
 
 #### Paper API workflow
 
-1. `POST /api/paper/accounts` with `account_id`, `initial_cash` and an optional list of
-   `allocations` containing `project_id`, `strategy_key` and `capital`. Configure allocations
-   before trading. Unallocated cash and pre-versioned holdings appear in the reserve.
-   An unconfigured strategy claims the remaining available cash on its first fill. A rejected
-   or unfilled submission leaves the cash available to other strategies.
-2. `POST /api/paper/signals` with `project_id`, `strategy_key`, `as_of_date` and
+1. `POST /api/paper/accounts` accepts `account_id`, `initial_cash`, and an optional list of
+   `allocations` with `project_id`, `strategy_key`, and `capital`. Configure allocations before
+   trading. Unallocated cash and pre-versioned holdings stay in the reserve. An unconfigured
+   strategy claims the remaining available cash on its first fill. A rejected or unfilled
+   submission leaves that cash available to other strategies.
+2. `POST /api/paper/signals` accepts `project_id`, `strategy_key`, `as_of_date`, and
    `confirm_python_execution: true` to run the selected SDK portfolio and pin its source hash
-   and revision. Historical signals without a source bundle retain a null source identity.
-3. `POST /api/paper/rebalance/preview` with `account_id`, `signal_id` (or `signal_ids` for a
-   coordinated multi-strategy rebalance with internal netting and pro-rata whole-lot allocation
-   using the Largest Remainder Method) and optionally `capital_levels: [10000, 1000000]`. Each
-   comparison starts in cash at the specified size and uses the same quotes and rules. Inspect
-   target and projected weights, idle cash, fees, capacity loss and the reason for each unfilled
-   quantity. Coordinated rebalances also return `net_orders`, per-strategy `strategies`,
-   `internal_crossed_notional`, and `external_fill_quantity` (only external fills consume the
-   shared 10% session participation cap).
-4. `POST /api/paper/rebalance/execute` with the same fields, the returned `preview_id` and
-   `confirm: true`. A new rebalance with a missing or stale preview ID returns HTTP 409.
-   Each execution runs inside a single SQLite `BEGIN IMMEDIATE` write transaction covering
-   position marks, orders, fills, cash and position updates, first-fill reserve allocation in
-   `paper_allocations`, ledger reconciliation and receipt storage in `paper_receipts`. If the
-   process fails or crashes before commit (including after writing fills in the open
-   transaction), SQLite rolls back the entire transaction so the next request with the same
-   key and preview runs cleanly once with no duplicate fills or partial allocations. If the
-   process fails after commit (a lost acknowledgement), retrying with the same key replays the
-   stored receipt unchanged, even if the market or latest signal has changed. An additional
-   key used to recover that receipt also stays bound to it. Partially filled orders are
-   terminal for that attempt: the unfilled remainder expires, the original partial-fill outcome
-   is recorded against the key, and retrying the same key returns that receipt unchanged rather
-   than resuming the remainder or creating a second order. To trade any remainder later, submit
-   a new request (a new `idempotency_key` for manual orders, or a fresh preview for a new
-   rebalance signal). Manual `POST /api/paper/orders` accepts an `idempotency_key` and
-   optional limit price. Reuse the key after a lost acknowledgement. A manual order with
-   `signal_id` keeps the signal and strategy attribution and uses that strategy's sleeve. For
-   a manual buy, `max_weight` also caps the projected single-symbol weight in that sleeve. The
-   check uses the current session quote, existing marked holdings, requested whole-lot quantity
-   and current sleeve equity. An order exceeding the limit is rejected. The response and stored
-   report identify this as `maximum_weight_scope: "post_manual_position"` and return the
-   projected `maximum_weight_value`. The `max_weight` check does not block manual sells, which
-   can reduce exposure and report `maximum_weight_scope: "risk_reducing_sell"`. Automated
-   rebalances validate the frozen signal targets and report
-   `maximum_weight_scope: "signal_targets"`. Unlinked manual orders (without `signal_id`) use
-   the `reserve` sleeve with no project weight cap and report `maximum_weight_scope: null`.
-   Give intentionally distinct identical manual orders different keys. A key is scoped to the
-   account and operation. Reusing it for different instructions returns HTTP 409.
-5. Read the frozen receipt at `GET /api/paper/reports/{request_key}?account_id=...`, and inspect
-   marked account equity/positions/NAV via `GET /api/paper/account?account_id=...`.
-   The receipt stores the quote snapshot, its hash, capital, source identity, risk checks, rule
-   parameters and order/fill IDs. `GET /api/paper/orders` includes rejected and unfilled orders.
-   `GET /api/paper/fills` returns booked fills. Filter both endpoints by `account_id`.
-   `GET /api/paper/reconciliation` checks each order's account, symbol, side, quantity,
-   notional and costs against its fills
-   and replays cash and positions by strategy. Each buy debits notional plus total costs. Each
-   sell credits notional less total costs. The legacy SQLite `commission` column stores the
-   total cash charge. The versioned order breakdown identifies brokerage, tax, transfer and impact.
+   and revision. Historical signals without a source bundle keep a null source identity.
+3. `POST /api/paper/rebalance/preview` accepts `account_id`, either `signal_id` or `signal_ids`,
+   and optional `capital_levels`. Using `signal_ids` runs a coordinated multi-strategy rebalance
+   with internal netting and Largest Remainder pro-rata allocation. Each capital comparison starts
+   in cash at the specified size and uses the same quotes and rules. Preview returns target and
+   projected weights, idle cash, fees, capacity loss, and the reason for each unfilled quantity.
+   Coordinated previews also include `net_orders`, per-strategy `strategies`,
+   `internal_crossed_notional`, and `external_fill_quantity`. Only external fills count against the
+   shared 10% session participation cap.
+4. `POST /api/paper/rebalance/execute` accepts the same fields, the returned `preview_id`, and
+   `confirm: true`. Missing or stale preview IDs return HTTP 409.
+   - **Atomicity and retries:** Each execution runs inside one SQLite `BEGIN IMMEDIATE` write
+     transaction covering position marks, orders, fills, cash and position updates, first-fill
+     reserve allocation in `paper_allocations`, ledger reconciliation, and receipt storage in
+     `paper_receipts`. A crash before commit rolls back the entire transaction so the next retry
+     settles cleanly once. A lost response after commit replays the stored receipt unchanged,
+     even if quotes or the latest signal changed. Additional retry keys used to recover that
+     receipt stay bound to it. Partially filled orders are terminal for that attempt; retrying
+     the same key returns the saved receipt rather than trading the remainder.
+   - **Duplicate-signal guard:** A signal already settled in either a single rebalance or a
+     coordinated portfolio batch cannot be re-executed through the other mode or an overlapping
+     batch on the same account. Conflicting requests return HTTP 409.
+   - **Manual orders and weight limits:** Manual `POST /api/paper/orders` accepts an
+     `idempotency_key` and optional limit price. Linking `signal_id` preserves strategy
+     attribution and enforces `max_weight` against the projected post-order sleeve weight,
+     reporting `maximum_weight_scope: "post_manual_position"` and `maximum_weight_value`.
+     Manual sells remain allowed to reduce exposure and report
+     `maximum_weight_scope: "risk_reducing_sell"`. Automated rebalances validate frozen signal
+     targets and report `maximum_weight_scope: "signal_targets"`. Unlinked manual orders use the
+     `reserve` sleeve with no weight cap and report `maximum_weight_scope: null`. Reuse an
+     idempotency key only for identical instructions; changing them returns HTTP 409.
+5. `GET /api/paper/reports/{request_key}?account_id=...` returns the frozen receipt, and
+   `GET /api/paper/account?account_id=...` returns marked equity, positions, and NAV. The receipt
+   records the quote snapshot, its hash, capital, source identity, risk checks, rule parameters,
+   and order and fill IDs. `GET /api/paper/orders` includes rejected and unfilled orders, while
+   `GET /api/paper/fills` lists booked fills. Filter both endpoints by `account_id`.
+   `GET /api/paper/reconciliation` checks each order's account, symbol, side, quantity, notional,
+   and costs against its fills, then replays cash and positions by strategy. Each buy debits
+   notional plus total costs, and each sell credits notional less total costs. The legacy SQLite
+   `commission` column stores the total cash charge. The versioned order breakdown separates
+   brokerage, tax, transfer, and impact fees.
 
-In SDK backtests, a held symbol with no raw execution price retains its carried value.
-A target change produces a rejected order with its side and unfilled notional. The requested
-share quantity is null when the engine only knows the position's value.
+In SDK backtests, a held symbol with no raw execution price retains its carried value. A target
+change produces a rejected order with its side and unfilled notional. The requested share
+quantity is null when the engine only knows the position's value.

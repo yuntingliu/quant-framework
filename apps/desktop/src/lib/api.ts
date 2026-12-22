@@ -601,6 +601,8 @@ export interface PaperRebalancePreview {
   account: PaperAccount
   projected_cash: number
   turnover: number
+  external_turnover?: number
+  gross_turnover?: number
   gross_target: number
   maximum_target: number
   maximum_weight_scope?: string | null
