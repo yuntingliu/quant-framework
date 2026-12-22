@@ -1,6 +1,6 @@
 {
   "repository": "Conexus Core",
-  "revision": "9cd8c6934b4fac54cc513cba4f6e7960b57688c3",
+  "revision": "47ae0be8eacfa082c513fc0ddab374d56d739af1",
   "packages": [
     "apps/local-host",
     "packages/node-host-runtime",
