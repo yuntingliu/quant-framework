@@ -40,6 +40,34 @@ def workbench(tmp_path, monkeypatch):
         yield repo, jobs, client, spec
 
 
+def test_calendar_preview_is_reusable_and_never_starts_trials(workbench):
+    repo, _, client, spec = workbench
+    path = "/api/experiments/walk-forward-plan"
+    calendar = {
+        "start": "2023-12-01", "end": "2024-05-30", "training_months": 2,
+        "validation_months": 1, "test_months": 1, "step_months": 1,
+        "candidate_count": 3, "train_top_k": 2,
+    }
+    response = client.post(path, json=calendar)
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    first, second = plan["walk_forward"]["folds"]
+    assert first["training"] == {"start": "2023-12-01", "end": "2024-01-31"}
+    assert first["validation"] == {"start": "2024-02-01", "end": "2024-02-29"}
+    assert first["test"] == second["validation"]
+    assert second["test"] == {"start": "2024-04-01", "end": "2024-04-30"}
+    assert plan["max_trials"] == 12
+    for change in [
+        {"start": "2023-12-02"}, {"training_months": True}, {"step_months": 0},
+        {"end": "2024-04-29"}, {"test_months": 2}, {"train_top_k": 4}, {"end": "2100-01-01"},
+    ]:
+        assert client.post(path, json={**calendar, **change}).status_code == 422
+    assert repo.list_experiments(spec["project_id"]) == []
+    recorded = repo.create_experiment({**spec, **plan})
+    assert recorded["protocol"]["walk_forward"] == plan["walk_forward"]
+    assert recorded["execution"] is None
+
+
 def test_api_rejects_invalid_walk_forward_before_recording(workbench):
     repo, _, client, spec = workbench
     folds = spec["walk_forward"]["folds"]
@@ -181,6 +209,71 @@ def test_damaged_held_out_returns_identify_the_fold(workbench):
         repo._conn.execute("DELETE FROM backtest_returns WHERE backtest_id=?", (first_test["result_id"],))
     truncated = client.get(path)
     assert truncated.status_code == 409 and "fold 1: expected 1, found 0" in truncated.json()["detail"]
+
+
+def test_paired_comparison_matches_dates_and_compounds_only_test_returns(workbench, monkeypatch):
+    repo, jobs, client, spec = workbench
+    rolling = repo.create_experiment(spec)
+    fixed_spec = {
+        **spec, "candidates": [spec["candidates"][0]],
+        "walk_forward": {**spec["walk_forward"], "train_top_k": 1},
+    }
+    fixed = repo.create_experiment(fixed_spec)
+    path = f"/api/experiments/{rolling['id']}/walk-forward-comparison"
+    query = {"fixed_id": fixed["id"]}
+    assert client.get(path, params={"fixed_id": "absent"}).status_code == 404
+    assert client.get(path, params=query).status_code == 409
+    monkeypatch.setitem(SCORES[1, "test"], "1", -10)
+    for record in (rolling, fixed):
+        repo.start_experiment(record["id"])
+        while finish_next(repo, jobs, record["id"], spec):
+            pass
+    first_test = next(t for t in repo.get_experiment(fixed["id"])["trials"] if t["stage"] == "test")
+    with repo._conn:
+        repo._conn.execute("UPDATE backtest_returns SET strategy=-0.02 WHERE backtest_id=?",
+                           (first_test["result_id"],))
+    response = client.get(path, params=query)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["rolling_return"] == pytest.approx(1.01**2 - 1)
+    assert report["fixed_return"] == pytest.approx(0.98 * 1.01 - 1)
+    assert report["difference"] == pytest.approx(0.03 * 1.01)
+    assert report["wins"] == 1
+    assert report["ties"] == 1 and report["switches"] == 1
+    assert report["best_relative_fold"] == 1
+    assert report["difference_without_best"] == pytest.approx(0)
+    assert report["risk"]["fixed"]["max_drawdown"] == pytest.approx(-0.02)
+    assert report["risk"]["fixed"]["trough_date"] == "2024-06-30"
+    assert report["risk"]["rolling"]["max_drawdown"] == 0
+    assert report["mean_daily_gap_interval_95"] == {"lower": None, "upper": None}
+    assert report["daily"][-1]["fixed_nav"] == pytest.approx(0.98 * 1.01)
+    assert report["folds"][0]["shortlist"] == ["1", "2"]
+    assert report["folds"][0]["training_scores"] == SCORES[1, "training"]
+    assert report["folds"][0]["fixed_activity"] is None
+    assert report["out_of_sample_verified"] is False
+    assert [fold["parameters"] for fold in report["folds"]] == spec["candidates"][1::-1]
+    assert report["folds"][0]["fixed_result_id"] == first_test["result_id"]
+    with repo._conn:
+        repo._conn.execute("UPDATE backtest_returns SET date='2024-06-28' WHERE backtest_id=?",
+                           (first_test["result_id"],))
+    mismatch = client.get(path, params=query)
+    assert mismatch.status_code == 409 and "dates differ" in mismatch.json()["detail"]
+
+
+def test_comparison_rejects_different_costs_and_snapshots(workbench):
+    repo, _, client, spec = workbench
+    rolling = repo.create_experiment({
+        **spec, "candidates": [{}, {"next_open": {"commission_rate": 0.005}}],
+    })
+    fixed = repo.create_experiment({
+        **spec, "candidates": [{}], "walk_forward": {**spec["walk_forward"], "train_top_k": 1},
+    })
+    path = f"/api/experiments/{rolling['id']}/walk-forward-comparison"
+    response = client.get(path, params={"fixed_id": fixed["id"]})
+    assert response.status_code == 409 and "execution settings" in response.json()["detail"]
+    fixed["protocol"]["data_manifest_id"] = "f" * 64
+    with pytest.raises(experiments.DataLoadError, match="data_manifest_id"):
+        experiments.experiment_service.compare_walk_forward(rolling, fixed, repo)
 
 
 @pytest.mark.parametrize("assessment", [

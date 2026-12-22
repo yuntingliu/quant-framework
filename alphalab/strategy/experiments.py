@@ -1,5 +1,6 @@
 """Validated configuration for recorded strategy experiments."""
 
+from calendar import monthrange
 from datetime import date
 from typing import Any, Literal
 
@@ -48,6 +49,61 @@ class WalkForwardSpec(BaseModel):
                 if new.start < old.start or new.end <= old.end:
                     raise ValueError("training and validation windows must move forward in each fold")
         return self
+
+
+class RollingCalendar(BaseModel):
+    """Plan full calendar months without consuming data or starting jobs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: date
+    end: date
+    training_months: int = Field(gt=0, strict=True)
+    validation_months: int = Field(gt=0, strict=True)
+    test_months: int = Field(gt=0, strict=True)
+    step_months: int = Field(gt=0, strict=True)
+    candidate_count: int = Field(ge=1, le=32, strict=True)
+    train_top_k: int = Field(ge=1, strict=True)
+
+    def plan(self) -> dict:
+        if self.start.day != 1:
+            raise ValueError("start must be the first day of a month")
+        if self.step_months < self.test_months:
+            raise ValueError("step_months would cause overlapping test windows")
+        if self.train_top_k > self.candidate_count:
+            raise ValueError("train_top_k exceeds candidate_count")
+        months = (self.end.year - self.start.year) * 12 + self.end.month - self.start.month
+        if self.end.day == monthrange(self.end.year, self.end.month)[1]:
+            months += 1
+        width = self.training_months + self.validation_months + self.test_months
+        count = 1 + (months - width) // self.step_months
+        if count < 2:
+            raise ValueError("date range must contain at least two complete folds")
+        trials = count * (self.candidate_count + self.train_top_k + 1)
+        if trials > 1000:
+            raise ValueError("plan exceeds the 1000-trial experiment limit")
+
+        def window(offset: int, length: int) -> ExperimentWindow:
+            first = self.start.year * 12 + self.start.month - 1 + offset
+            year, month = divmod(first, 12)
+            last_year, last_month = divmod(first + length - 1, 12)
+            last_day = monthrange(last_year, last_month + 1)[1]
+            return ExperimentWindow(
+                start=date(year, month + 1, 1), end=date(last_year, last_month + 1, last_day)
+            )
+
+        folds = []
+        for index in range(count):
+            train = index * self.step_months
+            validation = train + self.training_months
+            test = validation + self.validation_months
+            folds.append(WalkForwardFold(
+                training=window(train, self.training_months),
+                validation=window(validation, self.validation_months),
+                test=window(test, self.test_months),
+            ))
+        walk = WalkForwardSpec(folds=folds, train_top_k=self.train_top_k)
+        return {"walk_forward": walk.model_dump(mode="json"), "max_trials": trials}
 
 
 class ExperimentSpec(BaseModel):
