@@ -10,6 +10,21 @@ import { createGzip } from 'node:zlib'
 
 const require = createRequire(import.meta.url)
 
+test('Electron packaging tools can exchange Info.plist XML through CommonJS', () => {
+  const info = {
+    CFBundleDisplayName: 'AlphaLab & 研究',
+    CFBundleURLTypes: [{ CFBundleURLSchemes: ['alphalab'] }],
+    NSHighResolutionCapable: true,
+  }
+  const builder = createRequire(require.resolve('app-builder-lib'))('plist')
+  const xml = builder.build(info)
+  for (const consumer of ['@electron/universal', '@electron/osx-sign']) {
+    const plist = createRequire(require.resolve(consumer))('plist')
+    assert.deepEqual(plist.parse(xml), info, consumer)
+    assert.deepEqual(builder.parse(plist.build(info)), info, consumer)
+  }
+})
+
 test('desktop packaging and node-gyp can create and extract header archives', async (t) => {
   const builderTar = createRequire(require.resolve('app-builder-lib'))('tar')
   const gypTar = createRequire(require.resolve('node-gyp'))('tar')
