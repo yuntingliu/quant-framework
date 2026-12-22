@@ -530,14 +530,19 @@ export interface RobustnessPeriodMetrics {
 }
 
 export interface PaperOrder {
+  fill_quantity: number
+  reason?: string
   id: string
   symbol: string
   action: string
   quantity: number
-  fill_price: number | ''
-  commission: number | ''
+  fill_price: number | "" | null
+  commission: number | ""
   status: string
   submitted_at: string
+  maximum_weight_scope?: string | null
+  maximum_weight_value?: number | null
+  maximum_weight_limit?: number
 }
 
 export interface PaperPosition {
@@ -583,6 +588,7 @@ export interface PaperRiskCheck {
 }
 
 export interface PaperRebalancePreview {
+  capital_comparison?: Array<{ opening_equity: number; projected_cash: number; total_cost: number }>
   preview_id: string
   account_id: string
   signal_id: string
@@ -595,8 +601,13 @@ export interface PaperRebalancePreview {
   account: PaperAccount
   projected_cash: number
   turnover: number
+  external_turnover?: number
+  gross_turnover?: number
   gross_target: number
   maximum_target: number
+  maximum_weight_scope?: string | null
+  maximum_weight_value?: number | null
+  maximum_weight_limit?: number
   orders: Array<{
     symbol: string
     action: "buy" | "sell"
@@ -606,7 +617,7 @@ export interface PaperRebalancePreview {
     commission: number
     target_weight: number
   }>
-  disclaimer: string
+  disclaimer?: string
 }
 
 function electronBridge(): ElectronApiBridge | undefined {
