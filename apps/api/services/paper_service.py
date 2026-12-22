@@ -181,6 +181,30 @@ def _recover_portfolio_receipt(conn, account_id, canonical_ids, key, intent):
     return json.loads(prior["report_json"])
 
 
+def _find_settled_rebalance_signals(conn, account_id: str, signal_ids: list[str]) -> list[str]:
+    """Return any signal IDs already settled by a prior single or portfolio rebalance."""
+    wanted = set(signal_ids)
+    if not wanted:
+        return []
+    settled: set[str] = set()
+    for single_id, group_json in conn.execute(
+        """SELECT json_extract(report_json, '$.signal_id'),
+                  json_extract(report_json, '$.signal_ids')
+           FROM paper_receipts
+           WHERE account_id=?
+             AND ((request_key >= 'rebalance:' AND request_key < 'rebalance;')
+                  OR (request_key >= 'portfolio:' AND request_key < 'portfolio;'))""",
+        (account_id,),
+    ):
+        if single_id in wanted:
+            settled.add(single_id)
+        if group_json:
+            for sid in json.loads(group_json):
+                if sid in wanted:
+                    settled.add(sid)
+    return sorted(settled)
+
+
 def _paper_positions(conn, account_id: str) -> list[dict]:
     rows = conn.execute(
         """SELECT * FROM paper_positions
@@ -459,6 +483,10 @@ def _run_coordinated_paper(
                     conn, account_id, canonical_ids, key, intent
                 ):
                     return recovered
+                if conflict := _find_settled_rebalance_signals(conn, account_id, canonical_ids):
+                    raise PermissionError(
+                        f"signal already settled on this account: {', '.join(conflict)}"
+                    )
                 if not preview_id:
                     raise PermissionError("preview_id is required to confirm a new rebalance")
 
@@ -595,6 +623,7 @@ def _run_coordinated_paper(
                     "maximum_weight_limit": meta["maximum_weight_limit"],
                 }
 
+            all_blocked = all(sleeve_meta[item["sleeve"]]["blocked"] for item in resolved)
             report = {
                 **plan,
                 "strategies": strategies_report,
@@ -611,7 +640,9 @@ def _run_coordinated_paper(
                 "session_buys_before_execution": bought_by_sleeve,
                 "risk_policy": {"version": "project-weight-v1", "gross_limit": 1.0},
                 "checks": all_checks,
-                "risk_status": "blocked" if any_blocked else "ready",
+                "risk_status": (
+                    "blocked" if all_blocked else ("partial_block" if any_blocked else "ready")
+                ),
                 "allowed": not any_blocked,
                 "preview_id": token,
                 "capital_comparison": comparisons,
@@ -735,6 +766,10 @@ def run_paper(
             if execute and signal and not manual:
                 if recovered := _recover_rebalance_receipt(conn, account_id, signal["id"], key, intent):
                     return recovered
+                if conflict := _find_settled_rebalance_signals(conn, account_id, [signal["id"]]):
+                    raise PermissionError(
+                        f"signal already settled on this account: {', '.join(conflict)}"
+                    )
                 if not preview_id:
                     raise PermissionError("preview_id is required to confirm a new rebalance")
 

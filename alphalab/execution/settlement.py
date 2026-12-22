@@ -729,13 +729,20 @@ def coordinated_plan(
                         internal_notional_by_sleeve[sleeve] += qty * price
 
         # 2. Net external execution at the account level.
+        cash_short_by_sleeve: dict[str, int] = {e["sleeve"]: 0 for e in entries}
         rem_sell = {e["sleeve"]: sell_feasible[e["sleeve"]] - int_sell[e["sleeve"]] for e in sellers}
-        rem_buy = {e["sleeve"]: req_lots_by_sleeve[e["sleeve"]] - int_buy[e["sleeve"]] for e in buyers}
+        if quote.get("buy_block"):
+            rem_buy = {e["sleeve"]: req_lots_by_sleeve[e["sleeve"]] for e in buyers}
+        else:
+            rem_buy = {}
+            for entry in buyers:
+                sleeve = entry["sleeve"]
+                cash_short_by_sleeve[sleeve] = req_lots_by_sleeve[sleeve] - buy_int_max[sleeve]
+                rem_buy[sleeve] = buy_int_max[sleeve] - int_buy[sleeve]
 
         ext_sell: dict[str, int] = {e["sleeve"]: 0 for e in sellers}
         ext_buy: dict[str, int] = {e["sleeve"]: 0 for e in buyers}
         ext_costs_by_sleeve: dict[str, tuple[float, float, float, float]] = {}
-        cash_short_by_sleeve: dict[str, int] = {e["sleeve"]: 0 for e in buyers}
         cap_short_by_sleeve: dict[str, int] = {e["sleeve"]: 0 for e in entries}
         gate_by_sleeve: dict[str, str | None] = {e["sleeve"]: None for e in entries}
 
@@ -749,15 +756,17 @@ def coordinated_plan(
         total_rem_buy = sum(rem_buy.values())
 
         if total_rem_sell > 0:
-            external_side = "sell"
-            external_req_qty = total_rem_sell * lot
             gate_reason = quote.get("sell_block")
             if gate_reason:
-                external_reason = gate_reason
                 for entry in sellers:
-                    if rem_sell[entry["sleeve"]] > 0:
-                        gate_by_sleeve[entry["sleeve"]] = gate_reason
+                    gate_by_sleeve[entry["sleeve"]] = gate_reason
+                if total_rem_buy == 0 or quote.get("buy_block"):
+                    external_side = "sell"
+                    external_req_qty = total_rem_sell * lot
+                    external_reason = gate_reason
             else:
+                external_side = "sell"
+                external_req_qty = total_rem_sell * lot
                 ext_quote = quote_order(
                     symbol,
                     "sell",
@@ -809,19 +818,21 @@ def coordinated_plan(
                     for s in rem_sell:
                         if max_lots[s] > 0:
                             cap_short_by_sleeve[s] = max(0, max_lots[s] - ext_sell.get(s, 0))
-                elif any(cash_short_by_sleeve.values()):
+                elif any(cash_short_by_sleeve.get(s, 0) for s in rem_sell):
                     external_reason = "insufficient_cash"
 
-        elif total_rem_buy > 0:
-            external_side = "buy"
-            external_req_qty = total_rem_buy * lot
+        if total_rem_buy > 0:
             gate_reason = quote.get("buy_block")
             if gate_reason:
-                external_reason = gate_reason
                 for entry in buyers:
-                    if rem_buy[entry["sleeve"]] > 0:
-                        gate_by_sleeve[entry["sleeve"]] = gate_reason
+                    gate_by_sleeve[entry["sleeve"]] = gate_reason
+                if external_side is None:
+                    external_side = "buy"
+                    external_req_qty = total_rem_buy * lot
+                    external_reason = gate_reason
             else:
+                external_side = "buy"
+                external_req_qty = total_rem_buy * lot
                 # Account-level participation cap only (pass large cash to isolate volume cap).
                 cap_quote = quote_order(
                     symbol,
@@ -838,7 +849,7 @@ def coordinated_plan(
                     for s, lots in rem_buy.items()
                 }
                 for s in rem_buy:
-                    cash_short_by_sleeve[s] = rem_buy[s] - max_lots[s]
+                    cash_short_by_sleeve[s] += rem_buy[s] - max_lots[s]
                 while True:
                     eligible_lots = sum(max_lots.values())
                     target_lots = min(cap_lots, eligible_lots)
@@ -880,7 +891,7 @@ def coordinated_plan(
                     for s in rem_buy:
                         if max_lots[s] > 0:
                             cap_short_by_sleeve[s] = max(0, max_lots[s] - ext_buy.get(s, 0))
-                elif any(cash_short_by_sleeve.values()):
+                elif any(cash_short_by_sleeve.get(s, 0) for s in rem_buy):
                     external_reason = "insufficient_cash"
 
         # 3. Record per-sleeve orders and aggregate net-order summary.
@@ -907,7 +918,7 @@ def coordinated_plan(
                     missed["insufficient_position"] = sell_short_pos[sleeve] * lot
                 if cap_short_by_sleeve.get(sleeve, 0) > 0:
                     missed["capacity"] = cap_short_by_sleeve[sleeve] * lot
-                if side == "buy" and cash_short_by_sleeve.get(sleeve, 0) > 0:
+                if cash_short_by_sleeve.get(sleeve, 0) > 0:
                     missed["insufficient_cash"] = cash_short_by_sleeve[sleeve] * lot
                 if gate_r:
                     rem_after = max(0, req_lots - int_l - ext_l) * lot

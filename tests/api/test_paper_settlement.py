@@ -1159,6 +1159,8 @@ def test_coordinated_rebalance_cash_cap_and_blocked_sleeve_isolation(desk, monke
 
     # Blocked sleeve is rejected and does not block ok1.
     preview_iso = post(client, "rebalance/preview", account_id="isolated", signal_ids=[s_ok1, s_bad])
+    assert preview_iso["risk_status"] == "partial_block"
+    assert preview_iso["allowed"] is False
     rec_iso = post(
         client,
         "rebalance/execute",
@@ -1285,3 +1287,343 @@ def test_coordinated_rebalance_stale_preview_and_crash_rollback(desk, monkeypatc
     assert receipt["reconciliation"]["balanced"] is True
     assert len(receipt["fill_ids"]) == 2
     assert receipt["account"]["cash"] == pytest.approx(189_991.7377223398)
+
+
+def test_cross_mode_rebalance_blocks_double_execution(desk):
+    client, connect, _, _ = desk
+    post(
+        client,
+        "accounts",
+        account_id="acc_port",
+        initial_cash=30_000,
+        allocations=[
+            dict(project_id="example", strategy_key=k, capital=10_000) for k in ("s1", "s2", "s3")
+        ],
+    )
+    with closing(connect()) as store:
+        sigs = {
+            k: store.save_signal(
+                "example",
+                "2025-01-02",
+                {SYMBOL: 0.10},
+                profile="runtime",
+                strategy_key=k,
+                source_sha256="c" * 64,
+                revision=1,
+            )
+            for k in ("s1", "s2", "s3")
+        }
+
+    p_pair = post(
+        client, "rebalance/preview", account_id="acc_port", signal_ids=[sigs["s1"], sigs["s2"]]
+    )
+    first = post(
+        client,
+        "rebalance/execute",
+        account_id="acc_port",
+        signal_ids=[sigs["s1"], sigs["s2"]],
+        confirm=True,
+        preview_id=p_pair["preview_id"],
+    )
+    # Reversed-order retry replays the stored receipt cleanly.
+    retry = post(
+        client,
+        "rebalance/execute",
+        account_id="acc_port",
+        signal_ids=[sigs["s2"], sigs["s1"]],
+        confirm=True,
+        idempotency_key="reversed-retry",
+    )
+    assert retry == first
+
+    # Single rebalance on already-settled s1 is rejected with 409.
+    p_single = post(client, "rebalance/preview", account_id="acc_port", signal_id=sigs["s1"])
+    r_single = client.post(
+        "/api/paper/rebalance/execute",
+        json={
+            "account_id": "acc_port",
+            "signal_id": sigs["s1"],
+            "confirm": True,
+            "preview_id": p_single["preview_id"],
+        },
+    )
+    assert r_single.status_code == 409
+
+    # Overlapping portfolio batch [s1, s3] is also rejected with 409.
+    p_overlap = post(
+        client, "rebalance/preview", account_id="acc_port", signal_ids=[sigs["s1"], sigs["s3"]]
+    )
+    r_overlap = client.post(
+        "/api/paper/rebalance/execute",
+        json={
+            "account_id": "acc_port",
+            "signal_ids": [sigs["s1"], sigs["s3"]],
+            "confirm": True,
+            "preview_id": p_overlap["preview_id"],
+        },
+    )
+    assert r_overlap.status_code == 409
+
+    # Manual order linked to s1 remains allowed.
+    manual = post(
+        client,
+        "orders",
+        account_id="acc_port",
+        signal_id=sigs["s1"],
+        symbol=SYMBOL,
+        action="buy",
+        quantity=100,
+        idempotency_key="manual-followup",
+    )
+    assert manual["status"] == "filled"
+    assert client.get("/api/paper/reconciliation", params={"account_id": "acc_port"}).json()[
+        "balanced"
+    ]
+
+    # Reverse direction: single s1 first, then coordinated [s1, s2] -> 409.
+    post(
+        client,
+        "accounts",
+        account_id="acc_single",
+        initial_cash=20_000,
+        allocations=[
+            dict(project_id="example", strategy_key="s1", capital=10_000),
+            dict(project_id="example", strategy_key="s2", capital=10_000),
+        ],
+    )
+    settle(client, account_id="acc_single", signal_id=sigs["s1"])
+    p_batch = post(
+        client, "rebalance/preview", account_id="acc_single", signal_ids=[sigs["s1"], sigs["s2"]]
+    )
+    r_batch = client.post(
+        "/api/paper/rebalance/execute",
+        json={
+            "account_id": "acc_single",
+            "signal_ids": [sigs["s1"], sigs["s2"]],
+            "confirm": True,
+            "preview_id": p_batch["preview_id"],
+        },
+    )
+    assert r_batch.status_code == 409
+
+
+def test_coordinated_mixed_buy_sell_cash_shortfall_and_limit_up_attribution(desk, monkeypatch):
+    sym2 = "600001.SH"
+
+    class TwoSymbolMarket:
+        def __init__(self):
+            self.date = SESSION
+            self.limit_up_sym1 = False
+            self.suspend_sym2 = False
+
+        def get_latest_date(self):
+            return self.date
+
+        def get_bars(self, *args, **kwargs):
+            px1 = 11.0 if self.limit_up_sym1 else 10.0
+            return pd.DataFrame(
+                [
+                    dict(
+                        symbol=SYMBOL,
+                        date=self.date,
+                        raw_close=px1,
+                        close=px1,
+                        volume=10000.0,
+                        amount=10000.0 * px1,
+                        limit_up=11.0,
+                        limit_down=9.0,
+                    ),
+                    dict(
+                        symbol=sym2,
+                        date=self.date,
+                        raw_close=10.0,
+                        close=10.0,
+                        volume=10000.0,
+                        amount=100000.0,
+                        limit_up=11.0,
+                        limit_down=9.0,
+                    ),
+                ]
+            )
+
+        def get_market_state(self, *args, **kwargs):
+            return pd.DataFrame(
+                [
+                    dict(symbol=SYMBOL, date=self.date, is_suspended=False),
+                    dict(symbol=sym2, date=self.date, is_suspended=self.suspend_sym2),
+                ]
+            )
+
+    market = TwoSymbolMarket()
+    monkeypatch.setattr(paper_service, "_engine", lambda profile: market)
+    client, connect, _, _ = desk
+
+    # Case A: cash-short buyer + seller on SYMBOL (buyer holds suspended sym2 worth 6,000 + ~4,000 cash).
+    post(
+        client,
+        "accounts",
+        account_id="mix_cash",
+        initial_cash=20_020,
+        allocations=[
+            dict(project_id="example", strategy_key="seller", capital=10_010),
+            dict(project_id="example", strategy_key="buyer", capital=10_010),
+        ],
+    )
+    with closing(connect()) as store:
+        s_init_sell = store.save_signal(
+            "example",
+            "2025-01-02",
+            {SYMBOL: 1.0},
+            profile="runtime",
+            strategy_key="seller",
+            source_sha256="1" * 64,
+            revision=1,
+        )
+        s_init_buy = store.save_signal(
+            "example",
+            "2025-01-02",
+            {sym2: 0.60},
+            profile="runtime",
+            strategy_key="buyer",
+            source_sha256="2" * 64,
+            revision=1,
+        )
+    b1 = settle(client, account_id="mix_cash", signal_id=s_init_sell)
+    b2 = settle(client, account_id="mix_cash", signal_id=s_init_buy)
+    assert b1["orders"][0]["fill_quantity"] == 1000
+    assert b2["orders"][0]["fill_quantity"] == 600
+
+    market.date = "2025-01-06"
+    market.suspend_sym2 = True
+    with closing(connect()) as store:
+        s_exit = store.save_signal(
+            "example",
+            "2025-01-03",
+            {SYMBOL: 0.0},
+            profile="runtime",
+            strategy_key="seller",
+            source_sha256="3" * 64,
+            revision=2,
+        )
+        s_want_sym1 = store.save_signal(
+            "example",
+            "2025-01-03",
+            {SYMBOL: 1.0, sym2: 0.60},
+            profile="runtime",
+            strategy_key="buyer",
+            source_sha256="4" * 64,
+            revision=2,
+        )
+    with pytest.raises(PermissionError):
+        paper_service.run_paper(
+            account_id="mix_cash", signal_ids=[s_exit, s_want_sym1], execute=True, confirm=True
+        )
+    # Use a target summing to <= 1.0 so gross_target passes while buyer still wants 1,000 of SYMBOL.
+    # Give buyer a fresh sleeve with 600 sym2 held and target {SYMBOL: 1.0} (sym2 suspended -> unsold).
+    with closing(connect()) as store:
+        s_want_all_sym1 = store.save_signal(
+            "example",
+            "2025-01-03",
+            {SYMBOL: 1.0},
+            profile="runtime",
+            strategy_key="buyer",
+            source_sha256="5" * 64,
+            revision=3,
+        )
+    prev_a = post(
+        client, "rebalance/preview", account_id="mix_cash", signal_ids=[s_exit, s_want_all_sym1]
+    )
+    rec_a = post(
+        client,
+        "rebalance/execute",
+        account_id="mix_cash",
+        signal_ids=[s_exit, s_want_all_sym1],
+        confirm=True,
+        preview_id=prev_a["preview_id"],
+    )
+    assert rec_a["reconciliation"]["balanced"] is True
+    net_a = next(n for n in rec_a["net_orders"] if n["symbol"] == SYMBOL)
+    assert net_a["internal_crossed_quantity"] == 400
+    assert net_a["external_side"] == "sell"
+    assert net_a["external_fill_quantity"] == 600
+    orders_a = {o["sleeve"]: o for o in rec_a["orders"] if o["symbol"] == SYMBOL}
+    seller_o = orders_a[sleeve_id("example", "seller")]
+    buyer_o = orders_a[sleeve_id("example", "buyer")]
+    assert (seller_o["fill_quantity"], seller_o["status"]) == (1000, "filled")
+    assert buyer_o["fill_quantity"] == 400
+    assert buyer_o["status"] == "partial"
+    assert buyer_o["reason"] == "insufficient_cash"
+    assert buyer_o["unfilled_quantity_by_reason"]["insufficient_cash"] == pytest.approx(600.0)
+
+    # Case B: mixed sell & buy on a limit_up session (buy_block="limit_up", sell_block=None).
+    market.date = SESSION
+    market.suspend_sym2 = False
+    market.limit_up_sym1 = False
+    post(
+        client,
+        "accounts",
+        account_id="mix_limit",
+        initial_cash=15_000,
+        allocations=[
+            dict(project_id="example", strategy_key="seller", capital=6_000),
+            dict(project_id="example", strategy_key="buyer", capital=9_000),
+        ],
+    )
+    with closing(connect()) as store:
+        s_seed = store.save_signal(
+            "example",
+            "2025-01-02",
+            {SYMBOL: 0.90},
+            profile="runtime",
+            strategy_key="seller",
+            source_sha256="6" * 64,
+            revision=1,
+        )
+    seeded = settle(client, account_id="mix_limit", signal_id=s_seed)
+    assert seeded["orders"][0]["fill_quantity"] == 500
+
+    market.date = "2025-01-06"
+    market.limit_up_sym1 = True
+    with closing(connect()) as store:
+        s_sell_up = store.save_signal(
+            "example",
+            "2025-01-03",
+            {SYMBOL: 0.0},
+            profile="runtime",
+            strategy_key="seller",
+            source_sha256="7" * 64,
+            revision=2,
+        )
+        s_buy_up = store.save_signal(
+            "example",
+            "2025-01-03",
+            {SYMBOL: 0.50},
+            profile="runtime",
+            strategy_key="buyer",
+            source_sha256="8" * 64,
+            revision=1,
+        )
+    prev_b = post(
+        client, "rebalance/preview", account_id="mix_limit", signal_ids=[s_sell_up, s_buy_up]
+    )
+    rec_b = post(
+        client,
+        "rebalance/execute",
+        account_id="mix_limit",
+        signal_ids=[s_sell_up, s_buy_up],
+        confirm=True,
+        preview_id=prev_b["preview_id"],
+    )
+    assert rec_b["reconciliation"]["balanced"] is True
+    net_b = rec_b["net_orders"][0]
+    assert net_b["internal_crossed_quantity"] == 0
+    assert net_b["external_side"] == "sell"
+    assert net_b["external_fill_quantity"] == 500
+    orders_b = {o["sleeve"]: o for o in rec_b["orders"]}
+    assert orders_b[sleeve_id("example", "seller")]["status"] == "filled"
+    assert orders_b[sleeve_id("example", "seller")]["fill_quantity"] == 500
+    buy_up_o = orders_b[sleeve_id("example", "buyer")]
+    assert buy_up_o["status"] == "rejected"
+    assert buy_up_o["reason"] == "limit_up"
+    assert buy_up_o["fill_quantity"] == 0
+    assert buy_up_o["unfilled_quantity_by_reason"] == {"limit_up": pytest.approx(4500.0 / 11.0)}
