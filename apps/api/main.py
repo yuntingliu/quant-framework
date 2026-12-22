@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +40,34 @@ from apps.api.routers import (
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "build" / "web"
 
+@asynccontextmanager
+async def sync_schedule_lifespan(_app):
+    stop = asyncio.Event()
+
+    async def poll():
+        from apps.api.services.data_sync_service import get_job_manager
+
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=15)
+            except asyncio.TimeoutError:
+                try:
+                    manager = await asyncio.to_thread(get_job_manager)
+                    await asyncio.to_thread(manager.dispatch_pending)
+                    await asyncio.to_thread(manager.plans.tick, manager)
+                except Exception:
+                    logging.getLogger(__name__).exception("Update plan poll failed")
+
+    task = asyncio.create_task(poll())
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
 app = FastAPI(
+    lifespan=sync_schedule_lifespan,
     title="AlphaLab Barebone API",
     description="Provider-first quant framework workstation API",
     version="0.7.0",

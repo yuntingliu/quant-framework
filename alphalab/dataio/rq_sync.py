@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import pandas as pd
 
 from alphalab.dataio.errors import DataLoadError, DataValidationError
+from alphalab.dataio.provider_retry import provider_call
 from alphalab.dataio.providers.rq import RQDataClient
 from alphalab.dataio.rq_frames import (
     normalize_rq_bars,
@@ -159,7 +159,7 @@ class RQAcquirer:
 
         rq = self.client.connect()
         days = date_chunk_days or _calendar_days(start, end)
-        for chunk_start, chunk_end in _date_chunks(start, end, days):
+        for chunk_start, chunk_end in date_chunks(start, end, days):
             parts: list[pd.DataFrame] = []
             for index, batch in enumerate(_chunks(symbols, self.stock_batch_size), start=1):
                 if cancelled and cancelled():
@@ -216,7 +216,7 @@ class RQAcquirer:
         """Yield historical suspension and ST state for the same requested keys."""
 
         rq = self.client.connect()
-        for chunk_start, chunk_end in _date_chunks(start, end, date_chunk_days):
+        for chunk_start, chunk_end in date_chunks(start, end, date_chunk_days):
             paused_parts: list[pd.DataFrame] = []
             st_parts: list[pd.DataFrame] = []
             for index, batch in enumerate(_chunks(symbols, self.stock_batch_size), start=1):
@@ -316,7 +316,7 @@ class RQAcquirer:
         """Yield canonical long daily factors in bounded date/symbol batches."""
 
         rq = self.client.connect()
-        for chunk_start, chunk_end in _date_chunks(start, end, date_chunk_days):
+        for chunk_start, chunk_end in date_chunks(start, end, date_chunk_days):
             parts: list[pd.DataFrame] = []
             for field in fields:
                 rq_field = RQ_FACTOR_ALIASES.get(field, field)
@@ -463,17 +463,7 @@ class RQAcquirer:
         return output.dropna().drop_duplicates("date", keep="last").sort_values("date")
 
     def _retry(self, call: Callable[[], Any]) -> Any:
-        last_error: Exception | None = None
-        for attempt in range(self.retries):
-            try:
-                return call()
-            except DataValidationError:
-                raise
-            except Exception as exc:
-                last_error = exc
-                if attempt + 1 < self.retries:
-                    time.sleep(self.retry_delay * (2**attempt))
-        raise DataLoadError("RQData request failed after retries") from last_error
+        return provider_call(call, self.retries, self.retry_delay)
 
 
 def _normalize_financials(raw: Any, fields: list[str]) -> pd.DataFrame:
@@ -524,7 +514,7 @@ def _combine_financials(frames: list[pd.DataFrame]) -> pd.DataFrame:
     )
 
 
-def _date_chunks(start: str, end: str, days: int) -> Iterator[tuple[str, str]]:
+def date_chunks(start: str, end: str, days: int) -> Iterator[tuple[str, str]]:
     if days < 1:
         raise ValueError("date chunk days must be positive")
     cursor = pd.Timestamp(start).normalize()

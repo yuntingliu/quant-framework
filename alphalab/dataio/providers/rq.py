@@ -12,6 +12,7 @@ from typing import Any, Mapping, Optional
 import pandas as pd
 
 from alphalab.dataio.errors import DataLoadError, DataValidationError, MissingDataError
+from alphalab.dataio.provider_retry import provider_call
 from alphalab.dataio.rq_frames import (
     normalize_rq_bars,
     normalize_rq_daily_factor,
@@ -81,17 +82,9 @@ class RQDataClient:
                     raise DataLoadError(
                         'RQData support is not installed. Run: pip install -e ".[rq]"'
                     ) from exc
-            try:
-                self._module.init(
-                    self.config.user,
-                    self.config.password,
-                    self.config.host,
-                    lazy=False,
-                )
-            except Exception as exc:
-                raise DataLoadError(
-                    "RQData initialization failed. Verify RQ_USER, RQ_PASSWORD, and RQ_HOST."
-                ) from exc
+            provider_call(lambda: self._module.init(
+                self.config.user, self.config.password, self.config.host, lazy=False
+            ))
             self._connected = True
         return self._module
 

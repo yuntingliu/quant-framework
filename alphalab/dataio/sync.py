@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any, Literal
@@ -24,10 +25,11 @@ from alphalab.dataio.recipes import (
     execute_data_recipe,
     inspect_data_recipe_source,
 )
-from alphalab.dataio.rq_sync import RQAcquirer
+from alphalab.dataio.rq_sync import RQAcquirer, date_chunks
 from alphalab.dataio.rq_templates import DEFAULT_RQ_SYNC_TEMPLATE_ID, get_rq_sync_template
 from alphalab.dataio.runtime import OperationsStore, RuntimeStore
 from alphalab.dataio.symbols import canonical_a_share_symbol, is_a_share_symbol
+from alphalab.dataio.sync_plans import PlanStore, enqueue, recipe_request
 from alphalab.utils.paths import RUNTIME_DIR
 
 SyncDataset = Literal[
@@ -307,6 +309,14 @@ def build_sync_plan(
     }
 
 
+@dataclass
+class AcquisitionRange:
+    start: str
+    end: str
+    symbols: list[str]
+    published: bool | None
+
+
 class RQSyncService:
     def __init__(
         self,
@@ -385,7 +395,18 @@ class RQSyncService:
             assert result is not None
             return result
         try:
+            checkpoints = self.operations.checkpoints(job_id)
+            complete = {name for name,value in checkpoints.items() if value in {"complete","downloaded"}}
             datasets = set(request.datasets)
+            steps = {"instruments": {"rq.instruments"}, "bars": {"rq.bars"},
+                     "market-state": {item["dataset"] for item in plan["steps"] if item["dataset"] in {"rq.paused","rq.is_st"}},
+                     "daily-factors": {"rq.daily_factors"}, "index-components": {"rq.index_components"},
+                     "fundamentals": {"rq.financials.income","rq.financials.balance","canonical.fundamentals"},
+                     "factors": {"runtime.factor_returns"}}
+            completed_steps = {name for name in datasets if steps[name] and steps[name] <= complete}
+            progress = sum(len(steps[name]) for name in completed_steps)
+            datasets.difference_update(completed_steps)
+
             if "instruments" in datasets:
                 self._check_cancel(job_id)
                 frame = instrument_frame
@@ -403,7 +424,7 @@ class RQSyncService:
                 self._check_cancel(job_id)
                 step = _step(plan, "rq.bars")
                 wrote_bars = False
-                for group_start, group_symbols in _symbol_sync_groups(
+                groups = _symbol_sync_groups(
                     self.store,
                     ["rq.bars"],
                     plan["symbols"],
@@ -416,12 +437,18 @@ class RQSyncService:
                     ),
                     force=request.force,
                     overlap_days=7,
-                ).items():
+                )
+                for batch in self._date_batches(
+                    job_id, "bars", groups, step["end"], request.bar_chunk_days
+                ):
+                    if batch.published is not None:
+                        wrote_bars |= batch.published
+                        continue
                     for bars in _daily_bar_chunks(
                         acquirer,
-                        group_symbols,
-                        group_start,
-                        step["end"],
+                        batch.symbols,
+                        batch.start,
+                        batch.end,
                         market=template.market,
                         date_chunk_days=request.bar_chunk_days,
                         progress=lambda message: self.operations.update_job(
@@ -436,6 +463,7 @@ class RQSyncService:
                             "rq.bars",
                             pd.to_datetime(bars["date"]).max().strftime("%Y-%m-%d"),
                         )
+                        batch.published = True
                         wrote_bars = True
                 self._check_cancel(job_id)
                 if not wrote_bars:
@@ -463,11 +491,16 @@ class RQSyncService:
                     overlap_days=1,
                 )
                 wrote_state = False
-                for group_start, group_symbols in groups.items():
+                for batch in self._date_batches(
+                    job_id, "market-state", groups, paused_step["end"], request.market_state_chunk_days
+                ):
+                    if batch.published is not None:
+                        wrote_state |= batch.published
+                        continue
                     for paused, is_st in acquirer.market_state_chunks(
-                        group_symbols,
-                        group_start,
-                        paused_step["end"],
+                        batch.symbols,
+                        batch.start,
+                        batch.end,
                         market=template.market,
                         include_st=include_st,
                         date_chunk_days=request.market_state_chunk_days,
@@ -484,6 +517,7 @@ class RQSyncService:
                         self.operations.save_checkpoint(job_id, "rq.paused", checkpoint)
                         if include_st:
                             self.operations.save_checkpoint(job_id, "rq.is_st", checkpoint)
+                        batch.published = True
                         wrote_state = True
                 self._check_cancel(job_id)
                 if not wrote_state:
@@ -511,12 +545,17 @@ class RQSyncService:
                         overlap_days=1,
                         dimension=("field", field),
                     )
-                    for group_start, group_symbols in groups.items():
+                    for batch in self._date_batches(
+                        job_id, f"factor/{field}", groups, factor_step["end"], request.market_state_chunk_days
+                    ):
+                        if batch.published is not None:
+                            wrote_daily_factors |= batch.published
+                            continue
                         for daily_factors in acquirer.daily_factor_chunks(
-                            group_symbols,
+                            batch.symbols,
                             [field],
-                            group_start,
-                            factor_step["end"],
+                            batch.start,
+                            batch.end,
                             market=template.market,
                             date_chunk_days=request.market_state_chunk_days,
                             progress=lambda message: self.operations.update_job(
@@ -531,6 +570,7 @@ class RQSyncService:
                                 "rq.daily_factors",
                                 pd.to_datetime(daily_factors["date"]).max().strftime("%Y-%m-%d"),
                             )
+                            batch.published = True
                             wrote_daily_factors = True
                 self._check_cancel(job_id)
                 if not wrote_daily_factors:
@@ -571,50 +611,22 @@ class RQSyncService:
                 progress = self._complete_step(job_id, "rq.index_components", progress, total)
 
             if "fundamentals" in datasets:
-                income_step = _step(plan, "rq.financials.income")
-                balance_step = _step(plan, "rq.financials.balance")
-                self._check_cancel(job_id)
-                income = acquirer.financials(
-                    plan["symbols"],
-                    list(INCOME_FIELDS),
-                    income_step["start_quarter"],
-                    income_step["end_quarter"],
-                    market=template.market,
-                    progress=lambda message: self.operations.update_job(
-                        job_id,
-                        message=message,
-                    ),
-                    cancelled=lambda: self.operations.is_cancel_requested(job_id),
-                )
-                self._check_cancel(job_id)
-                self.store.write("rq.financials.income", income)
-                progress = self._complete_step(
-                    job_id,
-                    "rq.financials.income",
-                    progress,
-                    total,
-                )
-
-                balance = acquirer.financials(
-                    plan["symbols"],
-                    list(BALANCE_FIELDS),
-                    balance_step["start_quarter"],
-                    balance_step["end_quarter"],
-                    market=template.market,
-                    progress=lambda message: self.operations.update_job(
-                        job_id,
-                        message=message,
-                    ),
-                    cancelled=lambda: self.operations.is_cancel_requested(job_id),
-                )
-                self._check_cancel(job_id)
-                self.store.write("rq.financials.balance", balance)
-                progress = self._complete_step(
-                    job_id,
-                    "rq.financials.balance",
-                    progress,
-                    total,
-                )
+                for dataset, fields in (("rq.financials.income", INCOME_FIELDS),
+                                        ("rq.financials.balance", BALANCE_FIELDS)):
+                    self._check_cancel(job_id)
+                    if dataset in complete:
+                        progress += 1
+                        continue
+                    step = _step(plan, dataset)
+                    frame = acquirer.financials(
+                        plan["symbols"], list(fields), step["start_quarter"], step["end_quarter"],
+                        market=template.market,
+                        progress=lambda message: self.operations.update_job(job_id, message=message),
+                        cancelled=lambda: self.operations.is_cancel_requested(job_id),
+                    )
+                    self._check_cancel(job_id)
+                    self.store.write(dataset, frame)
+                    progress = self._complete_step(job_id, dataset, progress, total)
 
                 try:
                     all_bars = self.store.read("rq.bars")
@@ -676,7 +688,7 @@ class RQSyncService:
                 status="succeeded",
                 progress=total,
                 total=total,
-                message="RQ runtime data is ready",
+                message="Requested sync steps completed",
             )
         except SyncCancelled:
             self.operations.update_job(
@@ -698,6 +710,26 @@ class RQSyncService:
         result = self.operations.get_job(job_id)
         assert result is not None
         return result
+
+    def _date_batches(self, job_id, label, groups, end, chunk_days):
+        key = f"ranges/{label}"
+        ranges = self.operations.journal_entry(job_id, key)
+        if ranges is None:
+            ranges = [[start, stop, symbols] for first, symbols in groups.items()
+                      for start, stop in date_chunks(first, end, chunk_days)]
+            self.operations.record_batch(job_id, key, ranges)
+        for index, (start, stop, symbols) in enumerate(ranges):
+            self._check_cancel(job_id)
+            marker = f"{key}/{index}"
+            complete = self.operations.journal_entry(job_id, marker)
+            batch = AcquisitionRange(start, stop, symbols, complete)
+            yield batch
+            if complete is None and batch.published:
+                self.operations.record_batch(job_id, marker, True)
+            self._check_cancel(job_id)
+            if complete is None and not batch.published:
+                # A completed empty range cannot establish coverage.
+                self.operations.record_batch(job_id, marker, False)
 
     def _complete_step(
         self,
@@ -749,51 +781,55 @@ class SyncJobManager:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rq-sync")
         self._futures: dict[str, Future] = {}
         self._lock = threading.Lock()
-        for job in self.operations.recover_jobs():
-            self._schedule(job["id"], job["request"])
+        self.plans = PlanStore(self.operations)
+        # Let the shared execution lock decide whether a running job is orphaned.
+        # Discovering a live job must never rewrite its state in another process.
+        self.dispatch_pending()
+
+    def dispatch_pending(self):
+        with self.operations._connect() as db:
+            pending = db.execute("SELECT id FROM sync_jobs WHERE status IN ('queued','running') "
+                                 "ORDER BY created_at,id").fetchall()
+        for row in pending:
+            self._schedule(row["id"], {})
+
+    def _enqueue(self, payload):
+        with self.operations._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return enqueue(db, payload)
 
     def submit(self, request: SyncRequest) -> dict:
-        self._ensure_idle()
         payload = request.model_dump(mode="json")
-        job_id = self.operations.create_job(payload)
+        job_id = self._enqueue(payload)
         self._schedule(job_id, payload)
-        result = self.operations.get_job(job_id)
-        assert result is not None
-        return result
+        return self.operations.get_job(job_id)
 
     def submit_recipe(self, source: str, *, project_id: str) -> dict:
-        self._ensure_idle()
-        inspection = inspect_data_recipe_source(source)
-        job_id = self.operations.create_job(
-            {
-                "source": "rq",
-                "kind": "python_recipe",
-                "project_id": project_id,
-                "recipe_source": source,
-                "recipe_source_sha256": inspection.source_sha256,
-            }
-        )
-        self._schedule(job_id, {"kind": "python_recipe"})
-        result = self.operations.get_job(job_id)
-        assert result is not None
-        return result
+        inspect_data_recipe_source(source)
+        payload = recipe_request(source, project_id)
+        job_id = self._enqueue(payload)
+        self._schedule(job_id, payload)
+        return self.operations.get_job(job_id)
 
     def run_now(self, request: SyncRequest) -> dict:
-        job_id = self.operations.create_job(request.model_dump(mode="json"))
-        return RQSyncService(self.root).run(job_id)
+        return self._execute(self._enqueue(request.model_dump(mode="json")))
 
     def run_recipe_now(self, source: str, *, project_id: str = "test") -> dict:
-        inspection = inspect_data_recipe_source(source)
-        job_id = self.operations.create_job(
-            {
-                "source": "rq",
-                "kind": "python_recipe",
-                "project_id": project_id,
-                "recipe_source": source,
-                "recipe_source_sha256": inspection.source_sha256,
-            }
-        )
-        return _run_recipe_job(self.root, job_id)
+        inspect_data_recipe_source(source)
+        return self._execute(self._enqueue(recipe_request(source, project_id)))
+
+    def _execute(self, job_id):
+        with RuntimeStore(self.root).dataset_lock("sync-job-queue", timeout_seconds=1800.0):
+            job = self.operations.get_job(job_id)
+            if job["status"] not in {"running", "queued"}:
+                return job
+            if job["cancel_requested"]:
+                self.operations.update_job(job_id, status="cancelled", message="Cancelled before execution")
+                return self.operations.get_job(job_id)
+            if job["request"].get("kind") == "python_recipe":
+                return _run_recipe_job_exclusive(self.root, job_id)
+            with RuntimeStore(self.root).dataset_lock("sync-recipe-worker", timeout_seconds=1800):
+                return RQSyncService(self.root).run(job_id)
 
     def cancel(self, job_id: str) -> dict | None:
         if not self.operations.request_cancel(job_id):
@@ -811,38 +847,17 @@ class SyncJobManager:
     def shutdown(self, *, wait: bool = True) -> None:
         self._executor.shutdown(wait=wait, cancel_futures=False)
 
-    def _ensure_idle(self) -> None:
-        active = [
-            item
-            for item in self.operations.list_jobs(limit=100)
-            if item["status"] in {"queued", "running"}
-        ]
-        if active:
-            raise DataLoadError(f"An RQ sync job is already active: {active[0]['id']}")
-
     def _schedule(self, job_id: str, request: dict) -> None:
-        target = (
-            (_run_recipe_job, self.root, job_id)
-            if request.get("kind") == "python_recipe"
-            else (RQSyncService(self.root).run, job_id)
-        )
         with self._lock:
-            future = self._executor.submit(target[0], *target[1:])
+            if job_id in self._futures:
+                return
+            future = self._executor.submit(self._execute, job_id)
             self._futures[job_id] = future
         future.add_done_callback(lambda _: self._forget(job_id))
 
     def _forget(self, job_id: str) -> None:
         with self._lock:
             self._futures.pop(job_id, None)
-
-
-def _run_recipe_job(root: Path, job_id: str) -> dict:
-    # The workstation and the private Agent API are separate processes over the
-    # same runtime. Both may discover a persisted queued job during lazy manager
-    # initialization, so claim the shared execution lane before inspecting its
-    # status and skip work another process already completed.
-    with RuntimeStore(root).dataset_lock("sync-job-queue", timeout_seconds=1800.0):
-        return _run_recipe_job_exclusive(root, job_id)
 
 
 def _run_recipe_job_exclusive(root: Path, job_id: str) -> dict:
@@ -857,7 +872,7 @@ def _run_recipe_job_exclusive(root: Path, job_id: str) -> dict:
     operations.update_job(
         job_id,
         status="running",
-        total=1,
+        total=0,
         message="Executing the saved Python data recipe",
     )
     try:
@@ -865,6 +880,7 @@ def _run_recipe_job_exclusive(root: Path, job_id: str) -> dict:
             source,
             mode="run",
             root=root,
+            job_id=job_id,
             cancelled=lambda: operations.is_cancel_requested(job_id),
         )
         audit = {

@@ -427,3 +427,12 @@ and cannot create a second authoritative result.
 
 The package facade in `alphalab/__init__.py` intentionally exports only data,
 source, repository, evaluation, backtest, and result-store entry points.
+
+### Scheduled data ingestion
+
+The API lifespan polls explicitly enabled update plans. The scheduler stores
+occurrences and enqueues work transactionally in the runtime operations database.
+The API, scheduler and synchronous job manager share an execution lock per runtime
+and use the same recipe and acquisition engine. Partition ownership and validation
+remain in the data layer. See [Trading-day update plans](04_DATA_OPERATIONS.md#trading-day-update-plans-issue-13)
+for the state transitions, API, restart behavior and offline benchmark.

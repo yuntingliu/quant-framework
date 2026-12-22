@@ -12,6 +12,7 @@ from importlib.util import find_spec
 
 from alphalab.dataio.catalog import DataCatalog
 from alphalab.dataio.errors import DataLoadError
+from alphalab.dataio.provider_retry import redact_credentials
 from alphalab.dataio.providers.rq import RQDataClient
 from alphalab.dataio.quality import validate_all, validate_dataset
 from alphalab.dataio.recipes import (
@@ -62,7 +63,7 @@ def _safe_error_summary(value: object) -> str | None:
         summary,
     )
     summary = re.sub(r"\b[a-fA-F0-9]{40,64}\b", "<internal-id>", summary)
-    return summary[:500]
+    return redact_credentials(summary)[:500]
 
 
 def _public_job(value: dict) -> dict:
@@ -73,6 +74,7 @@ def _public_job(value: dict) -> dict:
         for key in (
             "source",
             "kind",
+            "recipe_source_sha256",
             "project_id",
             "template_id",
             "datasets",
@@ -94,7 +96,7 @@ def _public_job(value: dict) -> dict:
         "error_summary": error_summary,
         "log_reference": value.get("log_reference")
         or (f"data-sync:{value.get('id')}" if value.get("status") == "failed" else None),
-        "message": value.get("message"),
+        "message": _safe_error_summary(value.get("message")),
         "progress": value.get("progress"),
         "total": value.get("total"),
         "cancel_requested": bool(value.get("cancel_requested")),

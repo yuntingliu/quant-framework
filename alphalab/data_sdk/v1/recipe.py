@@ -7,15 +7,18 @@ recipe, execution-result, and materialization boundaries.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 import pandas as pd
 
 from alphalab.dataio.catalog import DataCatalog
+from alphalab.dataio.provider_retry import guarded_attribute
 from alphalab.dataio.quality import validate_dataset
 from alphalab.dataio.runtime import RuntimeStore
 from alphalab.dataio.symbols import to_framework_symbol
@@ -103,6 +106,25 @@ class DateSymbolBatch:
     symbols: tuple[str, ...]
 
 
+class _JournaledBatches(tuple):
+    """Retain tuple access for recipes that inspect or slice planned batches."""
+
+    def __new__(cls, items, operations, job_id, markers, publications):
+        result = super().__new__(cls, items)
+        result.operations = operations
+        result.job_id = job_id
+        result.markers = markers
+        result.publications = publications
+        return result
+
+    def __iter__(self):
+        for batch, marker in zip(super().__iter__(), self.markers):
+            before = len(self.publications)
+            yield batch
+            if len(self.publications) > before:
+                self.operations.record_batch(self.job_id, marker, self.publications[before:])
+
+
 class RQDataAPI:
     """Lazy transparent access to every public operation in ``rqdatac``."""
 
@@ -123,7 +145,7 @@ class RQDataAPI:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        return getattr(self._module(), name)
+        return guarded_attribute(getattr(self._module(), name))
 
     def __dir__(self) -> list[str]:
         try:
@@ -138,9 +160,10 @@ rq = RQDataAPI()
 class DataRecipeContext:
     """Core-owned output boundary passed to one trusted data recipe."""
 
-    def __init__(self, *, mode: str, root: str | None = None) -> None:
+    def __init__(self, *, mode: str, root: str | None = None, job_id: str | None = None) -> None:
         if mode not in {"plan", "run"}:
             raise ValueError("data recipe mode must be plan or run")
+        self._job_id = job_id
         self.mode = mode
         self._root = Path(root) if root is not None else RUNTIME_DIR
         self._catalog = DataCatalog(self._root)
@@ -180,6 +203,10 @@ class DataRecipeContext:
             summary["files_written"] = len(written["written"])
             summary["status"] = "written"
         self._published.append(summary)
+        if self._job_id and self._store:
+            self._store.operations.update_job(
+                self._job_id, progress=len(self._published), message=f"Published batch for {dataset_id}"
+            )
         return summary
 
     def expect(self, dataset: str, operation: str, **details: Any) -> dict[str, Any]:
@@ -258,6 +285,16 @@ class DataRecipeContext:
                 or "symbol" not in companion_spec.key_columns
             ):
                 raise ValueError(f"{companion} is not compatible with {dataset_id} batching")
+        operations = self._store.operations if self._store and self._job_id else None
+        if operations:
+            scope = [dataset_id, normalized, str(start), str(end), batch_size, chunk_days,
+                     overlap_days, force, sorted((k,str(v)) for k,v in listed.items()),
+                     dimension, companion_ids, required]
+            key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+            frozen = operations.journal_entry(self._job_id, key)
+            if frozen is not None:
+                return self._remaining_batches(key, [DateSymbolBatch(
+                    item["start"], item["end"], tuple(item["symbols"])) for item in frozen])
         watermark_sets = (
             [
                 self._store.watermarks(
@@ -304,7 +341,26 @@ class DataRecipeContext:
                         )
                     )
                 cursor = chunk_end + pd.Timedelta(1, unit="D")
+        if operations:
+            operations.record_batch(self._job_id, key, [asdict(batch) for batch in planned])
+            return self._remaining_batches(key, planned)
         return tuple(planned)
+
+    def _remaining_batches(self, key, batches):
+        # Advancing the iterator acknowledges the entire body of the previous batch.
+        # All companion datasets have therefore returned from atomic publication.
+        operations = self._store.operations
+        pending = []
+        markers = []
+        for index, batch in enumerate(batches):
+            marker = f"{key}/{index}"
+            completed = operations.journal_entry(self._job_id, marker)
+            if completed is None:
+                pending.append(batch)
+                markers.append(marker)
+            elif isinstance(completed, list):
+                self._published.extend(completed)
+        return _JournaledBatches(pending, operations, self._job_id, markers, self._published)
 
     def watermark(
         self,
