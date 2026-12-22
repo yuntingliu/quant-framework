@@ -16,6 +16,7 @@ import { PythonEditor } from "@/components/python"
 import { useStrategySdk } from "@/contexts/StrategySdkContext"
 import { useConfirm } from "@/hooks/useConfirm"
 import { api } from "@/lib/api"
+import { SyncPlans } from "./SyncPlans"
 import { Widget } from "@/widgets/Widget"
 
 interface RecipeParameter {
@@ -345,6 +346,7 @@ export function DataWorkbenchWidget() {
   return (
     <Widget headerless error={error} bodyClassName="overflow-auto">
       <div className="space-y-4">
+        <SyncPlans key={project.id} projectId={project.id} revision={workspace.draft.source_sha256} />
         <section className="rounded border border-border p-3">
           <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
             <div>

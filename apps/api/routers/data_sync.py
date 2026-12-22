@@ -9,6 +9,7 @@ from alphalab.dataio.errors import DataLoadError, MissingDataError
 from alphalab.dataio.recipes import DataRecipeError
 from alphalab.dataio.rq_templates import DEFAULT_RQ_SYNC_TEMPLATE_ID
 from alphalab.dataio.sync import SyncRequest
+from alphalab.dataio.sync_plans import TradingSchedule
 from apps.api.services import data_sync_service
 
 router = APIRouter(prefix="/api/data-sync", tags=["data-sync"])
@@ -267,3 +268,58 @@ def validate(request: ValidateRequest) -> dict | list[dict]:
 def _confirmed(value: bool, message: str) -> None:
     if not value:
         raise HTTPException(status_code=409, detail=message)
+
+
+class PlanCreate(BaseModel):
+    provider: str = Field(default="rq", pattern=r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+    project_id: str
+    source_revision: str
+    schedule: TradingSchedule
+    confirm_write: bool = False
+
+
+class PlanSwitch(BaseModel):
+    enabled: bool
+    confirm_python_execution: bool = False
+
+
+@router.post("/plans", status_code=201)
+def save_plan(request: PlanCreate):
+    _confirmed(request.confirm_write, "Saving an update plan requires confirmation")
+    manager = data_sync_service.get_job_manager()
+    draft = manager.operations.get_recipe_draft(request.project_id)
+    if not draft:
+        raise HTTPException(404, "Save the project recipe first")
+    try:
+        plan_id = manager.plans.save(request.project_id, draft["source"], request.source_revision, request.schedule, request.provider)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"id": plan_id, "enabled": False}
+
+
+@router.get("/plans")
+def list_plans(project_id: str | None = None):
+    return data_sync_service.get_job_manager().plans.list(project_id)
+
+
+@router.post("/plans/{plan_id}/enabled")
+def enable_plan(plan_id: str, request: PlanSwitch):
+    if request.enabled:
+        _confirmed(request.confirm_python_execution, "Enabling scheduled Python execution requires confirmation")
+    try:
+        data_sync_service.get_job_manager().plans.enable(plan_id, request.enabled)
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown update plan") from exc
+    return {"id": plan_id, "enabled": request.enabled}
+
+
+@router.post("/plans/{plan_id}/jobs/{job_id}/resume")
+def resume_plan_job(plan_id: str, job_id: str, request: RecipeExecutionRequest):
+    _confirmed(request.confirm_python_execution, "Resuming the saved Python execution requires confirmation")
+    manager = data_sync_service.get_job_manager()
+    try:
+        return {"id": manager.plans.resume(manager, plan_id, job_id)}
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown current plan attempt") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc

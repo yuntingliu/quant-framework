@@ -25,6 +25,7 @@ else:
 from alphalab.dataio.catalog import DataCatalog
 from alphalab.dataio.errors import DataLoadError, MissingDataError
 from alphalab.dataio.io_utils import atomic_write_parquet
+from alphalab.dataio.provider_retry import redact_credentials
 from alphalab.utils.paths import RUNTIME_DIR
 
 
@@ -82,6 +83,27 @@ CREATE TABLE IF NOT EXISTS sync_jobs (
     created_at TEXT NOT NULL,
     started_at TEXT,
     finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sync_work (
+    job_id TEXT PRIMARY KEY REFERENCES sync_jobs(id), work_key TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sync_work_key ON sync_work(work_key);
+CREATE TABLE IF NOT EXISTS sync_plans (
+    id TEXT PRIMARY KEY, project TEXT NOT NULL, source TEXT NOT NULL,
+    revision TEXT NOT NULL, schedule TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+    provider TEXT NOT NULL DEFAULT 'rq'
+);
+CREATE TABLE IF NOT EXISTS sync_occurrences (
+    plan_id TEXT NOT NULL REFERENCES sync_plans(id), session TEXT NOT NULL,
+    job_id TEXT NOT NULL REFERENCES sync_jobs(id), PRIMARY KEY(plan_id,session)
+);
+CREATE TABLE IF NOT EXISTS sync_previous_attempts (
+    plan_id TEXT NOT NULL, session TEXT NOT NULL, job_id TEXT NOT NULL,
+    PRIMARY KEY(plan_id, session, job_id)
+);
+CREATE TABLE IF NOT EXISTS sync_batch_journal (
+    job_id TEXT NOT NULL, batch_key TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(job_id, batch_key)
 );
 CREATE TABLE IF NOT EXISTS sync_checkpoints (
     job_id TEXT NOT NULL,
@@ -191,6 +213,9 @@ class OperationsStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript(_OPERATIONS_SCHEMA)
+            plan_columns = {row["name"] for row in connection.execute("PRAGMA table_info(sync_plans)")}
+            if "provider" not in plan_columns:
+                connection.execute("ALTER TABLE sync_plans ADD COLUMN provider TEXT NOT NULL DEFAULT 'rq'")
             columns = {
                 str(row["name"])
                 for row in connection.execute("PRAGMA table_info(data_recipe_drafts)")
@@ -200,10 +225,15 @@ class OperationsStore:
                     "ALTER TABLE data_recipe_drafts ADD COLUMN selected_template_id TEXT"
                 )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(str(self.path), timeout=30)
         connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def mark_interrupted(self) -> int:
         with self._connect() as connection:
@@ -273,7 +303,7 @@ class OperationsStore:
         if message is not None:
             values["message"] = message
         if error is not None:
-            values["error"] = error
+            values["error"] = redact_credentials(error)
         if not values:
             return
         assignments = ", ".join(f"{name}=?" for name in values)
@@ -326,6 +356,22 @@ class OperationsStore:
                 (job_id,),
             ).fetchone()
         return bool(row and row[0])
+
+    def journal_entry(self, job_id, key):
+        with self._connect() as db:
+            row = db.execute("SELECT payload FROM sync_batch_journal WHERE job_id=? AND batch_key=?",
+                             (job_id, key)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def record_batch(self, job_id, key, payload):
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO sync_batch_journal VALUES(?,?,?)",
+                       (job_id, key, json.dumps(payload)))
+
+    def checkpoints(self, job_id):
+        with self._connect() as db:
+            return dict(db.execute("SELECT dataset_id,checkpoint FROM sync_checkpoints WHERE job_id=?",
+                                   (job_id,)).fetchall())
 
     def save_checkpoint(self, job_id: str, dataset: str, checkpoint: str) -> None:
         with self._connect() as connection:

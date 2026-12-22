@@ -132,10 +132,11 @@ alphalab data validate --datasets rq.bars,rq.paused --start 2021-01-01 --as-of 2
 alphalab data jobs
 ```
 
-FastAPI exposes templates, health, an explicit connection probe, plan, job,
-cancel, and validation routes below `/api/data-sync`. The backend uses one
-in-process worker and performs no startup sync. Jobs left queued or running
-during a restart become `interrupted`.
+FastAPI exposes templates, health, an explicit connection probe, plans, jobs,
+cancellation and validation under `/api/data-sync`. Each manager has one worker.
+An OS lock serializes execution across managers that share a runtime. Startup
+recovers previously admitted jobs. New scheduled jobs require a saved, enabled
+plan and an eligible trading window.
 
 Large daily validation streams Parquet partitions instead of concatenating the
 full market. `--fail-on-gap` checks requested bounds, suspension/ST coverage
@@ -185,3 +186,90 @@ Missing configuration is `not_configured`. A failed configured connection is
 database. Missing or invalid runtime data produces explicit API errors, not an
 empty successful response. Cancellation is cooperative at provider batch
 boundaries.
+
+## Trading-day update plans (issue #13)
+
+Open the project's Data Workbench and save the Python recipe first. Expand
+**交易日更新计划**, enter the exchange's actual trading dates, an IANA time zone
+and a local execution window. Save the plan and inspect its calendar, recipe
+revision and catch-up setting. Click **启用并允许按计划执行已保存的配方** to authorize
+execution. Saving alone leaves the plan paused. The application polls every
+15 seconds while its backend is running. Closing the workstation stops polling.
+
+The calendar is a finite list of trading dates supplied by the operator.
+For example, dates January 2 and January 6 with the Shanghai window
+16:00–23:59 admit January 2 at 08:00 UTC and exclude 15:59 UTC. With
+catch-up enabled, a missed January 2 can run in the January 6 window. With
+catch-up disabled, January 6 runs for itself. Dates absent from the calendar
+never open a window. Once the calendar expires, the next execution is empty.
+The window controls admission to the queue. Admitted work can finish after
+closing time. To change a calendar or recipe, pause its plan and save a new one.
+
+**暂停后续执行** stops future admissions. **取消任务** targets the displayed job,
+including any plans sharing that job. **恢复此交易日** starts a new attempt for
+a stopped session and preserves the previous result. It authorizes only that
+attempt, including when the plan is paused. History displays each job ID,
+progress, failure reason and last success. A successful run covers its
+requested outputs. Use dataset validation for the dates, symbols and fields
+required by a research project.
+
+### Execution, storage and recovery
+
+- The runtime operations database at `app/dataio.db` stores the project, data
+  source identifier (default `rq`), original recipe, SHA-256 revision, schedule, occurrences, attempts
+  and batch journal. Each job retains the exact executed source. For recipes
+  with editable literal `start` and `end`, both receive the session date.
+  Recipes without these editable parameters run with their saved scope.
+  Other parameters and custom Python logic retain their saved values.
+- The scheduler claims a session and enqueues its job in one SQLite write
+  transaction. Matching active requests share one job. A previously successful
+  scheduled job can satisfy another plan for the same session and effective
+  request. Different recipes and overlapping ranges use an exclusive OS lock
+  for that runtime, including manual API and synchronous CLI calls.
+- Startup discovers unfinished jobs without resetting a live worker. The
+  worker rechecks status and cancellation after acquiring the runtime lock.
+  A child recipe worker stores its completed result before acknowledging the parent.
+  A replacement worker can use that result after an interrupted acknowledgement.
+  Completed and cancelled jobs stay terminal. Retry after repairing credentials
+  or the network using the recorded attempt. For a parameter change, save a
+  corrected recipe and create a new plan.
+- Native date chunks and recipe loops over `context.sync_batches()` journal
+  their batch boundaries. Resume uses the frozen batch list, published
+  partitions and per-symbol/field watermarks. A crash between replacing a
+  partition and recording its completion can replay the in-flight batch.
+  Atomic replacement and key-based merging keep the partition consistent.
+  Custom code performing external side effects must provide its own idempotency.
+- The RQ sync worker spaces request starts by at least 50 ms. The default
+  transient-error budget is three attempts, with exponential backoff starting
+  at 250 ms. A numeric HTTP 429 Retry-After extends the delay up to 60 seconds.
+  Credential and parameter errors stop immediately. Public history presents
+  an operator-facing reason and excludes raw recipe output.
+
+### HTTP operations
+
+| Method and path under `/api/data-sync` | Input or result |
+| --- | --- |
+| POST `/plans` | Saved project ID, provider identifier, source revision, schedule and `confirm_write: true`. Returns the paused plan ID. |
+| GET `/plans?project_id=…` | Plan, calendar, revision, next execution, last success and attempts. |
+| POST `/plans/{id}/enabled` | Set `enabled`. Enabling requires `confirm_python_execution: true`. |
+| POST `/jobs/{job_id}/cancel` | Request cancellation of the active job. |
+| POST `/plans/{id}/jobs/{job_id}/resume` | Resume the current stopped attempt with `confirm_python_execution: true`. |
+
+For an end-to-end run on the campus RQData service, see the [Windows verification guide](ISSUE13_RICEQUANT_CN.md).
+
+### Offline verification and baseline
+
+Run from the repository root with the project's development and app dependencies.
+
+```console
+python -m pytest tests/dataio/test_sync_plans.py tests/dataio/test_runtime_sync.py tests/dataio/test_data_recipes.py -q
+python scripts/benchmark_sync_plans.py
+```
+
+On Windows with Python 3.12.2, 200 serial submissions of the same single-symbol,
+single-date request to a fresh temporary runtime produced one job. The initial
+insert took 7.739 ms. The remaining 199 submissions had median latency 0.899 ms
+and 95th-percentile latency 1.576 ms. Timing includes opening the SQLite
+connection and committing the transaction. Vendor latency and data acquisition
+are outside this measurement. The concurrency test separately starts two
+independent OS processes and checks the persisted job and completed history.

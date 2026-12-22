@@ -1135,3 +1135,28 @@ def test_cancellation_after_factor_chunk_keeps_checkpoint_without_completing_ste
     assert result["status"] == "cancelled"
     assert result["progress"] == 0
     assert RuntimeStore(tmp_path).read("rq.daily_factors").shape[0] == 4
+
+
+def test_resume_bars_after_network_loss_skips_completed_force_chunk(tmp_path):
+    class FlakyAcquirer(_FakeAcquirer):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        def daily_bar_chunks(self, symbols, start, end, **kwargs):
+            self.calls.append(start)
+            if len(self.calls) == 2:
+                raise ConnectionError("temporary network failure")
+            yield self.daily_bars(symbols, start, end)
+
+    request = SyncRequest(datasets=["bars"], symbols=["000001.SZ"], force=True,
+                          bar_chunk_days=1, start="2025-01-02", end="2025-01-03")
+    operations = OperationsStore(tmp_path)
+    job_id = operations.create_job(request.model_dump(mode="json"))
+    acquirer = FlakyAcquirer()
+    assert RQSyncService(tmp_path, acquirer=acquirer).run(job_id)["status"] == "failed"
+    assert len(RuntimeStore(tmp_path).read("rq.bars")) == 1
+    assert RQSyncService(tmp_path, acquirer=acquirer).run(job_id)["status"] == "succeeded"
+    assert acquirer.calls == ["2025-01-02", "2025-01-03", "2025-01-03"]
+    rows = RuntimeStore(tmp_path).read("rq.bars")
+    assert len(rows) == 2 and not rows.duplicated(["symbol", "date"]).any()
