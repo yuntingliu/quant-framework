@@ -977,9 +977,13 @@ class ResultStore:
             ).fetchone()
             assert account is not None
             cash = float(account["cash"])
-            if sleeve is None and self._conn.execute(
-                "SELECT 1 FROM paper_allocations WHERE account_id=? LIMIT 1", (account_id,)
-            ).fetchone():
+            if (
+                sleeve is None
+                and not any(item.get("sleeve") for item in orders)
+                and self._conn.execute(
+                    "SELECT 1 FROM paper_allocations WHERE account_id=? LIMIT 1", (account_id,)
+                ).fetchone()
+            ):
                 raise ValueError("use paper settlement for an account with allocated strategy funds")
             for item in sorted(
                 orders,
@@ -988,7 +992,9 @@ class ResultStore:
                 symbol = str(item["symbol"]).upper()
                 action = str(item["action"]).lower()
                 requested = float(item["quantity"])
-                planned = sleeve is not None
+                item_sleeve = item.get("sleeve") or sleeve
+                item_signal_id = item.get("signal_id", signal_id)
+                planned = item_sleeve is not None
                 quantity = float(item["fill_quantity"]) if planned else requested
                 price = float(item.get("price") or 0)
                 status = item["status"] if planned else "filled"
@@ -1012,7 +1018,7 @@ class ResultStore:
                         (
                             order_id,
                             account_id,
-                            signal_id,
+                            item_signal_id,
                             symbol,
                             action,
                             requested,
@@ -1020,7 +1026,7 @@ class ResultStore:
                             status,
                         ),
                     )
-                    self._save_order_detail(order_id, sleeve, nav_date, item)
+                    self._save_order_detail(order_id, item_sleeve, nav_date, item)
                     order_ids.append(order_id)
                     continue
                 if quantity <= 0 or price <= 0:
@@ -1110,7 +1116,7 @@ class ResultStore:
                     (
                         order_id,
                         account_id,
-                        signal_id,
+                        item_signal_id,
                         symbol,
                         action,
                         requested,
@@ -1139,7 +1145,7 @@ class ResultStore:
                     ),
                 )
                 if planned:
-                    self._save_order_detail(order_id, sleeve, nav_date, item)
+                    self._save_order_detail(order_id, item_sleeve, nav_date, item)
                 order_ids.append(order_id)
                 fill_ids.append(fill_id)
             self._conn.execute(

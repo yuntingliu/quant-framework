@@ -80,6 +80,7 @@ class PaperOrderRequest(BaseModel):
 class PaperRebalanceRequest(BaseModel):
     strategy_id: str | None = None
     signal_id: str | None = None
+    signal_ids: list[str] = Field(default_factory=list, max_length=50)
     profile: Literal["runtime"] = "runtime"
     account_id: str = "paper"
     confirm: bool = False

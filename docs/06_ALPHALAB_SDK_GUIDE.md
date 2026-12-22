@@ -427,9 +427,12 @@ python -m pytest tests/api/test_paper_settlement.py -q
 ```
 
 The example creates temporary quote partitions, freezes two fixture signals, allocates one account
-across two strategies, executes each signal twice and prints its stored receipts. A synthetic
-session has 10,000 shares traded at CNY 10. The first strategy buys 800 shares. The second
-requests 1,200 shares and can buy the remaining 200 under the shared 10% capacity limit.
+across two strategies, runs a coordinated rebalance with internal netting and pro-rata whole-lot
+allocation, and replays the reversed signal order to verify idempotency. A synthetic session has
+10,000 shares traded at CNY 10 (10% account cap = 1,000 shares). Value (CNY 80,000) targets 10%
+(800 shares) and Trend (CNY 120,000) targets 5% (600 shares). The coordinated execution allocates
+600 shares to Value and 400 shares to Trend via the Largest Remainder Method, splits the single
+external cost (CNY 8.26) proportionally, and leaves CNY 189,991.74 in cash.
 
 #### Rules and timing
 
@@ -465,10 +468,14 @@ checks as paper execution inside the daily event engine.
 2. `POST /api/paper/signals` with `project_id`, `strategy_key`, `as_of_date` and
    `confirm_python_execution: true` to run the selected SDK portfolio and pin its source hash
    and revision. Historical signals without a source bundle retain a null source identity.
-3. `POST /api/paper/rebalance/preview` with `account_id`, `signal_id` and optionally
-   `capital_levels: [10000, 1000000]`. Each comparison starts in cash at the specified size and
-   uses the same quotes and rules. Inspect target and projected weights, idle cash, fees,
-   capacity loss and the reason for each unfilled quantity.
+3. `POST /api/paper/rebalance/preview` with `account_id`, `signal_id` (or `signal_ids` for a
+   coordinated multi-strategy rebalance with internal netting and pro-rata whole-lot allocation
+   using the Largest Remainder Method) and optionally `capital_levels: [10000, 1000000]`. Each
+   comparison starts in cash at the specified size and uses the same quotes and rules. Inspect
+   target and projected weights, idle cash, fees, capacity loss and the reason for each unfilled
+   quantity. Coordinated rebalances also return `net_orders`, per-strategy `strategies`,
+   `internal_crossed_notional`, and `external_fill_quantity` (only external fills consume the
+   shared 10% session participation cap).
 4. `POST /api/paper/rebalance/execute` with the same fields, the returned `preview_id` and
    `confirm: true`. A new rebalance with a missing or stale preview ID returns HTTP 409.
    Each execution runs inside a single SQLite `BEGIN IMMEDIATE` write transaction covering

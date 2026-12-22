@@ -14,6 +14,7 @@ from alphalab.execution.ledger import RESERVE, allocation_state, sleeve_id
 from alphalab.execution.settlement import (
     RULES,
     _finite_float,
+    coordinated_plan,
     fingerprint,
     market_quotes,
     quote_order,
@@ -161,6 +162,25 @@ def _recover_rebalance_receipt(conn, account_id, signal_id, key, intent):
     return json.loads(prior["report_json"])
 
 
+def _recover_portfolio_receipt(conn, account_id, canonical_ids, key, intent):
+    """Return an existing coordinated portfolio receipt for this canonical signal set."""
+    expected_json = json.dumps(canonical_ids, separators=(",", ":"))
+    prior = conn.execute(
+        """SELECT request_key, report_json FROM paper_receipts
+           WHERE account_id=? AND request_key >= 'portfolio:' AND request_key < 'portfolio;'
+             AND json_extract(report_json, '$.signal_ids')=? LIMIT 1""",
+        (account_id, expected_json),
+    ).fetchone()
+    if not prior:
+        return None
+    if key != prior["request_key"]:
+        conn.execute(
+            "INSERT INTO paper_receipt_aliases VALUES (?,?,?,?)",
+            (account_id, key, intent, prior["request_key"]),
+        )
+    return json.loads(prior["report_json"])
+
+
 def _paper_positions(conn, account_id: str) -> list[dict]:
     rows = conn.execute(
         """SELECT * FROM paper_positions
@@ -171,12 +191,10 @@ def _paper_positions(conn, account_id: str) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def _load_session_context(conn, store, account_id, sleeve, profile, targets, manual):
-    """Load marked account state, strategy sleeve book, session quotes, and intraday usage."""
+def _load_account_session(conn, store, account_id, profile, extra_symbols):
+    """Load marked account state, reconciled sleeve books, session quotes, and intraday usage."""
     positions = _paper_positions(conn, account_id)
-    symbols = {p["symbol"] for p in positions} | set(targets)
-    if manual:
-        symbols.add(manual["symbol"])
+    symbols = {p["symbol"] for p in positions} | set(extra_symbols)
 
     # Read local market data inside the settlement transaction so quotes stay consistent.
     date, quotes = session_quotes(profile, sorted(symbols))
@@ -187,34 +205,47 @@ def _load_session_context(conn, store, account_id, sleeve, profile, targets, man
     if not state["balanced"]:
         raise ValueError("paper ledger does not reconcile")
     books = state["sleeves"]
-    book = books.get(sleeve)
-    if book is None:
-        # The first unconfigured strategy can claim remaining reserve cash on its first fill.
-        budget = max(0, min(books[RESERVE]["capital"], books[RESERVE]["cash"]))
-        book = {"capital": budget, "cash": budget, "holdings": {}}
 
     used: dict[str, float] = {}
-    bought_today: dict[str, float] = {}
-    for symbol, total_qty, sleeve_buy_qty in conn.execute(
+    bought_today_by_sleeve: dict[str, dict[str, float]] = {}
+    for symbol, row_sleeve, ext_qty, buy_qty in conn.execute(
         """SELECT f.symbol,
-                  sum(f.quantity),
-                  sum(CASE WHEN d.sleeve=? AND f.action='buy' THEN f.quantity ELSE 0 END)
+                  d.sleeve,
+                  sum(coalesce(json_extract(d.breakdown_json, '$.external_fill_quantity'), f.quantity)),
+                  sum(CASE WHEN f.action='buy' THEN f.quantity ELSE 0 END)
            FROM paper_fills f
            JOIN paper_order_details d ON f.order_id = d.order_id
            WHERE f.account_id=? AND d.session=?
-           GROUP BY f.symbol""",
-        (sleeve, account_id, date),
+           GROUP BY f.symbol, d.sleeve""",
+        (account_id, date),
     ):
-        used[symbol] = total_qty
-        if sleeve_buy_qty:
-            bought_today[symbol] = sleeve_buy_qty
+        used[symbol] = used.get(symbol, 0.0) + (ext_qty or 0.0)
+        if buy_qty:
+            bought_today_by_sleeve.setdefault(row_sleeve, {})[symbol] = buy_qty
+
     account = store.paper_account(account_id)
     account["market_value"] = sum(
         p["quantity"] * (marks.get(p["symbol"]) or 0) for p in positions
     )
     account["equity"] = account["cash"] + account["market_value"]
     account["total_return"] = account["equity"] / account["initial_cash"] - 1
-    return date, quotes, marks, positions, books, book, used, bought_today, account
+    return date, quotes, marks, positions, books, used, bought_today_by_sleeve, account
+
+
+def _load_session_context(conn, store, account_id, sleeve, profile, targets, manual):
+    """Load marked account state, strategy sleeve book, session quotes, and intraday usage."""
+    extra_symbols = set(targets)
+    if manual:
+        extra_symbols.add(manual["symbol"])
+    date, quotes, marks, positions, books, used, bought_by_sleeve, account = _load_account_session(
+        conn, store, account_id, profile, extra_symbols
+    )
+    book = books.get(sleeve)
+    if book is None:
+        # The first unconfigured strategy can claim remaining reserve cash on its first fill.
+        budget = max(0, min(books[RESERVE]["capital"], books[RESERVE]["cash"]))
+        book = {"capital": budget, "cash": budget, "holdings": {}}
+    return date, quotes, marks, positions, books, book, used, bought_by_sleeve.get(sleeve, {}), account
 
 
 def _manual_max_weight(manual, book, quotes, marks, weight_limit):
@@ -256,11 +287,17 @@ def _evaluate_checks(account, signal, targets, weight_limit, date, manual, book,
         weight_ok = maximum <= weight_limit + 1e-9
         weight_detail = f"{maximum} {'<=' if weight_ok else '>'} {weight_limit}"
 
+    valid_targets = all(math.isfinite(w) and w >= 0 for w in targets.values())
+    targets_detail = (
+        "all_cash"
+        if signal and valid_targets and not any(w > 0 for w in targets.values())
+        else str(len(targets))
+    )
     checks = [
         {"name": name, "passed": passed, "detail": detail}
         for name, passed, detail in (
             ("account_status", account["status"] == "active", account["status"]),
-            ("signal_targets", not signal or any(w > 0 for w in targets.values()), str(len(targets))),
+            ("signal_targets", not signal or valid_targets, targets_detail),
             ("gross_target", gross <= 1 + 1e-9, str(gross)),
             ("max_weight", weight_ok, weight_detail),
             ("signal_date", not signal or str(signal["signal_date"])[:10] < date, date),
@@ -370,12 +407,284 @@ def _settle_and_record(
     return report
 
 
+def _run_coordinated_paper(
+    *,
+    signal_ids,
+    profile="runtime",
+    account_id="paper",
+    preview_id=None,
+    idempotency_key=None,
+    confirm=False,
+    execute=False,
+    capital_levels=(),
+):
+    """Preview or atomically execute a coordinated multi-strategy rebalance."""
+    cleaned = [str(sid).strip() for sid in signal_ids if str(sid).strip()]
+    if not cleaned:
+        raise ValueError("signal_ids must contain at least one signal")
+    if len(set(cleaned)) != len(cleaned):
+        raise ValueError("duplicate signal_id in multi-strategy rebalance")
+    if execute and not confirm:
+        raise PermissionError("Paper execution requires confirmation")
+
+    with closing(ResultStore()) as store:
+        store.ensure_paper_account(account_id)
+        with store.paper_transaction(read_only=not execute) as conn:
+            resolved = []
+            seen_sleeves: set[str] = set()
+            for sid in cleaned:
+                signal, source = _resolve_signal(store, conn, sid, None, None, profile, None)
+                sleeve = sleeve_id(source["project_id"], source["strategy_key"])
+                if sleeve in seen_sleeves:
+                    raise ValueError("duplicate strategy sleeve in multi-strategy rebalance")
+                seen_sleeves.add(sleeve)
+                resolved.append(
+                    {
+                        "sleeve": sleeve,
+                        "signal": signal,
+                        "source": source,
+                        "targets": signal["targets"],
+                        "weight_limit": max_weight(conn, source["project_id"]),
+                    }
+                )
+            resolved.sort(key=lambda item: (item["sleeve"], item["signal"]["id"]))
+            canonical_ids = [item["signal"]["id"] for item in resolved]
+            intent = fingerprint(["portfolio", canonical_ids, profile])
+            key = "portfolio:" + (idempotency_key or fingerprint(canonical_ids))
+
+            if execute:
+                if saved := load_receipt(conn, account_id, key, intent):
+                    return saved
+                if recovered := _recover_portfolio_receipt(
+                    conn, account_id, canonical_ids, key, intent
+                ):
+                    return recovered
+                if not preview_id:
+                    raise PermissionError("preview_id is required to confirm a new rebalance")
+
+            extra_symbols = set().union(*(item["targets"] for item in resolved))
+            date, quotes, marks, positions, books, used, bought_by_sleeve, account = (
+                _load_account_session(conn, store, account_id, profile, extra_symbols)
+            )
+            unconfigured = [item for item in resolved if item["sleeve"] not in books]
+            if len(unconfigured) > 1:
+                raise ValueError(
+                    "multi-strategy rebalance requires configured strategy allocations"
+                )
+            reserve_budget = max(0, min(books[RESERVE]["capital"], books[RESERVE]["cash"]))
+
+            sleeve_plans = []
+            sleeve_meta: dict[str, dict] = {}
+            all_checks = []
+            any_blocked = False
+            for item in resolved:
+                sleeve = item["sleeve"]
+                book = books.get(sleeve) or {"capital": reserve_budget, "cash": reserve_budget, "holdings": {}}
+                checks, blocked, gross, maximum, weight_scope, weight_value = _evaluate_checks(
+                    account,
+                    item["signal"],
+                    item["targets"],
+                    item["weight_limit"],
+                    date,
+                    None,
+                    book,
+                    quotes,
+                    marks,
+                )
+                any_blocked = any_blocked or bool(blocked)
+                for chk in checks:
+                    all_checks.append({**chk, "sleeve": sleeve, "signal_id": item["signal"]["id"]})
+                sleeve_plans.append(
+                    {
+                        "sleeve": sleeve,
+                        "signal_id": item["signal"]["id"],
+                        "targets": item["targets"],
+                        "cash": book["cash"],
+                        "holdings": book["holdings"],
+                        "blocked": blocked,
+                    }
+                )
+                sleeve_meta[sleeve] = {
+                    **item["source"],
+                    "book": book,
+                    "checks": checks,
+                    "blocked": blocked,
+                    "gross_target": gross,
+                    "maximum_target": maximum,
+                    "maximum_weight_scope": weight_scope,
+                    "maximum_weight_value": weight_value,
+                    "maximum_weight_limit": item["weight_limit"],
+                }
+
+            plan = coordinated_plan(
+                sleeve_plans,
+                quotes,
+                marks,
+                used=used,
+                bought_today_by_sleeve=bought_by_sleeve,
+            )
+            orders = plan["orders"]
+            eligible_items = [
+                (item, sleeve_meta[item["sleeve"]]["book"]["capital"])
+                for item in resolved
+                if not sleeve_meta[item["sleeve"]]["blocked"]
+            ]
+            total_eligible_capital = sum(cap for _, cap in eligible_items)
+            combined_targets: dict[str, float] = {}
+            if total_eligible_capital > 0:
+                for item, cap in eligible_items:
+                    for sym, w in item["targets"].items():
+                        combined_targets[sym] = combined_targets.get(sym, 0.0) + cap * w / total_eligible_capital
+            comparisons = _simulate_capital_levels(
+                combined_targets, quotes, marks, capital_levels, None
+            )
+
+            order_count = conn.execute(
+                "SELECT count(*) FROM orders WHERE account_id=?", (account_id,)
+            ).fetchone()[0]
+            market_hash = fingerprint([profile, date, quotes])
+            token = fingerprint(
+                [
+                    "portfolio",
+                    account_id,
+                    account["cash"],
+                    positions
+                    and sorted(
+                        (p["symbol"], p["quantity"], marks.get(p["symbol"])) for p in positions
+                    ),
+                    {k: [b["capital"], b["cash"], b["holdings"]] for k, b in books.items()},
+                    order_count,
+                    used,
+                    [
+                        [
+                            item["sleeve"],
+                            item["signal"]["id"],
+                            item["source"],
+                            item["targets"],
+                            item["weight_limit"],
+                            sleeve_meta[item["sleeve"]]["blocked"],
+                        ]
+                        for item in resolved
+                    ],
+                    market_hash,
+                    RULES,
+                ]
+            )
+            if execute and preview_id and preview_id != token:
+                raise PermissionError("account, data or rules changed; refresh preview")
+
+            strategies_report = {}
+            for sleeve, s_summary in plan["strategies"].items():
+                meta = sleeve_meta[sleeve]
+                strategies_report[sleeve] = {
+                    **s_summary,
+                    "project_id": meta["project_id"],
+                    "strategy_key": meta["strategy_key"],
+                    "revision": meta["revision"],
+                    "source_sha256": meta["source_sha256"],
+                    "capital": meta["book"]["capital"],
+                    "starting_cash": meta["book"]["cash"],
+                    "starting_holdings": meta["book"]["holdings"],
+                    "checks": meta["checks"],
+                    "risk_status": "blocked" if meta["blocked"] else "ready",
+                    "allowed": not meta["blocked"],
+                    "gross_target": meta["gross_target"],
+                    "maximum_target": meta["maximum_target"],
+                    "maximum_weight_scope": meta["maximum_weight_scope"],
+                    "maximum_weight_value": meta["maximum_weight_value"],
+                    "maximum_weight_limit": meta["maximum_weight_limit"],
+                }
+
+            report = {
+                **plan,
+                "strategies": strategies_report,
+                "signal_ids": canonical_ids,
+                "sources": {item["sleeve"]: item["source"] for item in resolved},
+                "account_id": account_id,
+                "account": account,
+                "profile": profile,
+                "price_date": date,
+                "data_sha256": market_hash,
+                "rules": dict(RULES),
+                "market_snapshot": quotes,
+                "session_volume_already_used": used,
+                "session_buys_before_execution": bought_by_sleeve,
+                "risk_policy": {"version": "project-weight-v1", "gross_limit": 1.0},
+                "checks": all_checks,
+                "risk_status": "blocked" if any_blocked else "ready",
+                "allowed": not any_blocked,
+                "preview_id": token,
+                "capital_comparison": comparisons,
+                "turnover": (
+                    sum(o["external_fill_quantity"] * (o["price"] or 0) for o in orders)
+                    / account["equity"]
+                    if account["equity"]
+                    else 0
+                ),
+            }
+            if not execute:
+                return report
+
+            store.mark_paper_positions(
+                {s: q["price"] for s, q in quotes.items() if q["price"]},
+                date,
+                account_id=account_id,
+            )
+            booked = store.apply_paper_orders(
+                orders,
+                account_id=account_id,
+                nav_date=date,
+            )
+            filled_sleeves = {o["sleeve"] for o in orders if o["fill_quantity"]}
+            for sleeve in sorted(filled_sleeves):
+                if sleeve not in books:
+                    conn.execute(
+                        "INSERT INTO paper_allocations VALUES (?,?,?)",
+                        (account_id, sleeve, sleeve_meta[sleeve]["book"]["capital"]),
+                    )
+            sorted_orders = sorted(orders, key=lambda value: 0 if value["action"] == "sell" else 1)
+            fills = iter(booked["fill_ids"])
+            for order, order_id in zip(sorted_orders, booked["order_ids"]):
+                order["order_id"] = order_id
+                order["fill_id"] = next(fills) if order["fill_quantity"] else None
+            statuses = {order["status"] for order in orders}
+            status = (
+                next(iter(statuses))
+                if len(statuses) == 1
+                else ("partial" if booked["fill_ids"] else "unfilled")
+            )
+            reconciliation = allocation_state(conn, account_id)
+            if not reconciliation["balanced"]:
+                raise ValueError("settlement did not reconcile")
+            for sleeve, s_report in strategies_report.items():
+                settled = reconciliation["sleeves"].get(sleeve)
+                s_report["executed_weights"] = (
+                    {s: q * marks[s] / settled["equity"] for s, q in settled["holdings"].items()}
+                    if settled and settled["equity"]
+                    else {}
+                )
+            report.update(
+                booked,
+                status=status,
+                orders_created=len(orders),
+                request_key=key,
+                positions=_paper_positions(conn, account_id),
+                reconciliation=reconciliation,
+            )
+            conn.execute(
+                "INSERT INTO paper_receipts VALUES (?,?,?,?)",
+                (account_id, key, intent, json.dumps(report, allow_nan=False)),
+            )
+            return report
+
+
 def run_paper(
     *,
     strategy_id=None,
     project_id=None,
     strategy_key=None,
     signal_id=None,
+    signal_ids=None,
     profile="runtime",
     account_id="paper",
     preview_id=None,
@@ -385,7 +694,22 @@ def run_paper(
     manual=None,
     capital_levels=(),
 ):
-    """Preview or atomically execute a paper rebalance or manual order."""
+    """Preview or atomically execute a paper rebalance, coordinated rebalance, or manual order."""
+    if signal_ids:
+        if manual or signal_id or project_id or strategy_id or strategy_key:
+            raise ValueError(
+                "signal_ids cannot be combined with signal_id, project_id, strategy_id, strategy_key, or manual"
+            )
+        return _run_coordinated_paper(
+            signal_ids=signal_ids,
+            profile=profile,
+            account_id=account_id,
+            preview_id=preview_id,
+            idempotency_key=idempotency_key,
+            confirm=confirm,
+            execute=execute,
+            capital_levels=capital_levels,
+        )
     if execute and not confirm:
         raise PermissionError("Paper execution requires confirmation")
     if execute and not (manual or signal_id or preview_id or idempotency_key):

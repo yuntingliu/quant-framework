@@ -409,3 +409,614 @@ def market_quotes(rows: pd.DataFrame, field: str = "close") -> dict[str, dict]:
             "limit_down": limit_down,
         }
     return quotes
+
+
+def _allocate_lots_pro_rata(total_lots: int, demands: list[tuple[str, int]]) -> dict[str, int]:
+    """Allocate whole lots deterministically using the Largest Remainder Method."""
+    if total_lots <= 0:
+        return {sleeve: 0 for sleeve, _ in demands}
+    total_demand = sum(demand for _, demand in demands)
+    if total_demand <= total_lots:
+        return {sleeve: demand for sleeve, demand in demands}
+    quotas = {sleeve: (total_lots * demand) // total_demand for sleeve, demand in demands}
+    remaining = total_lots - sum(quotas.values())
+    ranked = sorted(
+        demands,
+        key=lambda item: (-((total_lots * item[1]) % total_demand), -item[1], item[0]),
+    )
+    for sleeve, _ in ranked[:remaining]:
+        quotas[sleeve] += 1
+    return quotas
+
+
+def _split_costs_pro_rata(
+    total_costs: tuple[float, float, float, float], lots_by_sleeve: dict[str, int]
+) -> dict[str, tuple[float, float, float, float]]:
+    """Split combined external costs by filled external lots with exact residual conservation."""
+    active = sorted(sleeve for sleeve, lots in lots_by_sleeve.items() if lots > 0)
+    if not active:
+        return {}
+    total_lots = sum(lots_by_sleeve[sleeve] for sleeve in active)
+    split: dict[str, tuple[float, float, float, float]] = {}
+    running = [0.0, 0.0, 0.0, 0.0]
+    for idx, sleeve in enumerate(active):
+        if idx == len(active) - 1:
+            split[sleeve] = tuple(total_costs[i] - running[i] for i in range(4))  # type: ignore[assignment]
+        else:
+            share = lots_by_sleeve[sleeve] / total_lots
+            part = tuple(total_costs[i] * share for i in range(4))
+            for i in range(4):
+                running[i] += part[i]
+            split[sleeve] = part  # type: ignore[assignment]
+    return split
+
+
+def _build_coordinated_order(
+    symbol: str,
+    side: str,
+    requested: float,
+    price: float | None,
+    int_lots: int,
+    ext_lots: int,
+    costs: tuple[float, float, float, float],
+    *,
+    sleeve: str,
+    signal_id: str | None,
+    target_weight: float,
+    target_value: float,
+    gate_reason: str | None,
+    missed: dict[str, float],
+    fallback_reason: str | None = None,
+) -> dict:
+    lot = RULES["lot_size"]
+    int_qty = int_lots * lot
+    ext_qty = ext_lots * lot
+    qty = int_qty + ext_qty
+    commission, tax, transfer, impact = costs
+    total_cost = commission + tax + transfer + impact
+    filtered_missed = {k: v for k, v in missed.items() if v > 1e-7}
+    reason = gate_reason or fallback_reason or ("whole_lot" if requested - qty > 1e-7 else None)
+    if not reason:
+        status = "filled"
+    elif qty:
+        status = "partial"
+    elif reason in {"capacity", "whole_lot"}:
+        status = "unfilled"
+    else:
+        status = "rejected"
+    return {
+        "unfilled_quantity_by_reason": filtered_missed,
+        "symbol": symbol,
+        "action": side,
+        "quantity": requested,
+        "price": price,
+        "fill_quantity": qty,
+        "internal_fill_quantity": int_qty,
+        "external_fill_quantity": ext_qty,
+        "notional": qty * (price or 0),
+        "commission": commission,
+        "tax": tax,
+        "transfer_fee": transfer,
+        "impact": impact,
+        "total_cost": total_cost,
+        "status": status,
+        "reason": reason,
+        "target_weight": target_weight,
+        "target_value": target_value,
+        "sleeve": sleeve,
+        "signal_id": signal_id,
+        "allocation_method": "netting_pro_rata",
+    }
+
+
+def _symbol_sort_tier(entries: list[dict]) -> int:
+    gross_buy = sum(e["requested"] for e in entries if e["side"] == "buy")
+    gross_sell = sum(e["requested"] for e in entries if e["side"] == "sell")
+    if gross_buy == 0:
+        return 0  # pure sell
+    if gross_sell >= gross_buy:
+        return 1  # mixed net-sell
+    if gross_sell > 0:
+        return 2  # mixed net-buy
+    return 3  # pure buy
+
+
+def coordinated_plan(
+    sleeve_plans: list[dict],
+    quotes: dict[str, dict],
+    marks: dict[str, float],
+    *,
+    used: dict[str, float] | None = None,
+    bought_today_by_sleeve: dict[str, dict[str, float]] | None = None,
+) -> dict:
+    """Coordinate multi-strategy rebalances via internal netting and pro-rata whole-lot allocation."""
+    lot = RULES["lot_size"]
+    ordered_plans = sorted(sleeve_plans, key=lambda p: p["sleeve"])
+    used_ext = dict(used or {})
+    bought_map = bought_today_by_sleeve or {}
+
+    cash_by_sleeve: dict[str, float] = {}
+    holdings_by_sleeve: dict[str, dict[str, float]] = {}
+    opening_values_by_sleeve: dict[str, dict[str, float]] = {}
+    opening_equity_by_sleeve: dict[str, float] = {}
+    targets_by_sleeve: dict[str, dict[str, float]] = {}
+    orders_by_sleeve: dict[str, list[dict]] = {}
+    internal_notional_by_sleeve: dict[str, float] = {}
+    external_notional_by_sleeve: dict[str, float] = {}
+    grouped_orders: dict[str, list[dict]] = {}
+    all_orders: list[dict] = []
+
+    for plan in ordered_plans:
+        sleeve = plan["sleeve"]
+        targets = plan["targets"]
+        if any(not math.isfinite(w) or w < 0 for w in targets.values()):
+            raise ValueError("target weights must be finite and non-negative")
+        holdings = plan["holdings"].copy()
+        opening_values = {s: q * marks[s] for s, q in holdings.items()}
+        equity = plan["cash"] + sum(opening_values.values())
+        cash_by_sleeve[sleeve] = plan["cash"]
+        holdings_by_sleeve[sleeve] = holdings
+        opening_values_by_sleeve[sleeve] = opening_values
+        opening_equity_by_sleeve[sleeve] = equity
+        targets_by_sleeve[sleeve] = targets
+        orders_by_sleeve[sleeve] = []
+        internal_notional_by_sleeve[sleeve] = 0.0
+        external_notional_by_sleeve[sleeve] = 0.0
+
+        desired = _desired_orders(targets, quotes, holdings, marks, {}, equity)
+        blocked = plan.get("blocked")
+        if blocked is not None:
+            bought_today = bought_map.get(sleeve, {})
+            for symbol, side, requested in desired:
+                sellable = max(0, holdings.get(symbol, 0) - bought_today.get(symbol, 0))
+                item = quote_order(
+                    symbol,
+                    side,
+                    requested or 0.0,
+                    quotes.get(symbol, {}),
+                    plan["cash"],
+                    sellable,
+                    used=used_ext.get(symbol, 0),
+                    blocked=blocked,
+                )
+                order = {
+                    **item,
+                    "quantity": requested,
+                    "target_weight": targets.get(symbol, 0),
+                    "target_value": equity * targets.get(symbol, 0),
+                    "internal_fill_quantity": 0,
+                    "external_fill_quantity": 0,
+                    "sleeve": sleeve,
+                    "signal_id": plan["signal_id"],
+                    "allocation_method": "netting_pro_rata",
+                }
+                orders_by_sleeve[sleeve].append(order)
+                all_orders.append(order)
+            continue
+
+        for symbol, side, requested in desired:
+            grouped_orders.setdefault(symbol, []).append(
+                {
+                    "sleeve": sleeve,
+                    "signal_id": plan["signal_id"],
+                    "side": side,
+                    "requested": requested or 0.0,
+                    "target_weight": targets.get(symbol, 0),
+                    "target_value": equity * targets.get(symbol, 0),
+                }
+            )
+
+    net_orders: list[dict] = []
+    sorted_symbols = sorted(
+        grouped_orders.keys(),
+        key=lambda sym: (_symbol_sort_tier(grouped_orders[sym]), sym),
+    )
+
+    for symbol in sorted_symbols:
+        entries = grouped_orders[symbol]
+        quote = quotes.get(symbol, {})
+        price = quote.get("price")
+        volume = quote.get("volume")
+        gross_buy_req = sum(e["requested"] for e in entries if e["side"] == "buy")
+        gross_sell_req = sum(e["requested"] for e in entries if e["side"] == "sell")
+
+        if not _MAINBOARD_SYMBOL.fullmatch(symbol) or not _positive(price):
+            gate = (
+                "unsupported_asset" if not _MAINBOARD_SYMBOL.fullmatch(symbol) else "missing_price"
+            )
+            net_missed: dict[str, float] = {}
+            for entry in entries:
+                sleeve = entry["sleeve"]
+                sellable = max(
+                    0,
+                    holdings_by_sleeve[sleeve].get(symbol, 0)
+                    - bought_map.get(sleeve, {}).get(symbol, 0),
+                )
+                item = quote_order(
+                    symbol,
+                    entry["side"],
+                    entry["requested"],
+                    quote,
+                    cash_by_sleeve[sleeve],
+                    sellable,
+                    used=used_ext.get(symbol, 0),
+                )
+                order = {
+                    **item,
+                    "quantity": entry["requested"],
+                    "target_weight": entry["target_weight"],
+                    "target_value": entry["target_value"],
+                    "internal_fill_quantity": 0,
+                    "external_fill_quantity": 0,
+                    "sleeve": sleeve,
+                    "signal_id": entry["signal_id"],
+                    "allocation_method": "netting_pro_rata",
+                }
+                for reason_k, qty_v in order["unfilled_quantity_by_reason"].items():
+                    net_missed[reason_k] = net_missed.get(reason_k, 0.0) + qty_v
+                orders_by_sleeve[sleeve].append(order)
+                all_orders.append(order)
+            net_orders.append(
+                {
+                    "symbol": symbol,
+                    "price": price,
+                    "gross_buy_requested": gross_buy_req,
+                    "gross_sell_requested": gross_sell_req,
+                    "internal_crossed_quantity": 0,
+                    "external_side": None,
+                    "external_requested_quantity": 0,
+                    "external_fill_quantity": 0,
+                    "external_total_cost": 0.0,
+                    "external_reason": gate,
+                    "unfilled_quantity_by_reason": net_missed,
+                }
+            )
+            continue
+
+        assert price is not None
+        buyers = [e for e in entries if e["side"] == "buy"]
+        sellers = [e for e in entries if e["side"] == "sell"]
+
+        req_lots_by_sleeve = {e["sleeve"]: whole_lots(e["requested"]) for e in entries}
+        sell_feasible: dict[str, int] = {}
+        sell_short_pos: dict[str, int] = {}
+        for entry in sellers:
+            sleeve = entry["sleeve"]
+            sellable = max(
+                0,
+                holdings_by_sleeve[sleeve].get(symbol, 0)
+                - bought_map.get(sleeve, {}).get(symbol, 0),
+            )
+            feasible = min(req_lots_by_sleeve[sleeve], whole_lots(sellable))
+            sell_feasible[sleeve] = feasible
+            sell_short_pos[sleeve] = req_lots_by_sleeve[sleeve] - feasible
+
+        buy_int_max: dict[str, int] = {}
+        for entry in buyers:
+            sleeve = entry["sleeve"]
+            affordable = int((cash_by_sleeve[sleeve] + 1e-9) // (lot * price))
+            buy_int_max[sleeve] = min(req_lots_by_sleeve[sleeve], max(0, affordable))
+
+        # 1. Internal netting (zero external cost, zero daily volume consumed).
+        int_sell: dict[str, int] = {e["sleeve"]: 0 for e in sellers}
+        int_buy: dict[str, int] = {e["sleeve"]: 0 for e in buyers}
+        cross_lots = 0
+        can_cross = not quote.get("buy_block") and not quote.get("sell_block")
+        if can_cross and buyers and sellers:
+            cross_lots = min(sum(sell_feasible.values()), sum(buy_int_max.values()))
+            if cross_lots > 0:
+                int_sell = _allocate_lots_pro_rata(
+                    cross_lots, [(e["sleeve"], sell_feasible[e["sleeve"]]) for e in sellers]
+                )
+                int_buy = _allocate_lots_pro_rata(
+                    cross_lots, [(e["sleeve"], buy_int_max[e["sleeve"]]) for e in buyers]
+                )
+                for sleeve, lots in int_sell.items():
+                    if lots:
+                        qty = lots * lot
+                        cash_by_sleeve[sleeve] += qty * price
+                        holdings_by_sleeve[sleeve][symbol] = (
+                            holdings_by_sleeve[sleeve].get(symbol, 0) - qty
+                        )
+                        internal_notional_by_sleeve[sleeve] += qty * price
+                for sleeve, lots in int_buy.items():
+                    if lots:
+                        qty = lots * lot
+                        cash_by_sleeve[sleeve] -= qty * price
+                        holdings_by_sleeve[sleeve][symbol] = (
+                            holdings_by_sleeve[sleeve].get(symbol, 0) + qty
+                        )
+                        internal_notional_by_sleeve[sleeve] += qty * price
+
+        # 2. Net external execution at the account level.
+        rem_sell = {e["sleeve"]: sell_feasible[e["sleeve"]] - int_sell[e["sleeve"]] for e in sellers}
+        rem_buy = {e["sleeve"]: req_lots_by_sleeve[e["sleeve"]] - int_buy[e["sleeve"]] for e in buyers}
+
+        ext_sell: dict[str, int] = {e["sleeve"]: 0 for e in sellers}
+        ext_buy: dict[str, int] = {e["sleeve"]: 0 for e in buyers}
+        ext_costs_by_sleeve: dict[str, tuple[float, float, float, float]] = {}
+        cash_short_by_sleeve: dict[str, int] = {e["sleeve"]: 0 for e in buyers}
+        cap_short_by_sleeve: dict[str, int] = {e["sleeve"]: 0 for e in entries}
+        gate_by_sleeve: dict[str, str | None] = {e["sleeve"]: None for e in entries}
+
+        external_side: str | None = None
+        external_req_qty = 0
+        external_fill_qty = 0
+        external_total_cost = 0.0
+        external_reason: str | None = None
+
+        total_rem_sell = sum(rem_sell.values())
+        total_rem_buy = sum(rem_buy.values())
+
+        if total_rem_sell > 0:
+            external_side = "sell"
+            external_req_qty = total_rem_sell * lot
+            gate_reason = quote.get("sell_block")
+            if gate_reason:
+                external_reason = gate_reason
+                for entry in sellers:
+                    if rem_sell[entry["sleeve"]] > 0:
+                        gate_by_sleeve[entry["sleeve"]] = gate_reason
+            else:
+                ext_quote = quote_order(
+                    symbol,
+                    "sell",
+                    external_req_qty,
+                    quote,
+                    sum(cash_by_sleeve[s] for s, lots in rem_sell.items() if lots > 0),
+                    external_req_qty,
+                    used=used_ext.get(symbol, 0),
+                )
+                cap_lots = int(ext_quote["fill_quantity"]) // lot
+                max_lots = dict(rem_sell)
+                while True:
+                    eligible_lots = sum(max_lots.values())
+                    target_lots = min(cap_lots, eligible_lots)
+                    if target_lots <= 0:
+                        ext_sell = {s: 0 for s in rem_sell}
+                        ext_costs_by_sleeve = {}
+                        break
+                    ext_sell = _allocate_lots_pro_rata(
+                        target_lots, [(s, lots) for s, lots in max_lots.items() if lots > 0]
+                    )
+                    actual_lots = sum(ext_sell.values())
+                    total_costs = _order_costs("sell", actual_lots, price, volume)
+                    ext_costs_by_sleeve = _split_costs_pro_rata(total_costs, ext_sell)
+                    violated = [
+                        s
+                        for s, lots in ext_sell.items()
+                        if lots > 0
+                        and cash_by_sleeve[s] + lots * lot * price + 1e-9
+                        < sum(ext_costs_by_sleeve[s])
+                    ]
+                    if not violated:
+                        break
+                    for s in violated:
+                        cash_short_by_sleeve[s] = max_lots[s]
+                        max_lots[s] = 0
+                external_fill_qty = sum(ext_sell.values()) * lot
+                if external_fill_qty > 0:
+                    external_total_cost = sum(sum(c) for c in ext_costs_by_sleeve.values())
+                    used_ext[symbol] = used_ext.get(symbol, 0) + external_fill_qty
+                    for s, lots in ext_sell.items():
+                        if lots:
+                            qty = lots * lot
+                            cash_by_sleeve[s] += qty * price - sum(ext_costs_by_sleeve[s])
+                            holdings_by_sleeve[s][symbol] = holdings_by_sleeve[s].get(symbol, 0) - qty
+                            external_notional_by_sleeve[s] += qty * price
+                if cap_lots < total_rem_sell:
+                    external_reason = ext_quote["reason"] or "capacity"
+                    for s in rem_sell:
+                        if max_lots[s] > 0:
+                            cap_short_by_sleeve[s] = max(0, max_lots[s] - ext_sell.get(s, 0))
+                elif any(cash_short_by_sleeve.values()):
+                    external_reason = "insufficient_cash"
+
+        elif total_rem_buy > 0:
+            external_side = "buy"
+            external_req_qty = total_rem_buy * lot
+            gate_reason = quote.get("buy_block")
+            if gate_reason:
+                external_reason = gate_reason
+                for entry in buyers:
+                    if rem_buy[entry["sleeve"]] > 0:
+                        gate_by_sleeve[entry["sleeve"]] = gate_reason
+            else:
+                # Account-level participation cap only (pass large cash to isolate volume cap).
+                cap_quote = quote_order(
+                    symbol,
+                    "buy",
+                    external_req_qty,
+                    quote,
+                    float("inf"),
+                    0,
+                    used=used_ext.get(symbol, 0),
+                )
+                cap_lots = int(cap_quote["fill_quantity"]) // lot
+                max_lots = {
+                    s: min(lots, max(0, int((cash_by_sleeve[s] + 1e-9) // (lot * price))))
+                    for s, lots in rem_buy.items()
+                }
+                for s in rem_buy:
+                    cash_short_by_sleeve[s] = rem_buy[s] - max_lots[s]
+                while True:
+                    eligible_lots = sum(max_lots.values())
+                    target_lots = min(cap_lots, eligible_lots)
+                    if target_lots <= 0:
+                        ext_buy = {s: 0 for s in rem_buy}
+                        ext_costs_by_sleeve = {}
+                        break
+                    ext_buy = _allocate_lots_pro_rata(
+                        target_lots, [(s, lots) for s, lots in max_lots.items() if lots > 0]
+                    )
+                    actual_lots = sum(ext_buy.values())
+                    total_costs = _order_costs("buy", actual_lots, price, volume)
+                    ext_costs_by_sleeve = _split_costs_pro_rata(total_costs, ext_buy)
+                    violated = [
+                        s
+                        for s, lots in ext_buy.items()
+                        if lots > 0
+                        and lots * lot * price + sum(ext_costs_by_sleeve[s])
+                        > cash_by_sleeve[s] + 1e-9
+                    ]
+                    if not violated:
+                        break
+                    for s in violated:
+                        next_cap = max(0, ext_buy[s] - 1)
+                        cash_short_by_sleeve[s] += max_lots[s] - next_cap
+                        max_lots[s] = next_cap
+                external_fill_qty = sum(ext_buy.values()) * lot
+                if external_fill_qty > 0:
+                    external_total_cost = sum(sum(c) for c in ext_costs_by_sleeve.values())
+                    used_ext[symbol] = used_ext.get(symbol, 0) + external_fill_qty
+                    for s, lots in ext_buy.items():
+                        if lots:
+                            qty = lots * lot
+                            cash_by_sleeve[s] -= qty * price + sum(ext_costs_by_sleeve[s])
+                            holdings_by_sleeve[s][symbol] = holdings_by_sleeve[s].get(symbol, 0) + qty
+                            external_notional_by_sleeve[s] += qty * price
+                if cap_lots < total_rem_buy and sum(max_lots.values()) > cap_lots:
+                    external_reason = cap_quote["reason"] or "capacity"
+                    for s in rem_buy:
+                        if max_lots[s] > 0:
+                            cap_short_by_sleeve[s] = max(0, max_lots[s] - ext_buy.get(s, 0))
+                elif any(cash_short_by_sleeve.values()):
+                    external_reason = "insufficient_cash"
+
+        # 3. Record per-sleeve orders and aggregate net-order summary.
+        net_missed = {}
+        for entry in entries:
+            sleeve = entry["sleeve"]
+            side = entry["side"]
+            requested = entry["requested"]
+            req_lots = req_lots_by_sleeve[sleeve]
+            int_l = int_sell[sleeve] if side == "sell" else int_buy[sleeve]
+            ext_l = ext_sell.get(sleeve, 0) if side == "sell" else ext_buy.get(sleeve, 0)
+            costs = ext_costs_by_sleeve.get(sleeve, (0.0, 0.0, 0.0, 0.0)) if ext_l else (0.0, 0.0, 0.0, 0.0)
+            gate_r = gate_by_sleeve[sleeve]
+            missed: dict[str, float] = {}
+            fallback: str | None = None
+
+            if gate_r and int_l == 0 and ext_l == 0:
+                missed[gate_r] = requested
+            else:
+                whole_rem = max(0.0, requested - req_lots * lot)
+                if whole_rem > 1e-7:
+                    missed["whole_lot"] = whole_rem
+                if side == "sell" and sell_short_pos.get(sleeve, 0) > 0:
+                    missed["insufficient_position"] = sell_short_pos[sleeve] * lot
+                if cap_short_by_sleeve.get(sleeve, 0) > 0:
+                    missed["capacity"] = cap_short_by_sleeve[sleeve] * lot
+                if side == "buy" and cash_short_by_sleeve.get(sleeve, 0) > 0:
+                    missed["insufficient_cash"] = cash_short_by_sleeve[sleeve] * lot
+                if gate_r:
+                    rem_after = max(0, req_lots - int_l - ext_l) * lot
+                    if rem_after > 0:
+                        missed[gate_r] = missed.get(gate_r, 0.0) + rem_after
+                if missed.get("capacity"):
+                    fallback = "capacity"
+                elif missed.get("insufficient_cash"):
+                    fallback = "insufficient_cash"
+                elif missed.get("insufficient_position"):
+                    fallback = "insufficient_position"
+                elif gate_r and missed.get(gate_r):
+                    fallback = gate_r
+
+            order = _build_coordinated_order(
+                symbol,
+                side,
+                requested,
+                price,
+                int_l,
+                ext_l,
+                costs,
+                sleeve=sleeve,
+                signal_id=entry["signal_id"],
+                target_weight=entry["target_weight"],
+                target_value=entry["target_value"],
+                gate_reason=(gate_r if (gate_r and int_l == 0 and ext_l == 0) else None),
+                missed=missed,
+                fallback_reason=fallback,
+            )
+            for reason_k, qty_v in order["unfilled_quantity_by_reason"].items():
+                net_missed[reason_k] = net_missed.get(reason_k, 0.0) + qty_v
+            orders_by_sleeve[sleeve].append(order)
+            all_orders.append(order)
+
+        net_orders.append(
+            {
+                "symbol": symbol,
+                "price": price,
+                "gross_buy_requested": gross_buy_req,
+                "gross_sell_requested": gross_sell_req,
+                "internal_crossed_quantity": cross_lots * lot,
+                "external_side": external_side,
+                "external_requested_quantity": external_req_qty,
+                "external_fill_quantity": external_fill_qty,
+                "external_total_cost": external_total_cost,
+                "external_reason": external_reason,
+                "unfilled_quantity_by_reason": net_missed,
+            }
+        )
+
+    # 4. Build per-sleeve and portfolio summaries.
+    strategies: dict[str, dict] = {}
+    portfolio_shortfall: dict[str, float] = {}
+    for plan in ordered_plans:
+        sleeve = plan["sleeve"]
+        equity = opening_equity_by_sleeve[sleeve]
+        closing_cash = cash_by_sleeve[sleeve]
+        closing_holdings = holdings_by_sleeve[sleeve]
+        opening_vals = opening_values_by_sleeve[sleeve]
+        targets = targets_by_sleeve[sleeve]
+        s_orders = orders_by_sleeve[sleeve]
+        values = {s: q * marks[s] for s, q in closing_holdings.items() if abs(q) > 1e-9}
+        closing_equity = closing_cash + sum(values.values())
+        weights = {s: v / closing_equity for s, v in values.items()} if closing_equity else {}
+        shortfall: dict[str, float] = {}
+        for order in s_orders:
+            if not order["price"]:
+                held_val = opening_vals.get(order["symbol"], 0)
+                reason_k = order["reason"] or "missing_price"
+                shortfall[reason_k] = shortfall.get(reason_k, 0.0) + abs(
+                    order["target_value"] - held_val
+                )
+            for reason_k, qty_v in order["unfilled_quantity_by_reason"].items():
+                shortfall[reason_k] = shortfall.get(reason_k, 0.0) + qty_v * (order["price"] or 0)
+        for reason_k, amt_v in shortfall.items():
+            portfolio_shortfall[reason_k] = portfolio_shortfall.get(reason_k, 0.0) + amt_v
+        strategies[sleeve] = {
+            "signal_id": plan["signal_id"],
+            "opening_equity": equity,
+            "projected_cash": closing_cash,
+            "closing_equity": closing_equity,
+            "idle_cash_weight": closing_cash / closing_equity if closing_equity else 0.0,
+            "target_weights": targets,
+            "projected_weights": weights,
+            "weight_difference": {
+                s: weights.get(s, 0.0) - targets.get(s, 0.0)
+                for s in sorted(set(opening_vals) | set(targets))
+            },
+            "total_cost": sum(o["total_cost"] for o in s_orders),
+            "internal_crossed_notional": internal_notional_by_sleeve[sleeve],
+            "external_notional": external_notional_by_sleeve[sleeve],
+            "unfilled_notional_by_reason": shortfall,
+            "orders": s_orders,
+        }
+
+    total_opening = sum(opening_equity_by_sleeve.values())
+    total_closing_cash = sum(cash_by_sleeve.values())
+    total_closing_equity = sum(s["closing_equity"] for s in strategies.values())
+    return {
+        "allocation_method": "netting_pro_rata",
+        "orders": all_orders,
+        "net_orders": net_orders,
+        "strategies": strategies,
+        "opening_equity": total_opening,
+        "projected_cash": total_closing_cash,
+        "closing_equity": total_closing_equity,
+        "idle_cash_weight": total_closing_cash / total_closing_equity if total_closing_equity else 0.0,
+        "total_cost": sum(o["total_cost"] for o in all_orders),
+        "internal_crossed_notional": sum(internal_notional_by_sleeve.values()) / 2.0,
+        "unfilled_notional_by_reason": portfolio_shortfall,
+    }

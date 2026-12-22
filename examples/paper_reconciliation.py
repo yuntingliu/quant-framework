@@ -43,46 +43,55 @@ def demo(root):
         directory.mkdir(parents=True, exist_ok=True)
         pd.DataFrame([{**row, **fields}]).to_parquet(directory / "session.parquet", index=False)
     project = "classroom"
-    strategy_ids = ("value", "trend")
+    strategy_specs = (("value", 80000, 0.10), ("trend", 120000, 0.05))
     signals = []
     with closing(ResultStore()) as store:
         configure_account(
             store,
             "class",
             200000,
-            {sleeve_id(project, key): budget for key, budget in zip(strategy_ids, (80000, 120000))},
+            {sleeve_id(project, key): budget for key, budget, _ in strategy_specs},
         )
         store.ensure_backtest_subject(project, project)
-        for key in strategy_ids:
+        for key, _, target in strategy_specs:
             # Two explicit teaching fixtures. Production signals pin the SDK package via POST /api/paper/signals.
-            source = json.dumps({"strategy": key, "target_weights": {symbol: 0.1}}, sort_keys=True)
+            source = json.dumps({"strategy": key, "target_weights": {symbol: target}}, sort_keys=True)
             signals.append(
                 store.save_signal(
                     project,
                     "2025-01-02",
-                    {symbol: 0.1},
+                    {symbol: target},
                     profile="runtime",
                     strategy_key=key,
                     revision=1,
                     source_sha256=hashlib.sha256(source.encode()).hexdigest(),
                 )
             )
-    reports = []
-    for signal in signals:
-        args = dict(
-            account_id="class",
-            profile="runtime",
-            signal_id=signal,
-            capital_levels=[900, 10000, 1000000],
-        )
-        preview = run_paper(**args)
-        receipt = run_paper(**args, execute=True, confirm=True, preview_id=preview["preview_id"])
-        assert receipt == run_paper(
-            **args, execute=True, confirm=True, preview_id=preview["preview_id"]
-        )
-        reports.append(receipt)
-    assert reports[-1]["reconciliation"]["balanced"]
-    print(json.dumps(reports, indent=2, ensure_ascii=False, allow_nan=False))
+    args = dict(
+        account_id="class",
+        profile="runtime",
+        capital_levels=[900, 10000, 1000000],
+    )
+    preview = run_paper(**args, signal_ids=signals)
+    receipt = run_paper(
+        **args,
+        signal_ids=signals,
+        execute=True,
+        confirm=True,
+        preview_id=preview["preview_id"],
+    )
+    assert receipt == run_paper(
+        **args,
+        signal_ids=list(reversed(signals)),
+        execute=True,
+        confirm=True,
+        preview_id=preview["preview_id"],
+    )
+    assert receipt["reconciliation"]["balanced"]
+    fills_by_sleeve = {o["sleeve"]: o["fill_quantity"] for o in receipt["orders"]}
+    assert fills_by_sleeve[sleeve_id(project, "value")] == 600
+    assert fills_by_sleeve[sleeve_id(project, "trend")] == 400
+    print(json.dumps(receipt, indent=2, ensure_ascii=False, allow_nan=False))
 
 
 if __name__ == "__main__":
