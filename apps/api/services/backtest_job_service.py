@@ -6,7 +6,7 @@ import inspect
 import logging
 import re
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
 from threading import Event, Lock
@@ -18,11 +18,13 @@ import pandas as pd
 from alphalab.dataio import DataLoadError, MissingDataError
 from alphalab.dataio.runtime import RuntimeStore
 from alphalab.store import ResultStore
+from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from apps.api.services import strategy_service, validation_service
 from apps.api.services.result_service import (
     build_backtest_summary,
     get_backtest_summary,
+    read_backtest,
 )
 
 BacktestRunner = Callable[..., dict]
@@ -250,17 +252,21 @@ class BacktestJobManager:
         finally:
             lock_context.__exit__(None, None, None)
 
+    def _reconcile_rejected_trial(self, store: ResultStore, job_id: str, request: dict) -> None:
+        job = store.get_backtest_job(job_id)
+        if job is None or job["status"] not in {"queued", "running"}:
+            return
+        # The exclusive job lock is held. A running row here has no live worker.
+        record = read_backtest(store, job_id) if job["status"] == "running" else None
+        summary = build_backtest_summary(record) if record is not None else None
+        with closing(StrategyRepository(store.path)) as repository:
+            repository.advance_experiment(request["batch_id"], orphaned_job_id=job_id, recovered_result=summary)
+
     def _run_owned(self, job_id: str, request: dict) -> None:
         with self._store() as store:
-            current = store.get_backtest_job(job_id)
-        if current is None or current["status"] in {"succeeded", "failed", "interrupted"}:
-            return
-        with self._store() as store:
-            store.update_backtest_job(
-                job_id,
-                status="running",
-                message="Running complete strategy backtest",
-            )
+            if not store.claim_backtest_job(job_id):
+                self._reconcile_rejected_trial(store, job_id, request)
+                return
         try:
             arguments = (
                 request["project_id"],
