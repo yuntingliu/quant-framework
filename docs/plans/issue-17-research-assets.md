@@ -3,9 +3,15 @@
 Status: proposed implementation plan, not a description of shipped features.
 
 Related issue: [#17](https://github.com/yuntingliu/quant-framework/issues/17).
-Individual contributor: **gry1024**. One contributor owns design, implementation,
-tests, documentation, and review follow-up. The Steps below define deliverables
-and completion conditions, not a calendar or a team allocation.
+
+**Issue #17 team**
+
+- [gry1024](https://github.com/gry1024)
+- [Jiangyu Zhang (zhonglidif)](https://github.com/zhonglidif)
+
+We coordinate implementation, testing, documentation, and review for Issue #17.
+Each contributor records their work in the contribution log with links to the
+relevant commits, pull requests, and reviews.
 
 ## Objective and financial value
 
