@@ -1,0 +1,84 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AlphaLab 17 · A 股策略稳健性检验</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f5;color:#182f38;font:15px/1.7 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main,header>div{width:min(1120px,94%);margin:auto}header{background:#113443;color:white;padding:34px 0}small,header p{color:#b4d7d4}h1{font-size:clamp(24px,4vw,39px);margin:10px 0;letter-spacing:.02em}h2{font-size:21px;margin:3px 0 12px}h3{font-size:16px}p{margin:8px 0 14px}section{margin:20px 0;background:white;border:1px solid #dbe4e6;border-radius:13px;padding:24px;break-inside:avoid}.bar,.cards{display:flex;gap:14px;flex-wrap:wrap;align-items:center}.cards>div{flex:1;min-width:180px;padding:14px;border-radius:8px;background:#edf6f4}b.big{font-size:28px;display:block;color:#00695f}select,button{border:1px solid #bbcece;color:#123d4a;border-radius:6px;background:white;font:inherit;padding:5px 9px}button{cursor:pointer}button:hover{background:#e2f6f3}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px;white-space:nowrap}td,th{text-align:right;padding:9px 10px;border-bottom:1px solid #e4ebeb}th{background:#f2f6f7;color:#4c626d}th:first-child,td:first-child{text-align:left}tr.active{background:#e7f5f1;font-weight:bold}.note,footer{font-size:13px;color:#536d77}strong{color:#086a61}.flag{border-left:4px solid #cf913e;padding:9px 14px;background:#fffaef}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:26px}.key{color:#096c61;font-size:13px;font-weight:bold;letter-spacing:.12em}svg{width:100%;display:block}code{overflow-wrap:anywhere}footer{padding:12px 0 36px}#heat td{font-weight:bold;border:2px solid white}#heat th{background:none}.legend{margin:12px 0 0;text-align:center;font-size:13px}#plot{min-width:560px} @media(max-width:600px){section{padding:14px}.cards>div{min-width:132px}.big{font-size:22px!important}}@media print{body{background:white;font-size:12px}section{padding:12px;margin:10px auto}header{padding:12px 0}button{display:none}*{print-color-adjust:exact}table{font-size:11px}}
+</style>
+<header><div><small>ALPHALAB　 /　 ISSUE 17　 ·　研究版本与回测证据</small>
+<h1>更换参数后，动量策略还占优吗？</h1><p>300 只 A 股真实历史行情　·　评估期 2024.01.02 — 2026.07.10　·　609 个交易日</p></div></header>
+<main>
+<section><div class="key">01　主要结论</div><h2 id="headline"></h2><div class="cards" id="cards"></div><p id="summary"></p>
+<p class="flag">本实验使用课程仓库的 QMT 历史复权行情，成交由 AlphaLab 模拟。历史停牌和涨跌停信息不完整，未另计印花税。结果用于评估研究流程，不代表实际可交易收益。</p></section>
+<section><div class="bar"><h2>02　基准成本下的表现</h2><label>调仓频率 <select id="freq"><option value="monthly">月末</option><option value="weekly">周末</option></select></label><label>曲线 <select id="view"><option>累计净值</option><option>动态回撤</option></select></label></div>
+<p class="note">下方第 02 至 05 节随调仓频率切换。收盘后计算信号，下一交易日开盘尝试成交。单边佣金 2.5 bp，滑点 2 bp。净值从 1 开始。</p>
+<div class="scroll"><div id="plot"></div></div><div class="legend" id="legend"></div><div class="scroll" id="perf"></div><p id="rank"></p><p class="flag" id="flags"></p>
+<h3>分年度复核</h3><div id="year" class="scroll"></div><p class="note">按原净值路径分年复合，跨年保留持仓。2026 年仅至 7 月 10 日。超额为两条累计收益率之差。</p></section>
+<section><div class="key">03　成本敏感性</div><h2>提高交易费用后，哪些策略受到的影响更大？</h2>
+<div class="grid"><div><div class="bar"><select aria-label="热力图策略" id="rule"><option value="momentum">20 日动量</option><option value="reversal">20 日反转</option><option value="lowvol">60 日低波</option><option value="equal">同池等权</option></select><span>评估期累计收益</span></div>
+<div id="heat" class="scroll"></div><p class="note">行是佣金，列是滑点，单位均为 bp。颜色越深，在本表内收益越高。1 bp = 0.01%。</p></div>
+<div><div id="drag" class="scroll"></div><p id="costtext"></p></div></div>
+<p class="note">每组参数均重新运行成交引擎。引擎按交易权重绝对变化计费，固定费率为佣金与滑点之和。合计费率相同的格子并非独立证据。高成本情景取佣金和滑点各 10 bp。</p></section>
+<section><div class="key">04　窗口敏感性</div><h2>10 至 120 个交易日的动量窗口</h2><div id="windows" class="scroll"></div><p id="windowtext"></p>
+<p class="note">窗口 N 使用 N+1 个收盘价，按末价除以首价减 1 排序。各窗口共用评估期与费用设置。观察到的最高收益仅作事后描述。</p></section>
+<section><div class="key">05　配对检验</div><h2>相对等权组合的优势是否稳定？</h2><div class="bar"><label>重抽样区块 <select id="block"><option>10</option><option selected>20</option><option>40</option></select> 个交易日</label></div>
+<div id="ci" class="scroll"></div><p id="uncertainty"></p><p class="note">同日策略收益减同频等权收益，取日均值乘 252。以连续交易日为区块进行循环有放回抽样，重复 5,000 次，使用 2.5% 和 97.5% 分位点。区间跨零意味着样本不足以确认方向。胜负按自然月复合收益判断，含首尾不完整月份。区间未校正多重比较，且不同于累计收益差。</p></section>
+<section><div class="key">06　版本恢复验证 · 固定月度</div><h2>20 日 → 60 日 → 恢复 20 日</h2><div id="restore" class="scroll"></div><p>使用 AlphaLab 的因子历史恢复接口，在同一份行情上重新运行。恢复前后策略源代码摘要一致，609 个交易日的收益序列逐项相等，最大绝对误差为 0。该结果验证了此案例的可复现性。</p><p id="independent"></p></section>
+<section><div class="key">07　研究设计与边界</div><h2>如何解读这组实验</h2>
+<p id="selection"></p><div class="scroll" id="train"></div>
+<p>价格取自课程包 data/market/bars.parquet。2020 年 7 月 10 日至 2021 年 7 月 10 日按成交额中位数筛选，覆盖率至少 90%，排除 ST、金融股及上市不满一年的股票。静态名单及可用性筛选可能引入幸存者偏差，等权基准限于同一股票池。未使用实时行情或财务数据。</p>
+<p>20 日动量、20 日反转、60 日低波和跳过最近一月的中期动量各等权选取前 20 名，基准覆盖所有合资格股票。目标持仓受成交限制影响。周末指每周最后一个交易日，月末同理。年化收益按复合增长率计算，夏普采用零无风险利率及日收益样本标准差，均按每年 252 个交易日折算。回撤包含初始净值 1。</p>
+<p id="audit"></p><p class="note">行情 SHA-256　<code id="digest"></code></p><button onclick="window.print()">打印当前视图</button></section><footer>AlphaLab · 量化研究课程实验　 /　完整数值见同目录 results.csv、bootstrap.csv、daily.csv 和 calendar.csv。</footer></main>
+<script id="dataset" type="application/json">/*RESULTS*/</script>
+<script>
+const D=JSON.parse(document.getElementById('dataset').textContent), $=id=>document.getElementById(id)
+const names={momentum:'20 日动量',reversal:'20 日反转',lowvol:'60 日低波',equal:'同池等权',strength:'中期动量'},rules=Object.keys(names).slice(0,4),colors=['#03776e','#d07725','#7367a6','#335e8d']
+const pct=v=>(v*100).toFixed(2)+'%',pp=v=>(v>0?'+':'')+(v*100).toFixed(2),rate=v=>(v>0?'+':'')+pct(v)
+function table(id,heads,rows,active=-1){$(id).innerHTML='<table><thead><tr>'+heads.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map((r,i)=>'<tr class="'+(i===active?'active':'')+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+function get(rule,freq='monthly',window=20,fee=2.5,slip=2,stage='holdout'){
+const r=D.rows.find(x=>x.rule===rule&&x.freq===freq&&x.stage===stage&&x.fee===fee&&x.slip===slip&&(rule!=='momentum'||x.window===window));if(!r)throw Error(rule);return r}
+const label=(f,r)=>f+'-'+r+(r==='momentum'?'-20':'')
+const m=get('momentum'),b=get('equal'),w=get(D.winner),weekly=get('momentum','weekly')
+$('headline').textContent='训练期选出 '+names[D.winner]+'，评估期'+(w.total<b.total?'落后':'超过')+'等权 '+Math.abs((w.total-b.total)*100).toFixed(2)+' 个百分点'
+$('cards').innerHTML=[['20 日动量 · 月调仓',m.total],['20 日动量 · 周调仓',weekly.total],['同池等权 · 月调仓',b.total],['月度动量最大回撤',m.drawdown]].map(([a,v])=>'<div>'+a+'<b class="big">'+rate(v)+'</b></div>').join('')
+$('summary').textContent='月度 20 日动量累计收益为 '+pct(m.total)+'，窗口延长至 60 日后为 '+pct(get('momentum','monthly',60).total)+'。同一规则对参数的敏感性说明，单个版本的回测成绩不足以支持稳定获利的结论。'
+const yr=(r,y)=>D.years.find(v=>v.label===label('monthly',r)&&v.year===y).total
+$('summary').textContent+=' 逐年看，2024 年月度动量为 '+rate(yr('momentum',2024))+'，等权为 '+rate(yr('equal',2024))+'。动量的领先集中在 2025 年及 2026 年初至 7 月 10 日。月度动量相对等权的年化平均收益差，按 20 日区块估计的 95% 区间包含零。'
+function plot(freq){
+const dd=$('view').selectedIndex,series=rules.map(r=>{let v=1,p=1;return D.daily[label(freq,r)].map(x=>{v*=1+x;p=Math.max(p,v);return dd?v/p-1:v})})
+const lo=Math.min(...series.flat()),hi=Math.max(...series.flat()),X=i=>68+920*i/(D.dates.length-1),Y=v=>18+224*(hi-v)/(hi-lo||1)
+let svg='<svg viewBox="0 0 1020 281" role="img" aria-label="四项策略比较" font-size="13" fill="#526778">'
+for(let j=0;j<=4;j++){const v=lo+(hi-lo)*j/4;svg+='<path stroke="#dbe5e6" d="M68 '+Y(v)+' H988"/><text x="60" y="'+(Y(v)+4)+'" text-anchor="end">'+(dd?(100*v).toFixed(1)+'%':v.toFixed(2))+'</text>'}
+for(let j=0;j<=5;j++){let i=Math.round(j*(D.dates.length-1)/5);svg+='<text x="'+X(i)+'" y="268" text-anchor="middle">'+D.dates[i].slice(0,7)+'</text>'}
+series.forEach((s,k)=>{svg+='<polyline fill="none" stroke="'+colors[k]+'" stroke-width="2.1" points="'+s.map((v,i)=>X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ')+'"/>'})
+$('plot').innerHTML=svg+'</svg>';$('legend').innerHTML=rules.map((r,i)=>'<b style="color:'+colors[i]+'">━━ '+names[r]+'</b>').join('　')
+}
+function render(){
+const f=$('freq').value,base=rules.map(r=>get(r,f)),eq=base[3].total,high=r=>get(r,f,20,10,10),free=r=>get(r,f,20,0,0)
+plot(f)
+const subset=D.rows.filter(x=>x.freq===f), count=key=>subset.filter(x=>x.warnings.includes(key)).length
+$('flags').textContent='在该频率的 '+subset.length+' 组训练与评估记录中，'+count('PERSISTENT_EXIT_FAILURE')+' 组触发持续减仓未达目标警告，'+count('LOW_EXECUTION_FIDELITY')+' 组触发实际持仓偏离目标警告。两项可能重叠。'+(f==='weekly'?'基准成本下的周度等权也出现减仓警告，周度结果需谨慎解读。':'')
+table('perf',['策略','累计收益','年化收益','波动率','夏普','最大回撤','超额 / 百分点'],base.map(v=>[names[v.rule],pct(v.total),pct(v.annual),pct(v.vol),v.sharpe.toFixed(2),pct(v.drawdown),pp(v.total-eq)]))
+$('rank').textContent='按累计收益排序：'+[...base].sort((a,b)=>b.total-a.total).map(v=>names[v.rule]).join(' ＞ ')
+table('year',['策略','2024','2025','2026 年至 7 月 10 日'],rules.map(r=>[names[r],...D.years.filter(v=>v.label===label(f,r)).map(v=>pct(v.total))]))
+const rule=$('rule').value,mat=[2.5,0,5,10].sort((a,b)=>a-b).map(c=>[c,...[0,2,5,10].map(s=>get(rule,f,20,c,s).total)])
+const vals=mat.flatMap(a=>a.slice(1)),min=Math.min(...vals),max=Math.max(...vals)
+table('heat',['佣金 / 滑点',0,2,5,10],mat.map(a=>[a[0],...a.slice(1).map(pct)]))
+document.querySelectorAll('#heat td:not(:first-child)').forEach((e,i)=>e.style.background='rgba(20,160,142,'+(.04+.36*(vals[i]-min)/(max-min||1))+')')
+table('drag',['策略','零成本','高成本','变化 / 百分点'],rules.map(r=>[names[r],pct(free(r).total),pct(high(r).total),pp(high(r).total-free(r).total)]))
+const wins=mat.flatMap(a=>[0,2,5,10].map(s=>get(rule,f,20,a[0],s).total>get('equal',f,20,a[0],s).total)).filter(Boolean).length
+$('costtext').textContent=rule==='equal'?'等权是各成本情景的对照基准。':names[rule]+'在 16 组成本设定中有 '+wins+' 组超过同条件等权。'
+const windows=[10,20,40,60,120].map(n=>get('momentum',f,n))
+table('windows',['窗口','训练期夏普','评估期收益','年化波动','最大回撤','超额 / 百分点'],windows.map(v=>[v.window+' 日',get('momentum',f,v.window,2.5,2,'training').sharpe.toFixed(2),pct(v.total),pct(v.vol),pct(v.drawdown),pp(v.total-eq)]),1)
+$('windowtext').textContent='5 个窗口中有 '+windows.filter(v=>v.total>eq).length+' 个超过同频等权。最高与最低累计收益相差 '+((Math.max(...windows.map(v=>v.total))-Math.min(...windows.map(v=>v.total)))*100).toFixed(2)+' 个百分点。'
+const ci=rules.slice(0,3).map(r=>D.ci.find(v=>v.block===Number($('block').value)&&v.label===label(f,r)))
+table('ci',['相对等权','年化平均差','95% 区间下限','上限','月胜 / 负 / 平'],ci.map((v,i)=>[names[rules[i]],pct(v.mean),pct(v.lo),pct(v.hi),[v.wins,v.losses,v.ties].join(' / ')]))
+$('uncertainty').textContent='20 日动量的区间'+(ci[0].lo<=0&&ci[0].hi>=0?'包含零，优势方向尚不确定。':'未包含零，仍需在独立样本上复核。')
+}
+table('restore',['步骤','回测 ID','累计收益','最大回撤'],[m,get('momentum','monthly',60),m].map((v,i)=>[['原始 20 日','改为 60 日','恢复 20 日'][i],D.proof.ids[i],pct(v.total),pct(v.drawdown)]))
+$('selection').textContent='沿用小组原始规则，在 2022.02.07 至 2023.12.29 的训练期按净夏普选出一项月度策略，再观察 2024.01.02 至 2026.07.10 的表现。原项目已看过该评估期，本次属于复核与扩展，未获得新的盲测样本。'
+$('independent').textContent='脱离策略代码，直接从复权收盘价重算排名。三次回测共 90 次调仓的前 20 名、每只 5% 的目标权重、下一交易日开盘和固定费用均核对一致。20 日与 60 日策略每次调仓的平均买卖权重绝对变动之和分别为 '+pct(D.traded[20])+' 和 '+pct(D.traded[60])+'，两者均计入买入与卖出。目标与实际成交权重可能因现金约束不同。'
+const pool=['momentum','reversal','lowvol','strength']
+table('train',['候选策略','训练期收益','训练期夏普','评估期收益'],pool.map(r=>{let x=get(r,'monthly',20,2.5,2,'training');return [names[r],pct(x.total),x.sharpe.toFixed(3),pct(get(r).total)]}),pool.indexOf(D.winner))
+$('audit').textContent='已核验 '+D.rows.length+' 组回测及 版本恢复实验中的 3 次回测。因历史成交状态覆盖不全，引擎标记为研究有效的回测共 '+D.rows.filter(x=>x.research_valid).length+' 组。原始价格样本为 363,060 条日线，股票和日期组合无重复。'
+$('digest').textContent=D.proof.bars_sha256
+document.querySelectorAll('select').forEach(s=>s.onchange=render);render()
+</script></html>
