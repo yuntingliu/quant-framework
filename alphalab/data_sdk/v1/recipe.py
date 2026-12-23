@@ -138,13 +138,14 @@ rq = RQDataAPI()
 class DataRecipeContext:
     """Core-owned output boundary passed to one trusted data recipe."""
 
-    def __init__(self, *, mode: str, root: str | None = None) -> None:
+    def __init__(self, *, mode: str, root: str | None = None, recipe_source: str | None = None,
+                 job_id: str | None = None) -> None:
         if mode not in {"plan", "run"}:
             raise ValueError("data recipe mode must be plan or run")
         self.mode = mode
         self._root = Path(root) if root is not None else RUNTIME_DIR
         self._catalog = DataCatalog(self._root)
-        self._store = RuntimeStore(self._root) if mode == "run" else None
+        self._store = RuntimeStore(self._root, recipe_source=recipe_source, job_id=job_id) if mode == "run" else None
         self._published: list[dict[str, Any]] = []
         self._outputs: list[dict[str, Any]] = []
         self._planned: list[dict[str, Any]] = []

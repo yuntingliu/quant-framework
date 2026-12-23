@@ -415,13 +415,15 @@ def _evaluate_execution_data_fill(
     historical_bars = bars if isinstance(bars, pd.DataFrame) else pd.DataFrame(bars or ())
     if not historical_bars.empty and "date" in historical_bars:
         historical_bars = historical_bars.loc[historical_bars["date"].lt(as_of)].copy()
+    instruments = _event_instruments(payload, symbols)
     context = ExecutionContext(
         event=payload.get("event", Event.SESSION_OPEN.value),
         as_of=as_of,
         sessions=payload.get("sessions") or [as_of],
         symbols=symbols,
         bars=historical_bars,
-        instruments=(payload.get("instruments") if payload.get("instruments") is not None else ()),
+        instruments=instruments if instruments is not None else (),
+        _instrument_slice_selected=payload.get("instrument_history") is not None,
         fundamentals=(
             payload.get("fundamentals") if payload.get("fundamentals") is not None else ()
         ),
@@ -704,6 +706,17 @@ def _evaluate_event(
     )
 
 
+def _event_instruments(payload, symbols):
+    history = payload.get("instrument_history")
+    if history is not None:
+        frame = history.at(pd.Timestamp(payload["as_of"]))
+        return frame.loc[frame["symbol"].isin(symbols)]
+    index = payload.get("_instrument_index")
+    if index is not None:
+        return index.reindex(symbols).dropna(subset=["symbol"]).reset_index(drop=True)
+    return payload.get("instruments")
+
+
 def _build_contexts(
     strategy: LoadedStrategy,
     payload: Mapping[str, Any],
@@ -715,14 +728,7 @@ def _build_contexts(
     available_symbols = tuple(
         str(value).strip().upper() for value in payload.get("available_symbols") or ()
     )
-    instrument_scope = payload.get("instruments")
-    instrument_index = payload.get("_instrument_index")
-    if isinstance(instrument_index, pd.DataFrame):
-        instrument_scope = (
-            instrument_index.reindex(available_symbols)
-            .dropna(subset=["symbol"])
-            .reset_index(drop=True)
-        )
+    instrument_scope = _event_instruments(payload, available_symbols)
     common = {
         "event": payload.get("event", Event.SESSION_CLOSE.value),
         "as_of": payload["as_of"],
@@ -730,6 +736,7 @@ def _build_contexts(
         "symbols": available_symbols,
         "bars": payload.get("bars") if payload.get("bars") is not None else pd.DataFrame(),
         "instruments": instrument_scope if instrument_scope is not None else pd.DataFrame(),
+        "_instrument_slice_selected": payload.get("instrument_history") is not None,
         "fundamentals": (
             payload.get("fundamentals")
             if payload.get("fundamentals") is not None

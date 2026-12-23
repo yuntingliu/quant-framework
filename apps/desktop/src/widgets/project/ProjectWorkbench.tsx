@@ -28,6 +28,7 @@ import { useConfirm } from "@/hooks/useConfirm"
 import { api, type BacktestRecord, type ProviderStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { WorkspaceMode } from "@/layouts/presets"
+import { switchMode } from "@/workspace/modes"
 import { Widget } from "@/widgets/Widget"
 
 function internalId() {
@@ -48,10 +49,6 @@ function formatPercent(value: number | "") {
 
 function formatNumber(value: number | "") {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "—"
-}
-
-function switchMode(mode: WorkspaceMode) {
-  window.dispatchEvent(new CustomEvent("alphalab:switchMode", { detail: mode }))
 }
 
 interface OverviewMetricProps {

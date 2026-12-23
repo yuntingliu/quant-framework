@@ -435,6 +435,24 @@ class ResultStore:
         self._write(work)
         return job_id
 
+    def claim_backtest_job(self, job_id: str) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                """UPDATE backtest_jobs SET status = 'running', started_at = datetime('now'),
+                   message = 'Running complete strategy backtest'
+                   WHERE id = ? AND status IN ('queued', 'running')
+                   AND NOT EXISTS (
+                     SELECT 1 FROM experiment_trials trial
+                     JOIN research_experiments experiment ON experiment.id = trial.experiment_id
+                     JOIN experiment_execution execution ON execution.experiment_id = experiment.id
+                     WHERE trial.job_id = backtest_jobs.id
+                     AND (execution.status != 'running' OR
+                       CAST(strftime('%s', 'now') AS INTEGER) - CAST(strftime('%s', execution.started_at) AS INTEGER)
+                       >= json_extract(experiment.protocol_json, '$.max_runtime_seconds'))
+                   )""", (job_id,),
+            )
+            return cursor.rowcount == 1
+
     def update_backtest_job(
         self,
         job_id: str,
@@ -555,10 +573,23 @@ class ResultStore:
         value["error_details"] = json.loads(raw_error_details) if raw_error_details else {}
         return value
 
-    def list_backtests(self, strategy_id: str | None = None, limit: int = 20) -> pd.DataFrame:
+    def list_backtests(
+        self, strategy_id: str | None = None, limit: int = 20, *,
+        project_id: str | None = None, include_id: str | None = None,
+    ) -> pd.DataFrame:
         columns = """id, strategy_id, code_version, start_date, end_date, run_at,
                      total_return, annual_return, annual_vol, sharpe, max_drawdown,
                      n_periods, tags, notes, strategy_project_id, project_strategy_id, strategy_name, batch_id"""
+        if project_id is not None:
+            # Keep a report's exact result in the history window even after newer runs arrive.
+            return pd.read_sql(
+                f"""SELECT * FROM (SELECT {columns} FROM backtests
+                       WHERE COALESCE(NULLIF(strategy_project_id, ''), strategy_id) = ?
+                         AND (? IS NULL OR strategy_id = ?)
+                       ORDER BY (id = ?) DESC, run_at DESC, id DESC LIMIT ?)
+                    ORDER BY run_at DESC, id DESC""",
+                self._conn, params=(project_id, strategy_id, strategy_id, include_id, limit),
+            )
         if strategy_id:
             return pd.read_sql(
                 f"SELECT {columns} FROM backtests WHERE strategy_id = ? ORDER BY run_at DESC LIMIT ?",

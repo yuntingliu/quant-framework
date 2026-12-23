@@ -1,0 +1,9 @@
+{
+  "name": "@alphalab/node-gyp-tar",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "dependencies": {
+    "tar": "^8.0.5"
+  }
+}

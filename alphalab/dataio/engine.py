@@ -30,6 +30,7 @@ from alphalab.dataio.providers.protocol import (
     ResearchDataProvider,
     to_wide,
 )
+from alphalab.dataio.read_trace import SnapshotReadTrace
 from alphalab.utils.paths import CACHE_DIR, DATA_DIR, RUNTIME_DIR
 
 
@@ -82,6 +83,8 @@ class DataEngine:
         self._default_factor: str | None = None
         self._default_research: str | None = None
         self._cache = cache or DataCache()
+        self.read_trace: SnapshotReadTrace | None = None
+        self.strict_instrument_asof = False
 
     def register_market(
         self, name: str, provider: MarketDataProvider, default: bool = False
@@ -164,6 +167,8 @@ class DataEngine:
         out = provider.get_bars(symbols, start, end, freq=freq, fields=fields)
         if strict and out.empty:
             raise MissingDataError(f"No market bars returned for {symbols} from {source!r}")
+        if self.read_trace is not None:
+            self.read_trace.query("get_bars", out, "date", start=start, end=end)
         if use_cache and not out.empty:
             self._cache.put(key, out)
         return out
@@ -193,6 +198,8 @@ class DataEngine:
         source = source or self._default_market
         if source is None or source not in self._market:
             return []
+        if self.read_trace is not None:
+            self.read_trace.query("get_symbols")
         return self._market[source].get_symbols(universe)
 
     def get_latest_date(self, source: Optional[str] = None) -> str | None:
@@ -201,6 +208,8 @@ class DataEngine:
             return None
         provider = self._market[source]
         if hasattr(provider, "get_latest_date"):
+            if self.read_trace is not None:
+                self.read_trace.query("get_latest_date")
             return provider.get_latest_date()
         return None
 
@@ -212,7 +221,10 @@ class DataEngine:
         source = source or self._default_instrument
         if source is None or source not in self._instrument:
             return pd.DataFrame()
-        return self._instrument[source].get_instruments(asof_date)
+        result = self._instrument[source].get_instruments(asof_date)
+        if self.read_trace is not None:
+            self.read_trace.query("get_instruments", result, "snapshot_date", asof_date=asof_date)
+        return result
 
     def get_instrument_master(self, source: Optional[str] = None) -> pd.DataFrame:
         """Return all persisted instrument snapshots when the provider supports it."""
@@ -222,9 +234,10 @@ class DataEngine:
             return pd.DataFrame()
         provider = self._instrument[source]
         loader = getattr(provider, "get_instrument_master", None)
-        if callable(loader):
-            return loader()
-        return provider.get_instruments(None)
+        result = loader() if callable(loader) else provider.get_instruments(None)
+        if self.read_trace is not None:
+            self.read_trace.query("get_instrument_master", result, "snapshot_date")
+        return result
 
     def get_fundamentals(
         self,
@@ -265,6 +278,8 @@ class DataEngine:
         )
         if strict and out.empty:
             raise MissingDataError(f"No fundamentals returned for {symbols} from {source!r}")
+        if self.read_trace is not None:
+            self.read_trace.query("get_fundamentals", out, "available_date", start_quarter=start_quarter, end_quarter=end_quarter, asof_date=asof_date)
         if use_cache and not out.empty:
             self._cache.put(key, out)
         return out
@@ -299,6 +314,8 @@ class DataEngine:
         out = provider.get_factors(names, start, end, freq=freq, strict=strict)
         if strict and out.empty:
             raise MissingDataError(f"No factor returns returned for {names} from {source!r}")
+        if self.read_trace is not None:
+            self.read_trace.query("get_factors", out, "index", start=start, end=end)
         if use_cache and not out.empty:
             self._cache.put(key, out)
         return out
@@ -309,7 +326,10 @@ class DataEngine:
         source = source or self._default_factor
         if source is None or source not in self._factor:
             return pd.Series(dtype=float, name="rf")
-        return self._factor[source].get_risk_free_rate(start, end, freq)
+        result = self._factor[source].get_risk_free_rate(start, end, freq)
+        if self.read_trace is not None:
+            self.read_trace.query("get_risk_free_rate", result, "index", start=start, end=end)
+        return result
 
     def get_market_state(
         self,
@@ -337,6 +357,8 @@ class DataEngine:
         if use_cache and (cached := self._cache.get(key)) is not None:
             return cached
         out = provider.get_market_state(symbols, start, end, fields=fields)
+        if self.read_trace is not None:
+            self.read_trace.query("get_market_state", out, "date", start=start, end=end)
         if use_cache and not out.empty:
             self._cache.put(key, out)
         return out
@@ -372,6 +394,8 @@ class DataEngine:
         out = provider.get_daily_factors(symbols, fields, start, end)
         if strict and out.empty:
             raise MissingDataError(f"No daily factors returned for {fields}")
+        if self.read_trace is not None:
+            self.read_trace.query("get_daily_factors", out, "date", start=start, end=end)
         if use_cache and not out.empty:
             self._cache.put(key, out)
         return out
@@ -405,6 +429,8 @@ class DataEngine:
         out = provider.get_index_components(index_symbols, start, end)
         if strict and out.empty:
             raise MissingDataError(f"No index components returned for {index_symbols}")
+        if self.read_trace is not None:
+            self.read_trace.query("get_index_components", out, "date", start=start, end=end)
         if use_cache and not out.empty:
             self._cache.put(key, out)
         return out
@@ -487,34 +513,39 @@ def create_rq_engine_from_env(
     return engine
 
 
-def create_runtime_engine(runtime_dir: str | Path | None = None) -> DataEngine:
+def create_runtime_engine(
+    runtime_dir: str | Path | None = None, *, strict_instrument_asof: bool = False,
+    read_trace: SnapshotReadTrace | None = None,
+) -> DataEngine:
     """Create an engine over ignored, partitioned runtime data."""
 
     root = Path(runtime_dir) if runtime_dir is not None else RUNTIME_DIR
     engine = DataEngine(cache=DataCache(root / "cache" / "engine"))
+    engine.read_trace = read_trace
+    engine.strict_instrument_asof = strict_instrument_asof
     engine.register_market(
         "runtime",
-        PartitionedParquetMarketDataProvider(root),
+        PartitionedParquetMarketDataProvider(root, read_trace=read_trace),
         default=True,
     )
     engine.register_instrument(
         "runtime",
-        PartitionedParquetInstrumentProvider(root),
+        PartitionedParquetInstrumentProvider(root, strict_instrument_asof=strict_instrument_asof, read_trace=read_trace),
         default=True,
     )
     engine.register_fundamental(
         "runtime",
-        PartitionedParquetFundamentalProvider(root),
+        PartitionedParquetFundamentalProvider(root, read_trace=read_trace),
         default=True,
     )
     engine.register_factor(
         "runtime",
-        PartitionedParquetFactorProvider(root),
+        PartitionedParquetFactorProvider(root, read_trace=read_trace),
         default=True,
     )
     engine.register_research(
         "runtime",
-        PartitionedParquetResearchDataProvider(root),
+        PartitionedParquetResearchDataProvider(root, read_trace=read_trace),
         default=True,
     )
     return engine

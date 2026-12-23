@@ -27,6 +27,13 @@ def build_parser() -> argparse.ArgumentParser:
     data_commands.add_parser("status", help="Show runtime readiness")
     data_commands.add_parser("templates", help="List built-in RQ sync templates")
 
+    capture = data_commands.add_parser("capture-snapshot", help="Publish a snapshot of the local runtime datasets")
+    capture.add_argument("--datasets", help="Comma-separated dataset IDs (default: all)")
+
+    verify = data_commands.add_parser("verify-snapshots", help="Verify a private offline snapshot backup or restored copy")
+    verify.add_argument("runtime_dir", help="Root of the stopped or consistently backed-up runtime")
+    verify.add_argument("--expect-inventory", help="Inventory SHA-256 from the original backup")
+
     plan = data_commands.add_parser("plan", help="Preview an RQ sync")
     _add_sync_arguments(plan)
     sync = data_commands.add_parser("sync", help="Run an RQ sync")
@@ -95,6 +102,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     result: Any
     if args.data_command == "catalog":
         result = DataCatalog().list()
+    elif args.data_command == "capture-snapshot":
+        from alphalab import SnapshotStore
+        from alphalab.dataio.errors import DataLoadError
+
+        try:
+            manifest = SnapshotStore().capture(_split(args.datasets) if args.datasets is not None else None)
+        except (DataLoadError, KeyError, OSError, TimeoutError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        result = {"data_manifest_id": manifest["id"], "captured_at": manifest["captured_at"],
+                  "datasets": manifest["datasets"], "partition_count": len(manifest["files"])}
+    elif args.data_command == "verify-snapshots":
+        from alphalab.dataio.errors import DataLoadError
+        from alphalab.dataio.snapshot_recovery import verify_snapshot_recovery
+
+        try:
+            result = verify_snapshot_recovery(args.runtime_dir, expected=args.expect_inventory)
+        except (DataLoadError, OSError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
     elif args.data_command == "status":
         result = DataCatalog().summary()
     elif args.data_command == "templates":

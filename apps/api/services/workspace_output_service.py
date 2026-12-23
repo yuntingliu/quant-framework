@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from apps.api.services import report_reference_service
+
+_DRAFT_MARKER = "<!-- alphalab-report-draft -->"
+_REPORT_RECEIPT = re.compile(r"\n?<!-- alphalab-report-v1 ([a-f0-9]{64}) -->\s*\Z")
+_REPORT_DESCRIPTION = "AlphaLab quantitative report"
 _OUTPUT_SCHEMA = Path(__file__).resolve().parents[3] / "integrations/conexus/alphalab-research-agent/workspace-output.schema.json"
 _OUTPUT_NODES = {
     "decisionNotebook": "alphalab-decision-notebook-v1",
@@ -25,7 +31,12 @@ def _validator() -> Draft202012Validator:
     return Draft202012Validator(schema)
 
 
-def prepare_workspace_outputs(request_id: str, outputs: dict[str, Any]) -> dict[str, Any]:
+def prepare_workspace_outputs(
+    request_id: str,
+    outputs: dict[str, Any],
+    *,
+    reserve_references: bool = True,
+) -> dict[str, Any]:
     """Return a complete atomic edit batch, or a bounded error the Agent can correct."""
 
     try:
@@ -43,6 +54,7 @@ def prepare_workspace_outputs(request_id: str, outputs: dict[str, Any]) -> dict[
         ])
     result = outputs["workspaceResult"]
     batch = outputs["workspaceCommands"]
+    reference_validation = None
     if result["requestId"] != request_id or batch["requestId"] != request_id:
         return _invalid(["workspaceResult and workspaceCommands must use the current request_id"])
     semantic_errors = []
@@ -77,19 +89,46 @@ def prepare_workspace_outputs(request_id: str, outputs: dict[str, Any]) -> dict[
             semantic_errors.append("set_focus requires a project, backtest, symbol, or date")
     if semantic_errors:
         return _invalid(list(dict.fromkeys(semantic_errors)))
+    if result["kind"] == "document" and (result.get("references") or ("references" in result and result.get("projectId"))):
+        project_id = result.get("projectId")
+        if not project_id:
+            return _invalid(["projectId is required when a report contains evidence references"])
+        try:
+            if reserve_references:
+                reference_validation = report_reference_service.store().reserve(
+                    result["reportId"], request_id, project_id, result["references"], report=result
+                )
+            else:
+                reference_validation = report_reference_service.store().validate(
+                    project_id, result["references"]
+                )
+        except (KeyError, ValueError) as exc:
+            return _invalid([str(exc)])
     content = {
         "decisionNotebook": outputs["decisionNotebook"]["baseCase"][:600],
         "workspaceResult": f"研究报告：{result['title']}" if result["kind"] == "document" else "本轮未交付研究报告。",
         "workspaceCommands": "工作台请求：" + " → ".join(command["type"] for command in commands) if commands else "本轮无工作台导航请求。",
     }
+    operations = [
+        {"kind": "patch", "node_id": node_id, "set": {"content": content[key], "data": outputs[key]}}
+        for key, node_id in _OUTPUT_NODES.items()
+    ]
+    if reference_validation and reserve_references:
+        receipt = reference_validation["receipt"]
+        operations.append({
+            "kind": "patch", "node_id": result["reportId"],
+            "set": {
+                "description": _REPORT_DESCRIPTION,
+                "contentPatch": {"operation": "replace", "find": _DRAFT_MARKER,
+                                 "replace": f"<!-- alphalab-report-v1 {receipt} -->"},
+            },
+        })
     return {
         "status": "succeeded",
         "request_id": request_id,
         "summary": outputs["summary"],
-        "operations": [
-            {"kind": "patch", "node_id": node_id, "set": {"content": content[key], "data": outputs[key]}}
-            for key, node_id in _OUTPUT_NODES.items()
-        ],
+        "reference_validation": reference_validation,
+        "operations": operations,
     }
 
 
@@ -106,6 +145,17 @@ def validate_workspace_delivery(workspace: dict[str, Any]) -> dict[str, Any]:
     """Gate browser delivery even when an Agent bypasses output preparation."""
 
     nodes = {node["id"]: node for node in workspace.get("nodes", [])}
+    for node in nodes.values():
+        if node.get("type") not in {"note", "document"} or node.get("description") != _REPORT_DESCRIPTION:
+            continue
+        values = node.get("values", {})
+        markdown = values.get("content")
+        match = _REPORT_RECEIPT.search(markdown) if isinstance(markdown, str) else None
+        if match:
+            metadata = report_reference_service.store().published_metadata(node["id"], match[1])
+            if metadata:
+                values["data"] = {**(values.get("data") or {}), **metadata}
+                values["content"] = markdown[:match.start()]
     if not all(node_id in nodes for node_id in _OUTPUT_NODES.values()):
         return workspace
     outputs = {key: nodes[node_id].get("values", {}).get("data") for key, node_id in _OUTPUT_NODES.items()}
@@ -114,7 +164,7 @@ def validate_workspace_delivery(workspace: dict[str, Any]) -> dict[str, Any]:
         return workspace  # Unused template outputs have no current request to deliver.
     outputs["summary"] = "Workspace delivery"
     request_id = batch.get("requestId", "") if isinstance(batch, dict) else ""
-    prepared = prepare_workspace_outputs(request_id, outputs)
+    prepared = prepare_workspace_outputs(request_id, outputs, reserve_references=False)
     output_runs = {nodes[node_id].get("updatedByRunId") for node_id in _OUTPUT_NODES.values()}
     if len(output_runs) != 1 or not all(output_runs):
         prepared = _invalid(["The three Harness outputs must be committed by the same run"])
@@ -123,6 +173,17 @@ def validate_workspace_delivery(workspace: dict[str, Any]) -> dict[str, Any]:
         report = nodes.get(result["reportId"])
         if not report or report.get("type") not in {"note", "document"} or report.get("description") != "AlphaLab quantitative report" or not report.get("values", {}).get("content"):
             prepared = _invalid(["workspaceResult must reference an existing AlphaLab report Document"])
+        elif (report.get("values", {}).get("data") or {}).get("requestId", request_id) != request_id:
+            prepared = _invalid(["A published report belongs to its original request; create a new report draft"])
+        elif prepared.get("reference_validation") and "provenance" not in (report.get("values", {}).get("data") or {}):
+            values = report.get("values", {})
+            data = dict(values.get("data") or {})
+            provenance = dict(data.get("provenance") or {})
+            provenance["projectId"] = prepared["reference_validation"]["project_id"]
+            provenance["references"] = prepared["reference_validation"]["references"]
+            data["provenance"] = provenance
+            values["data"] = data
+            report["values"] = values
     workspace["outputValidation"] = {key: value for key, value in prepared.items() if key in {"status", "error_code", "error_summary", "errors"}}
     if prepared["status"] == "failed":
         nodes[_OUTPUT_NODES["workspaceCommands"]]["values"]["data"] = {
@@ -130,5 +191,6 @@ def validate_workspace_delivery(workspace: dict[str, Any]) -> dict[str, Any]:
         }
     else:
         for operation in prepared["operations"]:
-            nodes[operation["node_id"]]["values"]["content"] = operation["set"]["content"]
+            if "content" in operation["set"]:
+                nodes[operation["node_id"]]["values"]["content"] = operation["set"]["content"]
     return workspace

@@ -255,14 +255,20 @@ def analyze_record(record: dict) -> dict:
         config_yaml = record.get("config_yaml")
         if isinstance(config_yaml, str) and config_yaml.strip():
             strategy_snapshot = legacy_snapshot(config_yaml)
+    provenance = record.get("provenance") or {}
+    data = provenance.get("data") or {}
     executions = record.get("executions", [])
     return {
         "id": record["id"],
         "strategy_id": record.get("strategy_id") or "unknown",
         "strategy_name": record.get("strategy_name") or record.get("strategy_id") or "unknown",
+        "project_id": record.get("project_id"),
+        "project_strategy_id": record.get("project_strategy_id"),
+        "strategy_revision": record.get("strategy_revision"),
+        "valid_returns": all(item.get("value") is not None and item.get("value") != "" for item in return_rows),
         "comparison_conditions": {
             "settings": record.get("settings"),
-            "data_snapshot": ((record.get("provenance") or {}).get("data") or {}).get("aggregate_sha256"),
+            "data_snapshot": provenance.get("data_manifest_id") or data.get("aggregate_sha256"),
             "validation_source_sha256": record.get("validation_source_sha256"),
             "execution": [item for item in record.get("strategy_manifest", []) if item.get("kind") == "execution"],
         },
@@ -291,7 +297,7 @@ def analyze_record(record: dict) -> dict:
         "executions": executions,
         "has_execution_audit": bool(executions),
         "strategy_snapshot": strategy_snapshot,
-        "provenance": record.get("provenance", {}),
+        "provenance": provenance,
     }
 
 
@@ -827,6 +833,8 @@ def _legacy_pipeline_config(
 
 
 def compare_backtests(backtest_ids: list[str]) -> dict:
+    from .version_comparison import compare_versions
+
     analyses = [analyze_backtest(backtest_id) for backtest_id in backtest_ids]
     all_dates = sorted({date for analysis in analyses for date in analysis["dates"]})
     series = {}
@@ -857,6 +865,7 @@ def compare_backtests(backtest_ids: list[str]) -> dict:
             }
         )
     return {
+        "version_pair": compare_versions(*analyses) if len(analyses) == 2 else None,
         "ids": backtest_ids,
         "dates": all_dates,
         "series": series,

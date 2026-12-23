@@ -324,6 +324,8 @@ class RQSyncService:
         if job is None:
             raise KeyError(job_id)
         request = SyncRequest.model_validate(job["request"])
+        recipe_source = job["request"].get("recipe_source") if job["request"].get("kind") == "python_recipe" else None
+        writer = RuntimeStore(self.root, job_id=job_id, recipe_source=recipe_source)
         template = get_rq_sync_template(request.template_id)
         progress = 0
         total = 0
@@ -396,7 +398,7 @@ class RQSyncService:
                         market=template.market,
                     )
                 frame = _select_instruments(frame, plan["symbols"])
-                self.store.write("rq.instruments", frame)
+                writer.write("rq.instruments", frame)
                 progress = self._complete_step(job_id, "rq.instruments", progress, total)
 
             if "bars" in datasets:
@@ -430,7 +432,7 @@ class RQSyncService:
                         cancelled=lambda: self.operations.is_cancel_requested(job_id),
                     ):
                         self._check_cancel(job_id)
-                        self.store.write("rq.bars", bars)
+                        writer.write("rq.bars", bars)
                         self.operations.save_checkpoint(
                             job_id,
                             "rq.bars",
@@ -477,9 +479,9 @@ class RQSyncService:
                         cancelled=lambda: self.operations.is_cancel_requested(job_id),
                     ):
                         self._check_cancel(job_id)
-                        self.store.write("rq.paused", paused)
+                        writer.write("rq.paused", paused)
                         if include_st:
-                            self.store.write("rq.is_st", is_st)
+                            writer.write("rq.is_st", is_st)
                         checkpoint = pd.to_datetime(paused["date"]).max().strftime("%Y-%m-%d")
                         self.operations.save_checkpoint(job_id, "rq.paused", checkpoint)
                         if include_st:
@@ -525,7 +527,7 @@ class RQSyncService:
                             cancelled=lambda: self.operations.is_cancel_requested(job_id),
                         ):
                             self._check_cancel(job_id)
-                            self.store.write("rq.daily_factors", daily_factors)
+                            writer.write("rq.daily_factors", daily_factors)
                             self.operations.save_checkpoint(
                                 job_id,
                                 "rq.daily_factors",
@@ -559,7 +561,7 @@ class RQSyncService:
                         cancelled=lambda: self.operations.is_cancel_requested(job_id),
                     )
                     self._check_cancel(job_id)
-                    self.store.write("rq.index_components", components)
+                    writer.write("rq.index_components", components)
                     self.operations.save_checkpoint(
                         job_id,
                         "rq.index_components",
@@ -587,7 +589,7 @@ class RQSyncService:
                     cancelled=lambda: self.operations.is_cancel_requested(job_id),
                 )
                 self._check_cancel(job_id)
-                self.store.write("rq.financials.income", income)
+                writer.write("rq.financials.income", income)
                 progress = self._complete_step(
                     job_id,
                     "rq.financials.income",
@@ -608,7 +610,7 @@ class RQSyncService:
                     cancelled=lambda: self.operations.is_cancel_requested(job_id),
                 )
                 self._check_cancel(job_id)
-                self.store.write("rq.financials.balance", balance)
+                writer.write("rq.financials.balance", balance)
                 progress = self._complete_step(
                     job_id,
                     "rq.financials.balance",
@@ -628,7 +630,7 @@ class RQSyncService:
                     all_bars,
                     asof_date=plan["requested_end"],
                 )
-                self.store.write("canonical.fundamentals", canonical)
+                writer.write("canonical.fundamentals", canonical)
                 progress = self._complete_step(
                     job_id,
                     "canonical.fundamentals",
@@ -659,7 +661,7 @@ class RQSyncService:
                     raise MissingDataError(
                         "Runtime factor construction produced no monthly observations"
                     )
-                self.store.write("runtime.factor_returns", factors)
+                writer.write("runtime.factor_returns", factors)
                 progress = self._complete_step(
                     job_id,
                     "runtime.factor_returns",
@@ -866,6 +868,7 @@ def _run_recipe_job_exclusive(root: Path, job_id: str) -> dict:
             mode="run",
             root=root,
             cancelled=lambda: operations.is_cancel_requested(job_id),
+            job_id=job_id,
         )
         audit = {
             "recipe_source_sha256": execution["source_sha256"],

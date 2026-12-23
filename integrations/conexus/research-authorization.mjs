@@ -4,7 +4,7 @@ const readOnly = new Set([
   'projects.list', 'projects.get', 'files.list', 'files.read', 'templates.factors',
   'workspace.context', 'workspace.outputs.prepare', 'data.catalog', 'data.status',
   'data.query', 'data.validate', 'data.market_bars', 'data.fundamentals', 'data.factor_returns',
-  'sync.list', 'sync.status', 'backtest.status', 'backtest.wait', 'backtest.summary',
+  'experiment.list', 'experiment.results', 'sync.list', 'sync.status', 'backtest.status', 'backtest.wait', 'backtest.summary',
   'backtest.events', 'backtest.analysis', 'backtest.attribution', 'backtest.robustness',
   'backtest.signals', 'backtest.validation', 'backtest.compare', 'market_risk.evaluate',
 ])

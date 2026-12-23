@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import re
+from contextlib import closing
 
 import pandas as pd
 
@@ -55,15 +56,16 @@ def _backtest_profile(tags: object) -> str:
 
 
 def get_backtest(backtest_id: str) -> dict | None:
-    store = ResultStore()
-    try:
-        record = store.get_backtest_record(backtest_id)
-        if record is None:
-            return None
-        returns = store.load_returns(backtest_id).reset_index()
-        weights = store.load_weights(backtest_id)
-    finally:
-        store.close()
+    with closing(ResultStore()) as store:
+        return read_backtest(store, backtest_id)
+
+
+def read_backtest(store: ResultStore, backtest_id: str) -> dict | None:
+    record = store.get_backtest_record(backtest_id)
+    if record is None:
+        return None
+    returns = store.load_returns(backtest_id).reset_index()
+    weights = store.load_weights(backtest_id)
     if not returns.empty:
         returns["date"] = returns["date"].dt.strftime("%Y-%m-%d")
     if not weights.empty:
@@ -383,10 +385,10 @@ def get_backtest_event_page(
     }
 
 
-def list_backtests(limit: int = 20) -> list[dict]:
+def list_backtests(limit: int = 20, project_id: str | None = None, include_id: str | None = None) -> list[dict]:
     store = ResultStore()
     try:
-        frame = store.list_backtests(limit=limit)
+        frame = store.list_backtests(limit=limit, project_id=project_id, include_id=include_id)
     finally:
         store.close()
     if frame.empty:

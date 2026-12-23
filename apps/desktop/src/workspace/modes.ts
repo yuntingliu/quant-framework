@@ -32,3 +32,7 @@ export const MODE_SHORTCUTS: Record<WorkspaceMode, string[]> = {
   validation: ["validation.workbench"],
   report: ["report.workbench"],
 }
+
+export function switchMode(mode: WorkspaceMode) {
+  window.dispatchEvent(new CustomEvent("alphalab:switchMode", { detail: mode }))
+}

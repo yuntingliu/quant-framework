@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from alphalab.dataio import MissingDataError
+from alphalab.dataio import DataLoadError, MissingDataError
 from apps.api.services.backtest_analytics_service import (
     analyze_attribution,
     analyze_backtest,
@@ -21,6 +21,7 @@ from apps.api.services.backtest_job_service import (
     list_backtest_jobs,
     submit_backtest_batch,
     submit_backtest_job,
+    submit_backtest_replay,
     wait_backtest_job,
 )
 from apps.api.services.result_service import (
@@ -40,6 +41,7 @@ class BacktestRequest(BaseModel):
     end_date: str = Field(min_length=1)
     profile: Literal["runtime"] = "runtime"
     revision: int | None = Field(default=None, ge=1)
+    data_manifest_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     confirm_python_execution: bool
 
 
@@ -63,6 +65,7 @@ class BacktestBatchRequest(BaseModel):
     start_date: str
     end_date: str
     profile: Literal["runtime"] = "runtime"
+    data_manifest_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     confirm_python_execution: bool = False
 
     @field_validator("strategy_ids")
@@ -79,6 +82,8 @@ def create_backtest_batch(request: BacktestBatchRequest) -> dict:
         raise HTTPException(status_code=409, detail="backtests execute trusted local Python and require confirmation")
     try:
         return submit_backtest_batch(request.model_dump(exclude={"confirm_python_execution"}))
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="strategy not found") from None
     except ValueError as exc:
@@ -86,8 +91,8 @@ def create_backtest_batch(request: BacktestBatchRequest) -> dict:
 
 
 @router.get("")
-def backtests(limit: int = 20) -> list[dict]:
-    return list_backtests(limit=limit)
+def backtests(limit: int = 20, project_id: str | None = None, include_id: str | None = None) -> list[dict]:
+    return list_backtests(limit=limit, project_id=project_id, include_id=include_id)
 
 
 @router.post("/compare")
@@ -110,10 +115,28 @@ def create_backtest_job(request: BacktestRequest) -> dict:
         )
     try:
         return submit_backtest_job(request.model_dump(exclude={"confirm_python_execution"}))
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="strategy not found") from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class BacktestReplayRequest(BaseModel, extra="forbid"):
+    confirm_python_execution: bool = Field(default=False, strict=True)
+
+
+@router.post("/{backtest_id}/replay", status_code=202)
+def replay_backtest(backtest_id: str, request: BacktestReplayRequest) -> dict:
+    if not request.confirm_python_execution:
+        raise HTTPException(status_code=409, detail="replay executes saved local Python and requires confirmation")
+    try:
+        return submit_backtest_replay(backtest_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="backtest not found") from None
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/jobs")

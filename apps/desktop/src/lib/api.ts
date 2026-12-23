@@ -118,6 +118,28 @@ export interface BacktestJob {
   finished_at: string | null
 }
 
+export interface SnapshotPartition {
+  dataset: string
+  path: string
+  sha256: string
+  acquisition?: { status: "unrecorded" } | {
+    status: "recorded"
+    written_at: string
+    recipe_versions: string[]
+    includes_unattributed_writes: boolean
+  }
+}
+
+interface SnapshotQuery {
+  operation: string
+  start?: string
+  end?: string
+  start_quarter?: string
+  end_quarter?: string
+  asof_date?: string
+  returned_range?: { column: string; start: string; end: string } | null
+}
+
 export interface ResearchProvenance {
   version?: number
   created_at?: string
@@ -131,7 +153,25 @@ export interface ResearchProvenance {
     source_sha256?: string
     source_files?: number
   }
-  data?: { aggregate_sha256?: string; kind?: string }
+  strategy_source_package?: { revision?: number }
+  validation_source_package?: { revision?: number }
+  environment?: { python?: string }
+  data_manifest_id?: string
+  replay_of?: string
+  replay_runtime?: { same_code: boolean; same_environment: boolean }
+  data?: {
+    aggregate_sha256?: string
+    kind?: string
+    manifest?: { version: number; captured_at: string; files: SnapshotPartition[] }
+  }
+  recipe_version?: { source_sha256: string } | null
+  data_read_trace?: {
+    version: number
+    data_manifest_id: string
+    partitions: SnapshotPartition[]
+    coverage_partitions: SnapshotPartition[]
+    queries: SnapshotQuery[]
+  }
 }
 
 export interface BacktestExecution {
@@ -282,6 +322,11 @@ export interface BacktestAttribution {
 }
 
 export interface BacktestComparison {
+  version_pair?: {
+    issues: string[]
+    delta: Record<string, number | null>
+    runs: Array<{ id: string; revision: number | null; drawdown: number[]; values: Record<string, number | null> }>
+  } | null
   warnings?: string[]
   ids: string[]
   dates: string[]

@@ -1,3 +1,4 @@
+import { VersionPerformance } from "./VersionPerformance"
 import { useEffect, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { RefreshCw } from "lucide-react"
@@ -116,7 +117,7 @@ export function BacktestCompareWidget({ projectId, initialIds = [], embedded = f
               disabled={!selected.includes(record.id) && selected.length >= MAX_SELECTION}
               onChange={() => toggle(record.id)}
             />
-            <span>{record.strategy_name || record.strategy_id}</span>
+            <span>{record.strategy_name || record.strategy_id} · {record.id}</span>
             <small>{record.start_date} – {record.end_date}<br />{record.run_at.slice(0, 16).replace("T", " ")}</small>
           </label>
         ))}
@@ -129,6 +130,9 @@ export function BacktestCompareWidget({ projectId, initialIds = [], embedded = f
       ) : comparison.isPending ? <div className="analytics-empty">{copy.loading}</div> : comparison.data ? (
         <>
           {comparison.data?.warnings?.map((warning) => <p key={warning} className="workbench-message warning">{warning}</p>)}
+          {comparison.data.version_pair ? (
+            <VersionPerformance data={comparison.data} zh={embedded || language === "zh"} />
+          ) : <>
           <CumulativeReturnsChart
             data={chartData}
             series={selected.map((id) => ({
@@ -165,6 +169,7 @@ export function BacktestCompareWidget({ projectId, initialIds = [], embedded = f
               </tbody>
             </table>
           </div>
+          </>}
         </>
       ) : null}
     </>

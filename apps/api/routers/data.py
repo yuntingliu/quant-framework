@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
-from alphalab.dataio import MissingDataError
+from alphalab.dataio import DataLoadError, MissingDataError
+from alphalab.dataio.snapshots import SnapshotStore
 from apps.api.services.data_service import (
     factor_returns,
     fundamentals,
@@ -17,6 +19,39 @@ from apps.api.services.data_service import (
 )
 
 router = APIRouter(prefix="/api/data", tags=["data"])
+
+
+class SnapshotReportReference(BaseModel):
+    report_id: str = Field(min_length=1, max_length=512)
+    title: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/snapshots/{identity}/report-references")
+def register_snapshot_report(identity: str, request: SnapshotReportReference) -> dict:
+    store = SnapshotStore()
+    try:
+        store.register_report(identity, report_id=request.report_id, title=request.title)
+        return store.deletion_check(identity)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/snapshots/{identity}/deletion-check")
+def snapshot_deletion_check(identity: str) -> dict:
+    try:
+        return SnapshotStore().deletion_check(identity)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.delete("/snapshots/{identity}")
+def delete_snapshot(identity: str) -> dict:
+    check = snapshot_deletion_check(identity)
+    raise HTTPException(status_code=409, detail=check)
 
 
 @router.get("/providers")
