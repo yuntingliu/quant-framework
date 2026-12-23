@@ -55,15 +55,13 @@ separate concern; syncing the shared fix and rerunning full CI remain follow-up 
 
 ## Record an experiment
 
-The bounded integration test `test_experiment_with_real_runtime_engine` uses
-isolated synthetic runtime partitions and the real job manager, backtest service,
-strategy engine, validation and result store. It checks two validation trials,
-one selected test trial, pinned strategy hashes/validation revisions, persisted
-returns within each date window, and no new jobs on a repeated terminal start.
-The built-in signal explicitly overrides the momentum window, so these candidates
-exercise deterministic tie-breaking, not proof of parameter influence. This is
-offline execution-path coverage, not live-market validation, a data snapshot,
-or verified out-of-sample evidence.
+The integration test `test_experiment_with_real_runtime_engine` runs two
+validation trials and one winner-only test trial on synthetic market data.
+The current-runtime case exercises the candidate-order tie-break. In the frozen
+case, two portfolio weight limits produce different validation returns. The
+test changes live inputs and independently reruns the original protocol,
+comparing the candidate scores, winner and all three trials' outputs.
+A repeated `/run` on the original terminal experiment reuses its existing jobs.
 
 `POST /api/experiments` creates a recorded experiment, immutable source
 candidates, and one planned validation trial per candidate in one transaction.
@@ -114,11 +112,13 @@ explicit arguments in strategy code can override those defaults. Parameter
 influence is not automatically certified.
 
 `data_manifest_id` is an optional reference for the snapshot interface in #15.
-Its presence is marked `unverified`; absence is marked `missing`. Neither state
-claims reproducibility after market-data updates. Date validation alone does not
-establish PIT correctness or prevent arbitrary Python from accessing future data.
-Queries retain failed, cancelled, and interrupted rows. There is no model-fitting
-stage, rolling-window orchestration, or frontend yet.
+When supplied, creation verifies the manifest and pins its ID plus the current recipe
+draft in the protocol. Every validation and test job uses this ID; missing or corrupt
+objects fail the job. Without an ID, the experiment reads current runtime data.
+Existing protocols marked `unverified` keep their original current-runtime behavior.
+Date validation alone does not establish PIT correctness or prevent arbitrary Python from accessing future data.
+Queries retain failed, cancelled and interrupted rows. The API supports fixed
+candidates and the walk-forward protocol below.
 
 ## Safely stop an experiment
 
@@ -152,11 +152,10 @@ deadline. Existing execution tables migrate transactionally.
 Call `POST /api/experiments/{id}/run` with
 `{"confirm_python_execution": true}`. It returns 202 and starts background
 progression through the existing `BacktestJobManager` and canonical engine.
-Creation alone still never starts backtests. Experiments with a `training` window
-are rejected at start (422): fitting is not implemented and must not be silently
-skipped. This increment supports fixed source-parameter candidates.
+Starting a single-window experiment with a top-level `training` window returns
+422. Use `walk_forward` for historical screening of fixed candidates.
 
-All validation candidates run serially using their frozen source, validation
+In single-window experiments, all validation candidates run serially using their frozen source, validation
 revision and project settings. Failed candidates retain their error and do not
 prevent other candidates from running. Selection requires reliable execution,
 no reported research-invalid reasons, and a finite value of the chosen metric.
@@ -177,8 +176,92 @@ terminate user Python.
 Read `execution.status`, `execution.selection` (scores and exclusions), and each
 trial's status/job/result/error. The frozen protocol's `execution_status` describes
 its creation state only. `succeeded` means the workflow completed, not that the
-strategy is profitable or investment-valid. Execution explicitly reports
-`data_mode=current_runtime` and `out_of_sample_verified=false`: data snapshots,
-full PIT auditing, and protection against arbitrary Python accessing held-out
-data are not implemented. Runtime partitions can change between trials; results
-must not be presented as a frozen-data out-of-sample finding.
+strategy is profitable or investment-valid. Execution reports `data_mode=snapshot` for a
+pinned protocol, and `data_mode=current_runtime` otherwise. The latter can read different partitions
+between trials. Both report `out_of_sample_verified=false`: freezing data alone
+does not establish PIT correctness or prevent access to held-out observations.
+
+
+## Walk-forward parameter selection
+
+Use the same experiment creation, run, cancel and replay endpoints. Supply a
+pinned `data_manifest_id` and a `walk_forward` object in place of the top-level
+windows. For example, add the following fields to a request with three frozen
+parameter candidates. All dates are inclusive.
+
+```json
+{
+  "max_trials": 12,
+  "walk_forward": {
+    "train_top_k": 2,
+    "folds": [
+      {"training": {"start": "2023-01-01", "end": "2023-12-31"},
+       "validation": {"start": "2024-01-01", "end": "2024-03-31"},
+       "test": {"start": "2024-04-01", "end": "2024-06-30"}},
+      {"training": {"start": "2023-07-01", "end": "2024-06-30"},
+       "validation": {"start": "2024-07-01", "end": "2024-09-30"},
+       "test": {"start": "2024-10-01", "end": "2024-12-31"}}
+    ]
+  }
+}
+```
+
+Define at least two folds. Within each fold, training ends before validation
+starts and validation ends before testing starts. Across folds, the training
+and validation starts may stay fixed or advance, their ends must advance, and
+each test starts after the preceding test ends. A later training window may
+include an earlier test period once those dates are in the past.
+
+Each training trial backtests a predefined candidate. The best eligible
+`train_top_k` candidates proceed to validation. The validation winner alone
+runs on the fold's test window. Both selections use the frozen metric,
+direction and candidate order. Test returns never enter either ranking.
+Training screens a fixed parameter grid. The runner does not fit model weights.
+Strategies may use historical warm-up data from before a window.
+Reserve `folds × (candidates + train_top_k + 1)` trials. The count and soft
+runtime budgets apply to the entire experiment, including failed attempts.
+
+Inspect `execution.selection.folds` for training scores, shortlists, validation
+scores, exclusions and winners. Each trial has a one-based `fold_index`
+and its own job/result ID. A failed candidate keeps its record. A fold without
+an eligible winner or with a failed test causes the experiment to finish as
+failed after the remaining folds have had their turn. Cancellation stops future
+work across all folds. Replay starts fresh selections from the frozen protocol.
+
+`GET /api/experiments/{id}/walk-forward-results` lists the held-out trial for
+every fold and the dated strategy and benchmark returns of successful held-out
+trials. The aggregate is available only when all folds have completed with
+returns, reliable execution and valid research evidence. It compounds the
+observed strategy returns in chronological order. Each fold starts with its
+frozen initial capital and fresh positions. Gaps have no observations and
+cross-fold position transitions are not simulated. A damaged result, including a
+row count that conflicts with the saved job evidence, returns HTTP 409 with the fold number.
+
+The predeclared windows and data cutoff constrain the canonical backtest path.
+Strategies and validation still execute trusted local Python. These checks do
+not certify arbitrary user features, external data access or intraday publication
+timing. The experiment continues to report `out_of_sample_verified=false`.
+
+## Replay a frozen experiment
+
+Call `POST /api/experiments/{id}/replay` with an empty body after a snapshot-backed
+experiment has succeeded, failed or been cancelled. The 201 response contains a
+new experiment ID and a `replay_of` link to the source. The new record reuses the
+source protocol, candidate packages, validation revision, snapshot and settings.
+It starts with new validation trials for a single window or new training trials for
+each walk-forward fold. Call `POST /api/experiments/{new_id}/run` with `{"confirm_python_execution": true}` to execute them. The original record keeps
+its own trials and results. Each successful replay request creates a separate record.
+
+The `protocol.candidate_source_sha256` map identifies each candidate's saved
+source. For older pinned protocols, replay derives these checksums from the saved
+base source and parameter edits and validates them against the retained revisions.
+The new record stores the checksums. Legacy records marked `unverified` cannot
+be replayed. If a replay itself is replayed, `replay_of` identifies its immediate
+parent.
+
+An unknown source ID returns 404. A source that is still running, has never run,
+or lacks the required frozen inputs returns 409. The endpoint rejects input
+overrides with 422. A replay repeats the original selection stages and evaluates
+each winner on the same held-out dates. Reusing
+those dates checks historical reproducibility. An independent out-of-sample
+conclusion requires an untouched period. Execution retains `out_of_sample_verified=false`.

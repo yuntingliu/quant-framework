@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import threading
 
 import pandas as pd
@@ -84,6 +85,24 @@ def _financial_frames() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         }
     )
     return income, balance, bars
+
+
+def test_operations_store_closes_connections_after_commit_and_rollback(tmp_path):
+    store = OperationsStore(tmp_path)
+    with store._connect() as committed:
+        committed.execute("CREATE TABLE probe (id INTEGER PRIMARY KEY)")
+        committed.execute("INSERT INTO probe VALUES (1)")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        with store._connect() as rolled_back:
+            rolled_back.execute("INSERT INTO probe VALUES (2)")
+            rolled_back.execute("INSERT INTO probe VALUES (1)")
+
+    for connection in (committed, rolled_back):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
+    with store._connect() as reader:
+        assert [row[0] for row in reader.execute("SELECT id FROM probe")] == [1]
 
 
 def test_runtime_store_deduplicates_and_rejects_empty_overwrite(tmp_path) -> None:

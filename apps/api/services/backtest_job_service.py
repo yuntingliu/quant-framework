@@ -21,6 +21,7 @@ from alphalab.store import ResultStore
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
 from apps.api.services import strategy_service, validation_service
+from apps.api.services.backtest_replay import frozen_request
 from apps.api.services.result_service import (
     build_backtest_summary,
     get_backtest_summary,
@@ -281,7 +282,8 @@ class BacktestJobManager:
                 keyword_arguments["validation_revision"] = request.get("validation_revision")
             if "backtest_id" in parameters:
                 keyword_arguments["backtest_id"] = job_id
-            for key in ("strategy_id", "strategy_name", "settings", "batch_id"):
+            for key in ("strategy_id", "strategy_name", "settings", "batch_id", "data_manifest_id", "recipe_version",
+                        "replay_of", "replay_pins", "experiment_source_pins"):
                 if key in parameters and key in request:
                     keyword_arguments[key] = request[key]
             if keyword_arguments:
@@ -357,11 +359,34 @@ def _prepare_backtest_request(request: dict, project: dict | None = None, valida
         "strategy_name": next((row["name"] for row in project.get("strategies", []) if row["id"] == selected), selected),
         "settings": dict(project.get("settings") or {}),
     }
+    if request.get("data_manifest_id"):
+        from alphalab import SnapshotStore
+
+        identity = request["data_manifest_id"]
+        SnapshotStore().manifest(identity)
+        normalized["data_manifest_id"] = identity
+        normalized["recipe_version"] = strategy_service.operations_store().get_recipe_draft(project_id)
     return normalized
 
 
 def submit_backtest_job(request: dict) -> dict:
     return manager().submit(_prepare_backtest_request(request))
+
+
+def submit_backtest_replay(backtest_id: str) -> dict:
+    with closing(ResultStore()) as store:
+        record = store.get_backtest_record(backtest_id)
+    if record is None:
+        raise KeyError(backtest_id)
+    request = frozen_request(record, strategy_service.SnapshotStore())
+    try:
+        with closing(strategy_service._strategy_repository(request["strategy_id"])) as repo:
+            strategy_service.load_run_packages(
+                repo, request["project_id"], request["revision"], request["validation_revision"], request["replay_pins"],
+            )
+    except (KeyError, ValueError) as exc:
+        raise DataLoadError("A source revision required by this backtest is unavailable") from exc
+    return manager().submit(request)
 
 
 def submit_backtest_batch(request: dict) -> dict:

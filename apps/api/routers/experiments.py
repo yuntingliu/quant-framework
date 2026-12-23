@@ -1,8 +1,9 @@
-"""Create, inspect and explicitly start serial strategy experiments."""
+"""Record, replay and run serial strategy experiments."""
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
+from alphalab.dataio import DataLoadError
 from alphalab.strategy.experiments import ExperimentSpec
 from alphalab.strategy.repository import StrategyRepository
 from alphalab.strategy.sdk_runtime import SdkRuntimeError
@@ -42,6 +43,23 @@ def start_experiment(experiment_id: str, request: ExperimentStartRequest) -> dic
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class ExperimentReplayRequest(BaseModel, extra="forbid"):
+    """Replay uses the inputs stored on the source experiment."""
+
+
+@router.post("/{experiment_id}/replay", status_code=201)
+def replay_experiment(experiment_id: str, request: ExperimentReplayRequest | None = None) -> dict:
+    repository = StrategyRepository()
+    try:
+        return repository.replay_experiment(experiment_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="experiment not found") from None
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        repository.close()
+
+
 @router.post("", status_code=201)
 def create_experiment(request: ExperimentRequest) -> dict:
     if not request.confirm_python_execution:
@@ -51,6 +69,8 @@ def create_experiment(request: ExperimentRequest) -> dict:
         return repository.create_experiment(request.model_dump(exclude={"confirm_python_execution"}))
     except KeyError:
         raise HTTPException(status_code=404, detail="strategy or validation package not found") from None
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ValueError, StrategySourceError, SdkRuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
@@ -76,5 +96,19 @@ def get_experiment(experiment_id: str) -> dict:
         if result is None:
             raise HTTPException(status_code=404, detail="experiment not found")
         return result
+    finally:
+        repository.close()
+
+
+@router.get("/{experiment_id}/walk-forward-results")
+def walk_forward_results(experiment_id: str) -> dict:
+    repository = StrategyRepository()
+    try:
+        record = repository.get_experiment(experiment_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="experiment not found")
+        return experiment_service.walk_forward_results(record, repository.path)
+    except DataLoadError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
         repository.close()

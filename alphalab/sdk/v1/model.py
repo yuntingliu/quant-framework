@@ -322,6 +322,7 @@ class StrategyContext:
         last_decision: PortfolioDecision | None = None,
         seed: int = 0,
         factor_resolver: Callable[..., pd.Series] | None = None,
+        _instrument_slice_selected: bool = False,
     ) -> None:
         as_of_value = pd.Timestamp(as_of)
         if as_of_value.tzinfo is not None:
@@ -340,7 +341,7 @@ class StrategyContext:
         # makes multi-year event backtests quadratic in practice.
         self._bars = _time_frame(bars, "date")
         self._instruments = _pit_frame(instruments, as_of_value, "snapshot_date", optional=True)
-        if not self._instruments.empty and "snapshot_date" in self._instruments:
+        if not _instrument_slice_selected and not self._instruments.empty and "snapshot_date" in self._instruments:
             latest_snapshot = self._instruments["snapshot_date"].max()
             self._instruments = self._instruments.loc[
                 self._instruments["snapshot_date"].eq(latest_snapshot)

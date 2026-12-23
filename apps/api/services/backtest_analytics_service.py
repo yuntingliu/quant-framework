@@ -255,6 +255,8 @@ def analyze_record(record: dict) -> dict:
         config_yaml = record.get("config_yaml")
         if isinstance(config_yaml, str) and config_yaml.strip():
             strategy_snapshot = legacy_snapshot(config_yaml)
+    provenance = record.get("provenance") or {}
+    data = provenance.get("data") or {}
     executions = record.get("executions", [])
     return {
         "id": record["id"],
@@ -262,7 +264,7 @@ def analyze_record(record: dict) -> dict:
         "strategy_name": record.get("strategy_name") or record.get("strategy_id") or "unknown",
         "comparison_conditions": {
             "settings": record.get("settings"),
-            "data_snapshot": ((record.get("provenance") or {}).get("data") or {}).get("aggregate_sha256"),
+            "data_snapshot": provenance.get("data_manifest_id") or data.get("aggregate_sha256"),
             "validation_source_sha256": record.get("validation_source_sha256"),
             "execution": [item for item in record.get("strategy_manifest", []) if item.get("kind") == "execution"],
         },
@@ -291,7 +293,7 @@ def analyze_record(record: dict) -> dict:
         "executions": executions,
         "has_execution_audit": bool(executions),
         "strategy_snapshot": strategy_snapshot,
-        "provenance": record.get("provenance", {}),
+        "provenance": provenance,
     }
 
 
