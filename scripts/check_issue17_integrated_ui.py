@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 from scripts.demo_issue17_publication import wait_for, workstation
 
 
-def verify(folder):
+def verify(folder, chromium=None):
     case = json.loads((folder / "case.json").read_text())
     evidence = json.loads((folder / "experiment-evidence.json").read_text())
     project = evidence["project"]
@@ -42,7 +42,7 @@ def verify(folder):
         client.put("/api" + validation_path, json={"source": modified, "expected_source_sha256": valid["source_sha256"],
                                                    "confirm_write": True}).raise_for_status()
         before = jobs()
-        browser = engine.chromium.launch()
+        browser = engine.chromium.launch(executable_path=chromium)
         page = browser.new_page(viewport={"width": 1600, "height": 1000})
         page.set_default_timeout(20000)
         page.add_init_script('localStorage.setItem("alphalab-language","zh");'
@@ -148,4 +148,6 @@ def verify(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Disposable publication demo directory")
-    verify(parser.parse_args().directory.resolve())
+    parser.add_argument("--chromium", help="Optional installed Chromium or Edge executable")
+    args = parser.parse_args()
+    verify(args.directory.resolve(), args.chromium)

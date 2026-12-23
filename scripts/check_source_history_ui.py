@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -124,8 +125,20 @@ def main():
     name = f'history-check-{uuid4().hex}'
     html, tsx = desktop / f'{name}.html', desktop / f'{name}.tsx'
     processes = []
+
+    def stop_servers():
+        for process in reversed(processes):
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
     try:
-        with tempfile.TemporaryDirectory(prefix='history-ui-') as temp:
+        with tempfile.TemporaryDirectory(prefix='history-ui-') as temp, ExitStack() as cleanup:
+            # Windows keeps servers.log locked until both processes exit.
+            cleanup.callback(stop_servers)
             state = Path(temp)
             env = {**os.environ, 'PYTHONPATH': str(root), 'ALPHALAB_RUNTIME_DIR': str(state / 'runtime'),
                    'ALPHALAB_APP_DATA_DIR': str(state / 'app'), 'ALPHALAB_CACHE_DIR': str(state / 'cache')}
@@ -338,13 +351,6 @@ repo.close()
                     browser.close()
                 print('PASS: read-only comparison, guarded restore preview, confirmed restore and revision receipt')
     finally:
-        for process in reversed(processes):
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
         html.unlink(missing_ok=True)
         tsx.unlink(missing_ok=True)
 

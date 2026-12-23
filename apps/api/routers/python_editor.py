@@ -89,5 +89,5 @@ async def language_server_socket(websocket: WebSocket, server_id: str) -> None:
             task.cancel()
         await process.close()
         await asyncio.gather(*tasks, return_exceptions=True)
-        with contextlib.suppress(RuntimeError):
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await websocket.close()

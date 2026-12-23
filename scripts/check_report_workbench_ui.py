@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -94,6 +95,7 @@ def ready(url, process):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--python', required=True)
+    parser.add_argument('--chromium', help='Optional installed Chromium or Edge executable')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     from playwright.sync_api import expect, sync_playwright
@@ -102,8 +104,20 @@ def main():
     name = f'report-check-{uuid4().hex}'
     html, tsx = desktop / f'{name}.html', desktop / f'{name}.tsx'
     processes = []
+
+    def stop_servers():
+        for process in reversed(processes):
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
     try:
-        with tempfile.TemporaryDirectory(prefix='report-ui-') as temp:
+        with tempfile.TemporaryDirectory(prefix='report-ui-') as temp, ExitStack() as cleanup:
+            # Windows keeps servers.log locked until both processes exit.
+            cleanup.callback(stop_servers)
             state = Path(temp)
             env = {**os.environ, 'PYTHONPATH': str(root), 'ALPHALAB_RUNTIME_DIR': str(state / 'runtime'),
                    'ALPHALAB_APP_DATA_DIR': str(state / 'app'), 'ALPHALAB_CACHE_DIR': str(state / 'cache')}
@@ -147,7 +161,7 @@ def main():
                         }},
                     })
                 with sync_playwright() as browser_api:
-                    browser = browser_api.chromium.launch(headless=True)
+                    browser = browser_api.chromium.launch(headless=True, executable_path=args.chromium)
                     page = browser.new_page(viewport={'width': 1280, 'height': 900})
                     errors = []
                     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -195,12 +209,6 @@ def main():
                     browser.close()
                 print('PASS: evidence, search, swapped costs, matching replay, JSON export and narrow layout')
     finally:
-        for process in reversed(processes):
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
         html.unlink(missing_ok=True)
         tsx.unlink(missing_ok=True)
 
