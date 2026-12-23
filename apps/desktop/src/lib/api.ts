@@ -322,6 +322,11 @@ export interface BacktestAttribution {
 }
 
 export interface BacktestComparison {
+  version_pair?: {
+    issues: string[]
+    delta: Record<string, number | null>
+    runs: Array<{ id: string; revision: number | null; drawdown: number[]; values: Record<string, number | null> }>
+  } | null
   warnings?: string[]
   ids: string[]
   dates: string[]

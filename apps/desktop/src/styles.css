@@ -8216,3 +8216,10 @@ button.factor-source-field:not(.active) svg { color: hsl(var(--muted-foreground)
 .factor-focused-evidence { margin: 8px 12px; padding: 8px; border: 1px solid hsl(var(--primary) / .3); border-radius: 5px; background: hsl(var(--primary) / .05); }
 .factor-focused-evidence header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
 .factor-focused-evidence p { overflow-wrap: anywhere; color: hsl(var(--muted-foreground)); }
+
+.version-report-body { height: calc(100% - 96px); overflow: auto; padding: 12px; }
+.version-performance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 12px; }
+.version-performance table { font-variant-numeric: tabular-nums; }
+.version-performance th, .version-performance td { text-align: right; white-space: nowrap; }
+.version-performance th:first-child { text-align: left; }
+.version-performance td:last-child { background: hsl(var(--muted) / .35); }

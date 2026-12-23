@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query"
+import { VersionPerformance } from "../backtest/VersionPerformance"
+import type { BacktestComparison } from "@/lib/api"
 import { useEffect, useMemo, useState } from "react"
 import { ArrowLeftRight, Info } from "lucide-react"
 
@@ -56,10 +59,30 @@ export function ReportComparePanel({ reports, initialLeft, initialRight }: { rep
     return compareReportReferences(leftReferences, rightReferences, zh)
   }, [left, right, validations, validationState, zh])
 
+  const [performance, setPerformance] = useState(false)
+  const [choices, setChoices] = useState<Record<string,string>>({})
+  const options = [leftId, rightId].map(id => {
+    const validation = id ? validations[id] : null
+    return validation?.status === "verified"
+      ? validation.references.filter(ref => ref.kind === "backtest" && ref.status === "verified" && ref.id)
+      : []
+  })
+  const ids = options.map((refs,i) => {
+    const choice = choices[i ? rightId : leftId]
+    return refs.find(r => r.id === choice)?.id ?? refs[0]?.id
+  })
+  const canCompare = validationState === "ready" && ids.every(Boolean) && ids[0] !== ids[1]
+  const pair = useQuery({
+    queryKey: ["report-performance", ids],
+    queryFn: () => api.post<BacktestComparison>("/backtests/compare", { ids }),
+    enabled: performance && canCompare,
+  })
+
   function downloadComparison() {
     const payload = {
       left: { report: left!, validation: validations[left!.id] ?? null },
       right: { report: right!, validation: validations[right!.id] ?? null },
+      performance: performance && canCompare ? pair.data?.version_pair : undefined,
       comparability,
       validation_state: validationState,
       self_contained_reproduction: false,
@@ -78,15 +101,28 @@ export function ReportComparePanel({ reports, initialLeft, initialRight }: { rep
       <label>{zh ? "原报告" : "Original"}<select value={leftId} onChange={event => setLeftId(event.target.value)}>{reports.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
       <ArrowLeftRight size={16} />
       <label>{zh ? "目标报告" : "Target"}<select value={rightId} onChange={event => setRightId(event.target.value)}>{reports.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+      <button type="button" className="report-evidence-open" onClick={() => setPerformance(!performance)}>{performance ? (zh ? "报告原文" : "Reports") : (zh ? "版本绩效" : "Performance")}</button>
       <button type="button" className="report-evidence-open" onClick={downloadComparison}>{zh ? "导出比较" : "Export comparison"}</button>
     </div>
     <div className="report-compare-note"><Info size={14} /><span>{comparability}</span></div>
-    <div className="report-compare-grid">
+    {performance ? <div className="version-report-body">
+      <div className="report-compare-controls">{options.map((refs,i) => refs.length > 1 && (
+        <label key={i}>{(zh ? ["原回测", "目标回测"] : ["Original run", "Target run"])[i]}
+          <select value={ids[i]} onChange={e => setChoices({...choices, [i ? rightId : leftId]: e.target.value})}>
+            {refs.map(r => <option key={r.id} value={r.id}>{r.id}</option>)}
+          </select>
+        </label>
+      ))}</div>
+      {!canCompare ? <p className="analytics-empty">{zh ? "请选择两份引用验证通过、且回测记录不同的报告。" : "Choose verified reports with two distinct backtests."}</p>
+        : pair.isError ? <p role="alert">{zh ? "无法读取历史回测。" : "Could not load saved runs."}</p>
+        : pair.data ? <VersionPerformance data={pair.data} zh={zh} />
+        : <p>{zh ? "正在读取回测…" : "Loading runs…"}</p>}
+    </div> : <div className="report-compare-grid">
       {[left, right].map((result, index) => <article key={`${result.id}:${index}`}>
         <header><span>{index === 0 ? (zh ? "原报告" : "Original") : (zh ? "目标报告" : "Target")}</span><strong>{result.title}</strong><code>{result.id}</code></header>
         <div className="report-compare-references">{(validations[result.id]?.references ?? reportEvidence(result).references).map(reference => <span key={reportReferenceKey(reference)}>{reportReferenceLabel(reference, zh)}{reference.details?.sample?.universe ? ` · ${reference.details.sample.universe}` : ""}{reference.details?.sample?.start_date ? ` · ${reference.details.sample.start_date} → ${reference.details.sample.end_date}` : ""}{reference.details?.strategy_revision ? ` · 策略 v${reference.details.strategy_revision} / 验证 v${reference.details.validation_revision}` : ""}{reference.details?.summary?.mean_rank_ic != null ? ` · IC ${reference.details.summary.mean_rank_ic}` : ""}{reference.status ? ` · ${reference.status}` : ""}</span>)}</div>
         <div className="report-compare-document"><SafeMarkdown>{result.markdown}</SafeMarkdown></div>
       </article>)}
-    </div>
+    </div>}
   </section>
 }
