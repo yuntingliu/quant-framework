@@ -2,7 +2,9 @@ import { researchCompletion } from './research-completion.mjs'
 import { researchAuthorization, installResearchAuthorization } from './research-authorization.mjs'
 import { researchCanvas } from './research-canvas.mjs'
 import { configuredCompletion, readActiveProvider } from './model-providers.mjs'
+import { budgetAwareExecuteTool } from './run-budget.mjs'
 import { configuredWebSearch } from './web-search.mjs'
+import { bundleMetadata, createTraceRecorder } from './agent-trace.mjs'
 import { writeFile, rename } from 'node:fs/promises'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -21,12 +23,16 @@ const runtime = createLocalRuntime({ projectRoot,
   toolEnvironment: { ALPHALAB_API_ORIGIN: process.env.ALPHALAB_API_ORIGIN },
   capabilities: { 'web.search': webSearch },
 })
+// Cap waits on the underlying adapter so authorization still sees the rewritten args.
+runtime.adapter.executeTool = budgetAwareExecuteTool(runtime.adapter.executeTool.bind(runtime.adapter))
 const workspace = await researchCanvas(resolve(sourceRoot, 'integrations/conexus/alphalab-research-agent'), { model, slug })
 const release = compileHarnessWorkspace({ workspace, harnessNodeId: 'alphalab-research-harness-v1' })
 const authorization = researchAuthorization(runtime.adapter, workspace.nodes.filter(node => node.type === 'tool').map(node => node.data))
 const token = process.env.CONEXUS_LOCAL_TOKEN
+const traceDir = process.env.ALPHALAB_AGENT_TRACE_DIR
+const trace = traceDir ? createTraceRecorder({ dir: traceDir, meta: await bundleMetadata(sourceRoot) }) : undefined
 const host = await createLocalHost({ projectRoot, release, slug, token, model, runtimeAdapter: authorization.adapter,
-  complete: researchCompletion(configuredCompletion(providerPath, createModelCompletion)),
+  complete: researchCompletion(configuredCompletion(providerPath, createModelCompletion, process.env, { trace })),
 })
 installResearchAuthorization(host, authorization)
 host.app.post('/api/alphalab/search/test', async (request, reply) => {
