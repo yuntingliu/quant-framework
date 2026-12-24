@@ -159,7 +159,7 @@ test('the summary keeps failed runs and attributes polling calls to waiting', as
       { type: 'run.meta', requestId: 'a', at: at(0), task_id: 'T01' },
       model(2, 2000, 15000, 14000), tool(3, 'use:backtest.run', 1000),
       model(5, 2000, 16000, 15000), tool(35, 'use:backtest.wait', 30000),
-      model(37, 2000, 17000, 16000), tool(67, 'use:backtest.wait', 30000),
+      model(37, 2000, 17000, 16000), tool(67, 'use:sync.wait', 30000),
       model(69, 2000, 18000, 17000), tool(70, 'find', 500), tool(71, 'find', 500, { repeat: true }),
       model(73, 2000, 19000, 18000), tool(74, 'complete', 200),
       { type: 'request.completed', at: at(74) },

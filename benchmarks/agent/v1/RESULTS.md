@@ -189,7 +189,7 @@ They shorten T07 and flatter the totals; figures without T07 are given below.
 | Cost | $0.521 | $0.460 | $0.394 | −24% |
 | Model calls | 609 | 479 | 361 | −41% |
 | Input / output tokens | 31.0M / 0.50M | 19.0M / 0.48M | 10.1M / 0.42M | −67% / −16% |
-| Calls only to poll | 158 | 30 | 23 | |
+| Calls only to poll | 158 | 30 | 24 | |
 | Budget phase reached | — | — | 28 normal, 3 wrap-up, 2 last call | |
 
 Without T07 (30 runs each), baseline → v2: automatic checks 24 → 25, wall
@@ -235,7 +235,7 @@ T07's v2 medians include the two network failures.
 - T09 is slower because the agent now tries the documented recovery: one run
   synced data and waited 186 s with `sync.wait` before rerunning, where the
   baseline mostly stopped early.
-- Wall time is dominated by backtest run time (69% of v2 time is waiting); the
+- Wall time is dominated by backtest run time (71% of v2 time is waiting); the
   changes cut model calls and input tokens, not backtest duration.
 - Follow-up (not re-benchmarked): `budgetAwareExecuteTool` now caps
   `backtest.wait` / `sync.wait` to the remaining work time on the same run

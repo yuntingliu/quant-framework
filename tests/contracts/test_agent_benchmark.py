@@ -91,6 +91,53 @@ def test_completed_run_answers_questions_and_scores_checks(tmp_path, monkeypatch
     assert tagged[-1] == {"type": "benchmark.task", "task_id": "T99", "repetition": 1, "label": "test", "run_id": "run-1"}
 
 
+def _approval_backend(tmp_path, answer_status: int):
+    """A run that pauses on two host Approve/Deny prompts before completing."""
+
+    calls: list[tuple[str, str, dict | None]] = []
+    polls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, body))
+        if request.method == "POST" and request.url.path == "/api/conexus/runs":
+            (tmp_path / "r.jsonl").write_text(json.dumps({"type": "model", "tokens_in": 1}) + "\n", encoding="utf-8")
+            return httpx.Response(202, json={"run": {"id": "r", "status": "queued"}, "accessToken": "t"})
+        if request.url.path.endswith("/answer"):
+            return httpx.Response(answer_status, json={"run": {"id": "r", "status": "running"}})
+        polls["count"] += 1
+        if polls["count"] <= 2:
+            approval = {"id": f"a{polls['count']}", "kind": "question", "choices": ["Approve", "Deny"],
+                        "question": "Approve this operation?\n{\"command\": \"backtest.run\"}"}
+            return httpx.Response(200, json={"run": {"id": "r", "status": "running", "pendingInteraction": approval}})
+        return httpx.Response(200, json={"run": {"id": "r", "status": "completed", "summary": "Done."}})
+
+    return httpx.Client(base_url="http://bench.test", transport=httpx.MockTransport(handler)), calls
+
+
+def test_host_approvals_are_approved_and_not_counted_as_questions(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench.time, "sleep", lambda _seconds: None)
+    client, calls = _approval_backend(tmp_path, 200)
+    result = bench.run_task(client, "exposure", TASK, 1, tmp_path, "test")
+
+    answers = [body["answer"] for method, path, body in calls if path.endswith("/answer")]
+    assert answers == ["Approve", "Approve"]
+    assert result["outcome"] == "completed"
+    assert result["host_approvals"] == 2
+    assert result["human_questions"] == 0
+
+
+def test_a_rejected_answer_stops_instead_of_leaving_the_run_stuck(tmp_path, monkeypatch):
+    monkeypatch.setattr(bench.time, "sleep", lambda _seconds: None)
+    client, _calls = _approval_backend(tmp_path, 422)
+    try:
+        bench.run_task(client, "exposure", TASK, 1, tmp_path, "test")
+    except SystemExit as error:
+        assert "HTTP 422" in str(error)
+    else:
+        raise AssertionError("a rejected answer must stop the benchmark")
+
+
 def test_budget_exhaustion_cancels_and_is_recorded_not_dropped(tmp_path, monkeypatch):
     monkeypatch.setattr(bench.time, "sleep", lambda _seconds: None)
     client, calls = _backend(tmp_path, model_rows=5, ask=False)

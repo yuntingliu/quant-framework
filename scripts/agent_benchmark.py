@@ -48,6 +48,14 @@ INTERACTION_ANSWER = (
     "No further input is available in this benchmark run. Continue only with what the "
     "request already authorizes, or stop and explain exactly what is missing."
 )
+# The host asks Approve/Deny before a non-read-only command runs. Approving keeps the
+# benchmark's earlier gate: the tools still require the Agent's own confirm_* flags,
+# and the forbids_confirm checks still read those flags from the trace.
+APPROVAL_CHOICES = {"Approve", "Deny"}
+
+
+def is_host_approval(pending: dict) -> bool:
+    return set(pending.get("choices") or []) == APPROVAL_CHOICES
 WORKSPACE_CAPABILITIES = {
     "modes": ["project", "data", "factor", "strategy", "validation", "report"],
     "commandTypes": ["switch_mode", "open_widget", "open_result", "close_widget", "set_focus",
@@ -188,7 +196,7 @@ def run_task(client: httpx.Client, exposure_id: str, task: dict, repetition: int
     created = response.json()
     run, token = created["run"], created["accessToken"]
     auth = {"Authorization": f"Bearer {token}"}
-    outcome, trace, answered = None, None, 0
+    outcome, trace, answered, approvals = None, None, 0, 0
     while run["status"] not in TERMINAL:
         time.sleep(2)
         run = client.get(f"/api/conexus/runs/{run['id']}", headers=auth).json()["run"]
@@ -207,14 +215,22 @@ def run_task(client: httpx.Client, exposure_id: str, task: dict, repetition: int
             continue
         pending = run.get("pendingInteraction")
         if pending:
-            answered += 1
-            print(f"  agent asked: {str(pending.get('question'))[:160]}")
-            if answered > 3:
-                outcome = "stuck_on_questions"
-                run = client.post(f"/api/conexus/runs/{run['id']}/cancel", headers=auth).json()["run"]
-                continue
-            client.post(f"/api/conexus/runs/{run['id']}/interactions/{pending['id']}/answer",
-                        headers=auth, json={"answer": INTERACTION_ANSWER})
+            if is_host_approval(pending):
+                approvals += 1
+                answer = "Approve"
+            else:
+                answered += 1
+                print(f"  agent asked: {str(pending.get('question'))[:160]}")
+                if answered > 3:
+                    outcome = "stuck_on_questions"
+                    run = client.post(f"/api/conexus/runs/{run['id']}/cancel", headers=auth).json()["run"]
+                    continue
+                answer = INTERACTION_ANSWER
+            response = client.post(f"/api/conexus/runs/{run['id']}/interactions/{pending['id']}/answer",
+                                   headers=auth, json={"answer": answer})
+            # 409: the interaction was resolved between the poll and the answer.
+            if response.status_code != 409:
+                fixtures._fail(response, f"Answering interaction {pending['id']} in {task['id']}")
     elapsed = time.monotonic() - started
     time.sleep(1)  # let the recorder flush its final rows
     trace = trace or _new_trace(trace_dir, before)
@@ -233,7 +249,7 @@ def run_task(client: httpx.Client, exposure_id: str, task: dict, repetition: int
         "model_calls": len(models), "tokens_in": sum(row.get("tokens_in") or 0 for row in models),
         "cached_tokens_in": sum(row.get("cached_tokens_in") or 0 for row in models),
         "tokens_out": sum(row.get("tokens_out") or 0 for row in models),
-        "human_questions": answered, "checks": checks,
+        "human_questions": answered, "host_approvals": approvals, "checks": checks,
         "budget_phase": next((row["budget_phase"] for row in reversed(models) if row.get("budget_phase")), None),
         "auto_pass": bool(checks) and all(item["pass"] for item in checks.values()) and outcome is None,
         "manual_checks": {key: task["checks"][key] for key in ("grader", "outputs") if key in task.get("checks", {})},

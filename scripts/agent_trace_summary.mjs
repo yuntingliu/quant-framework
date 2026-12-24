@@ -9,7 +9,7 @@ import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const DISCOVERY = new Set(['find', 'observe'])
-const WAIT = new Set(['use:backtest.wait', 'use:backtest.status', 'use:sync.status', 'use:sync.list'])
+const WAIT = new Set(['use:backtest.wait', 'use:backtest.status', 'use:sync.wait', 'use:sync.status', 'use:sync.list'])
 const OUTPUT = new Set(['create', 'edit', 'complete', 'use:workspace.outputs.prepare'])
 const HUMAN = new Set(['request_user_input'])
 
