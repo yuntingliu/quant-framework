@@ -688,6 +688,91 @@ def test_negative_control_raw_snapshot_export_leaks_through_real_api(api_client,
     public(client.get(path).text)
 
 
+def test_production_preview_comparison_and_rollback_keep_retained_credentials_private(
+    api_client, monkeypatch
+):
+    client, runtime = api_client
+    prefix = "/api/configuration-transfer"
+    store = runtime.backend.store
+    before = store.read_snapshot()
+    response = client.get(prefix + "/export")
+    assert response.status_code == 200
+    public(response.text)
+    document = response.json()
+    document["models"]["profiles"][0]["name"] += " renamed"
+    body = options(document, action="retain")
+
+    def checked_preview(path, payload):
+        response = client.post(prefix + path, json=payload)
+        assert response.status_code == 200, response.text
+        public(response.text)
+        result = response.json()
+        assert result["can_apply"] and result["receipt"]
+        assert len(result["credential_options"]) == sum(
+            len(document[key]["profiles"]) for key in transfer.SERVICES
+        )
+        assert all(row["retain_eligible"] is True for row in result["credential_options"])
+        for key in transfer.SERVICES:
+            assert all(
+                transfer.SECRET[key] not in row for row in result["configuration"][key]["profiles"]
+            )
+        return result
+
+    original = transfer.ConfigurationTransferService._preview
+
+    def unsafe_comparison(self, current, *args, **kwargs):
+        result = original(self, current, *args, **kwargs)
+        # Model a regression at the public response boundary: the raw comparison
+        # input escapes instead of the projected configuration. The actual plan
+        # creation remains safe, and the fixture contains only synthetic keys.
+        result["configuration"] = current["documents"]
+        return result
+
+    def negative_control(path, payload):
+        with monkeypatch.context() as patch:
+            patch.setattr(transfer.ConfigurationTransferService, "_preview", unsafe_comparison)
+            leaked = client.post(prefix + path, json=payload)
+            assert leaked.status_code == 200
+            assert all(secret in leaked.text for secret in CANARIES[:4])
+            with pytest.raises(AssertionError):
+                public(leaked.text)
+
+    negative_control("/preview", body)
+    plan = checked_preview("/preview", body)
+    stale = checked_preview("/preview", body)
+    invalid = copy.deepcopy(body)
+    invalid["configuration"]["rqdata"]["profiles"][0]["name"] = CANARIES[3]
+    rejected = client.post(prefix + "/preview", json=invalid)
+    assert rejected.status_code == 422
+    public(rejected.text)
+    unchanged(before, store.read_snapshot())
+    applied = client.post(prefix + "/apply", json=apply_body(plan))
+    assert applied.status_code == 200, applied.text
+    public(applied.text)
+    applied_snapshot = store.read_snapshot()
+    conflict = client.post(prefix + "/apply", json=apply_body(stale))
+    assert conflict.status_code == 409
+    public(conflict.text)
+    rollback_body = {
+        "operation": applied.json()["operation"],
+        "credential_policy": body["credential_policy"],
+    }
+    negative_control("/rollback/preview", rollback_body)
+    rollback = checked_preview("/rollback/preview", rollback_body)
+    unchanged(applied_snapshot, store.read_snapshot())
+    undo = client.post(prefix + "/rollback/apply", json=apply_body(rollback))
+    assert undo.status_code == 200, undo.text
+    public(undo.text)
+    restored = store.read_snapshot()
+    for key in transfer.SERVICES:
+        assert transfer._rows(restored.documents, key) == transfer._rows(before.documents, key)
+    assert restored.selections == before.selections
+    conflict = client.post(prefix + "/rollback/preview", json=rollback_body)
+    assert conflict.status_code == 409
+    public(conflict.text)
+    public(client.get(prefix + "/export").text)
+
+
 def test_negative_control_destination_identity_bypass_retains_old_key(owned, monkeypatch):
     owner, service = owned
     document = exported(service)

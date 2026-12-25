@@ -181,6 +181,8 @@ test("export downloads exact canonical server content; failure never creates an 
   try {
     handle = async () => new Response(canonical)
     await render(React.createElement(ConfigurationTransfer, { onApplied() {} }))
+    assert.match(document.body.textContent, /Exported JSON includes RQData usernames and server addresses/)
+    assert.match(document.body.textContent, /identify individuals or private servers/)
     await click("Export sanitized JSON"); assert.equal(await downloaded.text(), canonical)
     downloaded = null; handle = async () => reply({ detail: SECRET }, 503)
     await click("Export sanitized JSON"); assert.equal(downloaded, null)
@@ -195,6 +197,12 @@ test("invalid and oversized import stays in memory and cannot be applied", async
   assert.equal(calls.at(-1).body.configuration, "{bad JSON")
   assert.match(document.body.textContent, /not accepted/)
   assert.ok(!document.body.textContent.includes("Confirm import"))
+})
+test("Chinese transfer view discloses account and server metadata before export", async () => {
+  localStorage.setItem("alphalab-language", "zh")
+  await render(React.createElement(ConfigurationTransfer, { onApplied() {} }))
+  assert.match(document.body.textContent, /导出的 JSON 包含 RQData 用户名和服务器地址，可能暴露个人身份或私有服务器信息/)
+  assert.equal(calls.length, 0)
 })
 test("actual server diff, credential eligibility, explicit consent and one-shot private apply", async () => {
   let applied = 0

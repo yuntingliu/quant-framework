@@ -62,6 +62,13 @@ not anonymous. Credential values, credential-presence flags, source diagnostics,
 environment values, runtime paths, private-file contents, research data, reports,
 and unrelated application state have no transfer fields.
 
+**Export privacy:** the credential-free JSON includes saved RQData `user` and
+`host` values, including those belonging to inactive profiles. A username may
+identify a person or account, and a hostname or address may identify a private
+server. Review the exported file before sharing it. These fields remain in the
+portable schema for account identity, retention checks and compatibility with
+existing imports. The transfer UI displays the same disclosure before download.
+
 All three services are required, including empty collections. Profile IDs are
 scoped to their service. Output profiles are sorted by ID; output JSON has
 deterministic ordering. An inactive profile is still included as saved metadata.

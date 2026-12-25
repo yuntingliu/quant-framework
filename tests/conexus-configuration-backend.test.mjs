@@ -175,15 +175,31 @@ test('production entry refuses a SQLite handoff before attempting unavailable co
 test('production JSON entry advertises the exact Python decision using substituted core only', async t => {
   const f = await fixture(t, 'json')
   const core = `
-    export const createLocalRuntime = () => ({ adapter: {}, close() {} });
-    export const createModelCompletion = () => async () => ({ content: 'Synthetic' });
+    import assert from 'node:assert/strict';
+    export const createLocalRuntime = () => ({ adapter: {
+      executeShell: async () => ({ success: true }),
+      executeTool: async () => ({ success: true }),
+    }, close() {} });
+    export const createModelCompletion = profile => async request => {
+      assert.equal(globalThis.outerAuthorityDepth, 1, 'Completion escaped the host authority boundary');
+      assert.equal(profile.apiKey, ${JSON.stringify(KEYS[0])});
+      assert.ok(request.messages.some(message => message.content.includes('Host tool budget:')));
+      return { content: 'Synthetic', tool_calls: request.messages[0]?.content === 'overrun' ? Array.from({ length: 41 }, () => ({})) : [] };
+    };
     export const compileHarnessWorkspace = () => ({});
-    export const createLocalHost = async () => {
+    export const createLocalHost = async ({ complete, runtimeAdapter }) => {
       const hooks = {};
       return { close: async () => hooks.onClose(), app: {
         listeningOrigin: 'http://127.0.0.1:18555', post() {},
         addHook(name, handler) { hooks[name] = handler },
         async listen() {
+          const signal = new AbortController().signal;
+          assert.equal((await complete({ signal, messages: [] })).content, 'Synthetic');
+          await assert.rejects(complete({ signal, messages: [{ role: 'user', content: 'overrun' }] }), /budget exceeded/);
+          assert.equal((await runtimeAdapter.executeShell({ signal })).success, false);
+          const trusted = { definition: { name: 'fixture', code: 'published' }, args: { command: 'workspace.context' }, signal, runId: 'fixture-run' };
+          assert.equal((await runtimeAdapter.executeTool(trusted)).success, true);
+          assert.equal((await runtimeAdapter.executeTool({ ...trusted, definition: { ...trusted.definition, code: 'forged' } })).success, false);
           console.log(JSON.stringify(await hooks.preSerialization({ routeOptions: { url: '/health' } }, {}, { ok: true })));
           await hooks.onClose(); // The real entry retains admission until actual host shutdown.
         }
@@ -192,11 +208,24 @@ test('production JSON entry advertises the exact Python decision using substitut
   `
   const script = `
     import { registerHooks } from 'node:module';
+    import * as realAuthority from ${JSON.stringify(new URL('../integrations/conexus/configuration-authority.mjs', import.meta.url).href)};
+    globalThis.outerAuthorityDepth = 0;
+    globalThis.testAuthority = { ...realAuthority, async openConfigurationAuthority(...args) {
+      const authority = await realAuthority.openConfigurationAuthority(...args);
+      return { ...authority, run(callback, ...parameters) {
+        return authority.run(async () => {
+          globalThis.outerAuthorityDepth++;
+          try { return await callback(); } finally { globalThis.outerAuthorityDepth--; }
+        }, ...parameters);
+      } };
+    } };
     registerHooks({ resolve(specifier, context, next) {
       if (specifier.endsWith('/build/conexus/apps/local-host/src/index.mjs')) return {
         url: ${JSON.stringify('data:text/javascript,' + encodeURIComponent(core))}, shortCircuit: true };
       if (specifier === './research-canvas.mjs') return {
-        url: 'data:text/javascript,export const researchCanvas = async () => ({ nodes: [] })', shortCircuit: true };
+        url: ${JSON.stringify('data:text/javascript,' + encodeURIComponent("export const researchCanvas = async () => ({ nodes: [{ type: 'tool', data: { toolName: 'fixture', code: 'published' } }] })"))}, shortCircuit: true };
+      if (specifier === './configuration-authority.mjs' && context.parentURL?.endsWith('/integrations/conexus/local-host.mjs')) return {
+        url: 'data:text/javascript,export const nativeProfileRoot = globalThis.testAuthority.nativeProfileRoot; export const openConfigurationAuthority = globalThis.testAuthority.openConfigurationAuthority;', shortCircuit: true };
       return next(specifier, context);
     } });
     await import(${JSON.stringify(new URL('../integrations/conexus/local-host.mjs', import.meta.url).href)});

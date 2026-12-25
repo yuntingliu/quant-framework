@@ -75,6 +75,7 @@ export function ConfigurationTransfer({ onApplied, coordinator }: { onApplied: (
   }
   const freshRequired = policy.filter(row => row.action === "replace")
   return <section className="grid gap-3" aria-busy={busy}>
+    <p className="rounded border border-border p-2 text-sm">{tr("Exported JSON includes RQData usernames and server addresses. These may identify individuals or private servers. Review the file before sharing.", "导出的 JSON 包含 RQData 用户名和服务器地址，可能暴露个人身份或私有服务器信息。分享前请检查文件。")}</p>
     <p className="text-sm text-muted-foreground">{tr("Portable metadata only. API keys, passwords, research data, reports and private history are excluded. Transfer requires an authenticated local API origin.", "仅传输可移植元数据，不包含 API 密钥、密码、研究数据、报告或私有历史。需要经过验证的本地 API 来源。")}</p>
     {code && <ConfigurationNotice code={code} />}
     {tracking.code && <ConfigurationNotice code={tracking.code} />}
