@@ -1,9 +1,12 @@
 """Build metadata for local development and immutable server releases."""
+
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import tempfile
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
@@ -38,13 +41,22 @@ def _release_metadata() -> dict[str, Any]:
 
 def _git_hash() -> str | None:
     try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "--short=12", "HEAD"],
-            cwd=REPO_ROOT,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=2,
-        ).strip()
+        # A Git launcher or descendant can retain a Windows stdout pipe after
+        # the timed-out process is killed. Waiting for that pipe's EOF can
+        # indefinitely delay /api/health. Read a bounded regular file instead.
+        with tempfile.TemporaryFile() as output:
+            subprocess.run(
+                ["git", "rev-parse", "--short=12", "HEAD"],
+                cwd=REPO_ROOT,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+                check=True,
+            )
+            output.seek(0)
+            value = output.read(65).strip()
+        return value.decode("ascii") if re.fullmatch(rb"[0-9a-f]{12,64}", value) else None
     except (OSError, subprocess.SubprocessError):
         return None
 

@@ -8,12 +8,14 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from alphalab.utils.configuration_backend import ConfigurationBackend
 from alphalab.utils.env import load_env_files
 from alphalab.utils.paths import RUNTIME_DIR
 
@@ -25,11 +27,16 @@ def _free_port() -> int:
 
 
 @contextmanager
-def local_agent(root: Path, *, api_port: int, agent_port: int = 0) -> Iterator[subprocess.Popen]:
+def _local_agent(
+    root: Path, *, api_port: int, agent_port: int = 0, configuration_backend: ConfigurationBackend
+) -> Iterator[subprocess.Popen]:
     """Start one local host and clean up only the process owned by this launcher."""
 
     import httpx
 
+    # Refuse authority conflicts before runtime checks, token reads or npm work.
+    with configuration_backend.borrow():
+        pass
     load_env_files()
     node = shutil.which("node")
     npm = shutil.which("npm")
@@ -59,7 +66,9 @@ def local_agent(root: Path, *, api_port: int, agent_port: int = 0) -> Iterator[s
             check.bind(("127.0.0.1", port))
         except OSError as exc:
             raise RuntimeError(f"Local Agent port {port} is already in use.") from exc
-    state = RUNTIME_DIR.resolve() / "conexus"
+    if configuration_backend.mode != "json":
+        raise RuntimeError("The production Agent requires the coordinated JSON backend.")
+    state = configuration_backend.root / "conexus"
     secret_root = state / "secrets"
     secret_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     admin_path = secret_root / "admin-token"
@@ -81,6 +90,8 @@ def local_agent(root: Path, *, api_port: int, agent_port: int = 0) -> Iterator[s
         "ALPHALAB_API_ORIGIN": f"http://127.0.0.1:{api_port}",
         "ALPHALAB_AGENT_MODE": "local",
         "ALPHALAB_AGENT_PARENT_PIPE": "1",
+        "ALPHALAB_AGENT_CONFIGURATION_DECISION": json.dumps(configuration_backend.node_contract()),
+        "ALPHALAB_AUTHORITY_PYTHON": sys.executable,
     }
     log_path = state / "host.log"
     # Windows helpers are hidden; stdout/stderr stay in the local diagnostic log.
@@ -112,6 +123,7 @@ def local_agent(root: Path, *, api_port: int, agent_port: int = 0) -> Iterator[s
                         connected = json.loads(connection.read_text(encoding="utf-8"))
                         origin = f"http://127.0.0.1:{port}"
                         if connected.get("pid") == child.pid and connected.get("origin") == origin:
+                            configuration_backend.verify_agent_identity(connected.get("configuration"))
                             response = client.get(f"{origin}/api/public/harnesses/alphalab-research-agent/descriptor")
                             if response.status_code == 200:
                                 break
@@ -149,25 +161,72 @@ def local_agent(root: Path, *, api_port: int, agent_port: int = 0) -> Iterator[s
                     os.environ[name] = value
 
 
+@contextmanager
+def local_agent(root: Path, *, api_port: int, agent_port: int = 0) -> Iterator[subprocess.Popen]:
+    """Hold a shared installation lease throughout the existing Host lifecycle."""
+    with ConfigurationBackend.production(RUNTIME_DIR.resolve()) as backend:
+        with backend.scope():
+            if backend.mode == "sqlite":
+                from alphalab.utils.configuration_agent import managed_configuration_agent
+                with managed_configuration_agent(
+                    backend, api_origin=f"http://127.0.0.1:{api_port}"
+                ) as connection:
+                    yield connection
+                return
+            with _local_agent(
+                root, api_port=api_port, agent_port=agent_port, configuration_backend=backend
+            ) as child:
+                yield child
+
+
 def serve_with_local_agent(root: Path, *, host: str, port: int, agent_port: int = 0) -> None:
+    from contextlib import ExitStack
+
     import uvicorn
 
-    with local_agent(root, api_port=port, agent_port=agent_port) as child:
-        server = uvicorn.Server(uvicorn.Config("apps.api.main:app", host=host, port=port))
+    from alphalab.utils.configuration_agent import managed_configuration_agent
+
+    with ExitStack() as lifetime:
+        backend = lifetime.enter_context(ConfigurationBackend.production(RUNTIME_DIR.resolve()))
+        lifetime.enter_context(backend.scope())
+        if backend.mode == "sqlite":
+            if host not in {"127.0.0.1", "0.0.0.0"}:
+                raise RuntimeError("The owned SQLite Agent requires an IPv4 loopback-accessible API.")
+            child = lifetime.enter_context(managed_configuration_agent(
+                backend, api_origin=f"http://127.0.0.1:{port}"
+            ))
+        else:
+            child = lifetime.enter_context(_local_agent(
+                root, api_port=port, agent_port=agent_port, configuration_backend=backend
+            ))
+        from apps.api.main import app
+
+        app.state.configuration_backend = backend
+        app.state.configuration_api_origin = f"http://127.0.0.1:{port}"
+        if backend.mode == "sqlite":
+            app.state.configuration_agent = child
         stopped = threading.Event()
+        watcher = None
 
-        def monitor() -> None:
-            while not stopped.wait(0.5):
-                if child.poll() is not None:
-                    server.should_exit = True
-                    return
-
-        watcher = threading.Thread(target=monitor, daemon=True)
-        watcher.start()
         try:
+            server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, timeout_graceful_shutdown=10))
+
+            def monitor() -> None:
+                while not stopped.wait(0.5):
+                    if child.poll() is not None:
+                        server.should_exit = True
+                        return
+
+            watcher = threading.Thread(target=monitor, daemon=True)
+            watcher.start()
             server.run()
             if child.poll() is not None:
                 raise RuntimeError("The local Conexus Agent stopped unexpectedly; inspect data/runtime/conexus/host.log.")
         finally:
             stopped.set()
-            watcher.join(timeout=2)
+            if watcher is not None and watcher.ident is not None:
+                watcher.join(timeout=2)
+            del app.state.configuration_backend
+            del app.state.configuration_api_origin
+            if hasattr(app.state, "configuration_agent"):
+                del app.state.configuration_agent

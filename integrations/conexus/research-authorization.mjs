@@ -79,7 +79,11 @@ export function researchAuthorization(adapter, tools, { authorize } = {}) {
 }
 
 /** Reuse authenticated Run polling and interaction UI; no credentials enter the model. */
-export function installResearchAuthorization(host, policy) {
+export function installResearchAuthorization(host, policy, {
+  readApprovalRun = request => host.app.inject({ method: 'GET',
+    url: `/api/public/runs/${encodeURIComponent(request.params.id)}`,
+    headers: { authorization: request.headers.authorization ?? '' } }),
+} = {}) {
   host.app.addHook('preSerialization', async (request, _reply, payload) => {
     if (request.method === 'GET' && request.routeOptions.url === '/api/public/runs/:id' && payload?.run) {
       const interaction = policy.interaction(payload.run.id)
@@ -92,9 +96,7 @@ export function installResearchAuthorization(host, policy) {
     const pending = policy.interaction(request.params.id)
     if (!pending || pending.id !== request.params.interaction) return
     // Authenticate using the core route before resolving anything, including a denial.
-    const snapshot = await host.app.inject({ method: 'GET',
-      url: `/api/public/runs/${encodeURIComponent(request.params.id)}`,
-      headers: { authorization: request.headers.authorization ?? '' } })
+    const snapshot = await readApprovalRun(request)
     if (snapshot.statusCode !== 200) return reply.code(snapshot.statusCode).send(snapshot.json())
     if (!['Approve', 'Deny'].includes(request.body?.answer))
       return reply.code(422).send({ error: 'Choose Approve or Deny for this operation.' })

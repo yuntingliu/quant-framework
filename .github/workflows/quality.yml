@@ -80,8 +80,8 @@ jobs:
       - run: python scripts/build_conexus_runtime.py
       - run: python scripts/check_conexus_runtime.py
       - run: node --test "tests/conexus-*.test.mjs"
+      - run: python -m pytest tests/api/test_local_agent_integration.py tests/api/test_committed_configuration_local_agent.py tests/contracts/test_conexus_distribution.py -q
       - run: npm --prefix build/conexus audit --omit=dev
-      - run: python -m pytest tests/api/test_local_agent_integration.py tests/contracts/test_conexus_distribution.py -q
       - name: Minimal Agent demo
         run: node examples/conexus/minimal-agent/main.mjs
       - name: Financial integration demo

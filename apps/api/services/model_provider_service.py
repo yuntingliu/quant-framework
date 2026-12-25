@@ -7,16 +7,18 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from alphalab.utils.paths import RUNTIME_DIR
+from alphalab.utils.configuration_maintenance import legacy_settings_operation
+from alphalab.utils.private_settings import runtime_root
 
 _LOCK = threading.RLock()
 
 
 def settings_path() -> Path:
-    root = Path(os.getenv("ALPHALAB_RUNTIME_DIR", str(RUNTIME_DIR))).expanduser()
+    root = runtime_root()
     return root / "conexus" / "secrets" / "model-providers.json"
 
 
+@legacy_settings_operation(lambda: settings_path())
 def read_settings() -> dict:
     path = settings_path()
     if not path.exists():
@@ -44,6 +46,7 @@ def validate_profile(profile: dict) -> dict:
     return result
 
 
+@legacy_settings_operation(lambda: settings_path())
 def active_profile() -> dict | None:
     settings = read_settings()
     for row in settings["profiles"]:
@@ -59,27 +62,27 @@ def active_profile() -> dict | None:
     return None
 
 
+@legacy_settings_operation(lambda: settings_path())
 def public_settings() -> dict:
     settings = read_settings()
     profile = active_profile()
     return {
         "mode": os.getenv("ALPHALAB_AGENT_MODE", "remote"),
         "active_id": profile["id"] if profile else None,
+        # The legacy environment profile also uses the label "environment".
+        # Report provenance from the native selection, never infer it from ID.
+        "source": "saved" if settings["active_id"] is not None else "environment",
         "profiles": [{key: value for key, value in row.items() if key != "api_key"}
                      | {"has_api_key": bool(row.get("api_key"))} for row in settings["profiles"]],
         "environment_configured": bool(os.getenv("CONEXUS_MODEL_BASE_URL") and os.getenv("CONEXUS_MODEL_ID")),
     }
 
 
+@legacy_settings_operation(lambda: settings_path())
 def save_profile(profile: dict, *, activate: bool) -> dict:
     with _LOCK:
         settings = read_settings()
-        previous = next((row for row in settings["profiles"] if row["id"] == profile["id"]), None)
-        # Empty input preserves a stored key only when the destination is unchanged.
-        # A provider switch must never send an old provider's key to another origin.
-        if not profile.get("api_key") and previous and profile["base_url"].strip().rstrip("/") == previous["base_url"]:
-            profile = {**profile, "api_key": previous.get("api_key", "")}
-        profile = validate_profile(profile)
+        profile = prepare_profile(profile, settings)
         rows = [row for row in settings["profiles"] if row["id"] != profile["id"]]
         if len(rows) >= 20:
             raise ValueError("At most 20 provider profiles are supported.")
@@ -98,8 +101,19 @@ def save_profile(profile: dict, *, activate: bool) -> dict:
     return public_settings()
 
 
+@legacy_settings_operation(lambda: settings_path())
 def resolve_test_profile(profile: dict) -> dict:
-    previous = next((row for row in read_settings()["profiles"] if row["id"] == profile["id"]), None)
-    if not profile.get("api_key") and previous and profile["base_url"].strip().rstrip("/") == previous["base_url"]:
+    return prepare_profile(profile, read_settings())
+
+
+def prepare_profile(profile: dict, settings: dict) -> dict:
+    """Resolve same-destination retention against supplied saved state only."""
+    previous = next((row for row in settings["profiles"] if row["id"] == profile["id"]), None)
+    # Changing the destination must never forward another provider's key.
+    if (
+        not profile.get("api_key")
+        and previous
+        and profile["base_url"].strip().rstrip("/") == previous["base_url"]
+    ):
         profile = {**profile, "api_key": previous.get("api_key", "")}
     return validate_profile(profile)

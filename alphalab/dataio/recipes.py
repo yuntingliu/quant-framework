@@ -8,6 +8,7 @@ import hashlib
 import io
 import multiprocessing
 import re
+import threading
 import time
 import traceback
 import types
@@ -24,10 +25,12 @@ from alphalab.dataio.rq_templates import (
     get_rq_sync_template,
     list_rq_sync_templates,
 )
+from alphalab.utils.configuration_maintenance import execution_access, hold_worker_execution
 
 RQDATA_PYTHON_DOCS_URL = "https://www.ricequant.com/doc/rqdata/python/index-rqdatac"
 MAX_RECIPE_SOURCE_BYTES = 300_000
 MAX_RECIPE_LOG_CHARS = 20_000
+_PROBE_EXECUTION_LOCK = threading.Lock()
 _LEGACY_VISIBLE_NORMALIZED_HASHES = {
     "rq.a_share_daily": {
         "6cc97280b1486761da9abd396c12372f0c682e798ab5a112fd0853b34dfe549f",
@@ -913,7 +916,50 @@ def execute_data_recipe(
     root: str | Path | None = None,
     timeout_seconds: float = 1800.0,
     cancelled: Callable[[], bool] | None = None,
+    execution=None,
+    configuration_backend=None,
 ) -> dict[str, Any]:
+    from alphalab.utils.configuration_decision import check_backend_authority
+    from alphalab.utils.paths import RUNTIME_DIR
+
+    location = Path(root) if root is not None else RUNTIME_DIR
+    with execution_access(location):
+        if configuration_backend is None:
+            check_backend_authority(location, backend="json")
+        else:
+            from alphalab.utils.configuration_backend import ConfigurationBackend
+            from alphalab.utils.configuration_store import ConfigurationStoreError
+
+            if (
+                type(configuration_backend) is not ConfigurationBackend
+                or configuration_backend.root != location
+                or execution is None
+            ):
+                raise ConfigurationStoreError("INVALID_ARGUMENT")
+            with configuration_backend.borrow():
+                return _execute_data_recipe(
+                    source,
+                    mode=mode,
+                    root=root,
+                    timeout_seconds=timeout_seconds,
+                    cancelled=cancelled,
+                    execution=execution,
+                )
+        return _execute_data_recipe(
+            source,
+            mode=mode,
+            root=root,
+            timeout_seconds=timeout_seconds,
+            cancelled=cancelled,
+            execution=execution,
+        )
+
+
+def _execute_data_recipe(source, *, mode, root, timeout_seconds, cancelled, execution):
+    if execution is not None:
+        return execution(
+            source, mode=mode, root=root, timeout_seconds=timeout_seconds, cancelled=cancelled
+        )
     inspection = inspect_data_recipe_source(source)
     context = multiprocessing.get_context("spawn")
     parent, child = context.Pipe(duplex=False)
@@ -970,11 +1016,31 @@ def execute_data_recipe(
 def probe_data_recipe(source: str, *, mode: str = "plan", root: str | Path | None = None) -> dict:
     """Execute in-process for tests and controlled callers that cannot spawn."""
 
+    import alphalab.data_sdk.v1 as data_sdk_v1
+    import alphalab.data_sdk.v1.recipe as recipe_module
+    from alphalab.data_sdk.v1.recipe import RQDataAPI
+
     inspect_data_recipe_source(source)
-    return _execute_loaded_recipe(source, mode=mode, root=str(root) if root is not None else None)
+    with _PROBE_EXECUTION_LOCK:
+        previous_sdk_proxy = data_sdk_v1.rq
+        previous_recipe_proxy = recipe_module.rq
+        isolated_proxy = RQDataAPI()
+        data_sdk_v1.rq = isolated_proxy
+        recipe_module.rq = isolated_proxy
+        try:
+            return _execute_loaded_recipe(
+                source,
+                mode=mode,
+                root=str(root) if root is not None else None,
+            )
+        finally:
+            recipe_module.rq = previous_recipe_proxy
+            data_sdk_v1.rq = previous_sdk_proxy
 
 
-def _execute_loaded_recipe(source: str, *, mode: str, root: str | None) -> dict[str, Any]:
+def _execute_loaded_recipe(
+    source: str, *, mode: str, root: str | None, context_factory=None
+) -> dict[str, Any]:
     module = types.ModuleType("alphalab_user_data_recipe")
     module.__file__ = "<alphalab-data-recipe>"
     exec(compile(source, module.__file__, "exec"), module.__dict__)
@@ -985,7 +1051,7 @@ def _execute_loaded_recipe(source: str, *, mode: str, root: str | None) -> dict[
     ]
     if len(functions) != 1:
         raise DataRecipeError("runtime requires exactly one data recipe", phase="register")
-    context = DataRecipeContext(mode=mode, root=root)
+    context = (context_factory or DataRecipeContext)(mode=mode, root=root)
     returned = functions[0](context)
     sync_request: dict[str, Any] | None
     if isinstance(returned, RQSyncRequest):
@@ -1012,6 +1078,18 @@ def _execute_loaded_recipe(source: str, *, mode: str, root: str | None) -> dict[
 
 
 def _recipe_worker(connection: Connection, source: str, mode: str, root: str | None) -> None:
+    from alphalab.utils.configuration_decision import check_backend_authority
+    from alphalab.utils.paths import RUNTIME_DIR
+
+    location = Path(root) if root is not None else RUNTIME_DIR
+    hold_worker_execution(location)
+    check_backend_authority(location, backend="json")
+    _admitted_recipe_worker(connection, source, mode, root)
+
+
+def _admitted_recipe_worker(
+    connection: Connection, source: str, mode: str, root: str | None
+) -> None:
     stdout = io.StringIO()
     stderr = io.StringIO()
     try:

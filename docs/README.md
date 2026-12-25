@@ -34,6 +34,20 @@ logic. These describe the pinned core snapshot and are validated by
 
 - [Deployment branches and dev3](09_DEPLOYMENT_BRANCHES.md): exact deployed revision, legacy branch mapping, local architecture, private configuration and management.
 - [Local deployment](07_LOCAL_DEPLOYMENT.md): bundled Conexus runtime and model-provider settings.
+- [Personal configuration](guides/personal-configuration.md): unified Models/Search/RQData settings, explicit tests, sanitized transfer, rollback and acceptance evidence.
+- [Configuration transfer](guides/configuration-transfer.md): portable schema, coherent export, private previews, atomic SQLite import and safe logical rollback APIs.
+- [Isolated Node configuration reader](guides/configuration-store-node.md): read-only Python-store interoperability, Worker lifecycle, private snapshots, and runtime limitations.
+- [Inactive Python configuration services](guides/configuration-store-python-services.md): explicitly injected SQLite services, consistent profile edits, credential rules, and deferred runtime cutover.
+- [Inactive runtime configuration bindings](guides/configuration-runtime.md): explicit Agent composition, separate model/search capture timing, RQData job bindings, and coordinated cutover prerequisites.
+- [Explicit offline configuration migration](guides/configuration-offline-migration.md): maintenance exclusion, saved credential/selection preservation, Python/Node verification, and interrupted-outcome handling without activation.
+- [Coordinated backend preparation](guides/configuration-backend-selection.md): explicit model/search bindings, installation ownership, Python/Node agreement and deferred activation boundaries.
+- [Isolated SQLite RQData execution](guides/configuration-rq-execution.md): per-job process isolation, private recipe IPC, rotation/restart semantics and deployment prerequisites.
+- [Offline deployment and private backups](guides/configuration-deployment.md): cooperative worker draining, recursive SQLite backups, guarded JSON deployment writes and disabled historical restore.
+- [Authenticated managed Agent connection](guides/configuration-agent-connection.md): private owner/process agreement, pinned credential dispatch, fail-closed SQLite search tests and deferred production activation.
+- [Inactive durable backend decision](guides/configuration-durable-decision.md): strict record states, offline first-generation preflight, write-once candidate publication and remaining cutover prerequisites.
+- [Durable authority enforcement](guides/configuration-authority-enforcement.md): checked startup and legacy access, actual Node admission leases and fail-closed production SQLite prerequisites.
+- [Coordinated durable activation](guides/configuration-durable-activation.md): explicit offline publication, immutable ancestry, complete owned API/Agent runtime, restart and recovery limitations.
+- [Configuration recovery and credential history](guides/configuration-recovery-security.md): read-only state inspection, explicit same-installation journal recovery, private history redaction, backup provenance and disabled historical restore.
 - [Deployment acceptance](08_LOCAL_DEPLOYMENT_VALIDATION.md): verification before promotion.
 
 - [Deployment](05_DEPLOYMENT.md): building, configuration, persistence, updates, and operational checks.
