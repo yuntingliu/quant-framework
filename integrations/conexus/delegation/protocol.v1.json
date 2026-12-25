@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "protocol.v1.json",
+  "title": "Generic Serial Delegation Protocol v1.0",
+  "description": "Static data contract for generic serial parent-child delegation. It declares request and result shapes only: no runtime reference verification, budget settlement, or task registration is expressed here. A completed result is pending acceptance and is not an acceptance receipt.",
+  "type": "object",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/delegation_request"
+    },
+    {
+      "$ref": "#/$defs/delegation_result"
+    }
+  ],
+  "$defs": {
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "A string containing at least one non-whitespace character."
+    },
+    "sha256_digest": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Fixed 64-character lowercase hexadecimal SHA-256 digest."
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256_digest"
+        }
+      },
+      "description": "Pinned source, data, evidence, or output reference."
+    },
+    "reference_list": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/reference"
+      }
+    },
+    "delegation_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "root_run_id",
+        "parent_task_id",
+        "child_task_id",
+        "attempt_id",
+        "role",
+        "requirements",
+        "inputs",
+        "source_refs",
+        "data_refs",
+        "output_schema_id",
+        "completion_criteria",
+        "permissions",
+        "budget"
+      ],
+      "properties": {
+        "kind": {
+          "const": "delegation_request"
+        },
+        "version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "root_run_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "parent_task_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "child_task_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "role": {
+          "$ref": "#/$defs/non_empty_string",
+          "description": "Generic role name; no financial review role or field is required."
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/non_empty_string"
+          }
+        },
+        "inputs": {
+          "type": "object",
+          "description": "Open business input payload."
+        },
+        "source_refs": {
+          "$ref": "#/$defs/reference_list"
+        },
+        "data_refs": {
+          "$ref": "#/$defs/reference_list"
+        },
+        "output_schema_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "completion_criteria": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/non_empty_string"
+          }
+        },
+        "permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "tools",
+            "write_scopes",
+            "allow_execution"
+          ],
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/non_empty_string"
+              }
+            },
+            "write_scopes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/non_empty_string"
+              }
+            },
+            "allow_execution": {
+              "type": "boolean"
+            }
+          }
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "timeout_ms",
+            "max_tokens",
+            "max_cost_micros"
+          ],
+          "properties": {
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_tokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_cost_micros": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "source_refs"
+          ],
+          "properties": {
+            "source_refs": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "data_refs"
+          ],
+          "properties": {
+            "data_refs": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      ],
+      "description": "Generic serial delegation request; either source_refs or data_refs must be non-empty, and both may be non-empty."
+    },
+    "delegation_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "root_run_id",
+        "parent_task_id",
+        "child_task_id",
+        "attempt_id",
+        "status",
+        "evidence_refs",
+        "output_refs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "delegation_result"
+        },
+        "version": {
+          "type": "string",
+          "const": "1.0"
+        },
+        "root_run_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "parent_task_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "child_task_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "blocked",
+            "incomplete",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "result": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Open business result payload; allowed only for completed and still pending acceptance."
+        },
+        "reason": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "evidence_refs": {
+          "$ref": "#/$defs/reference_list"
+        },
+        "output_refs": {
+          "$ref": "#/$defs/reference_list"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "type": "object",
+                "minProperties": 1
+              },
+              "evidence_refs": {
+                "type": "array",
+                "minItems": 1
+              },
+              "reason": false
+            }
+          },
+          "else": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/non_empty_string"
+              },
+              "result": false
+            }
+          }
+        }
+      ],
+      "description": "Generic serial delegation result; completed requires a non-empty result object and at least one evidence reference with no reason, while all other statuses require a non-empty reason and forbid result."
+    }
+  }
+}
