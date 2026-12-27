@@ -1,0 +1,421 @@
+{
+ "start": "2022-01-04",
+ "end": "2024-12-31",
+ "sessions": 726,
+ "funds": {
+  "equal": {
+   "annual_return": -0.11305456833473249,
+   "volatility": 0.2139629580059742,
+   "max_drawdown": 0.4445299135056249,
+   "active_return": -0.06238326211722272,
+   "active_volatility": 0.044710416061892445,
+   "skill": -1.3952735763153228
+  },
+  "calm": {
+   "annual_return": -0.10894591446881874,
+   "volatility": 0.21460644565014592,
+   "max_drawdown": 0.441058253962313,
+   "active_return": -0.05763123738192411,
+   "active_volatility": 0.04352643590905955,
+   "skill": -1.324051376555019
+  },
+  "chase": {
+   "annual_return": -0.0329569961517302,
+   "volatility": 0.2025503670670814,
+   "max_drawdown": 0.3436628432115605,
+   "active_return": 0.02169647691850545,
+   "active_volatility": 0.08044991774018316,
+   "skill": 0.2696892368314814
+  },
+  "desk": {
+   "annual_return": -0.09531605298975787,
+   "volatility": 0.21945419582541856,
+   "max_drawdown": 0.44302380221797577,
+   "active_return": -0.0414166631868407,
+   "active_volatility": 0.049728484974525214,
+   "skill": -0.8328559216726094
+  },
+  "separate": {
+   "annual_return": -0.11771791214956628,
+   "volatility": 0.21393947773127533,
+   "max_drawdown": 0.4520509376625935,
+   "active_return": -0.06765645623471432,
+   "active_volatility": 0.04476125576258882,
+   "skill": -1.5114959373249124
+  }
+ },
+ "market": {
+  "annual_return": -0.060339046896930926,
+  "volatility": 0.23509162656098,
+  "max_drawdown": 0.38927162565859397,
+  "active_return": -0.03477540172734157,
+  "active_volatility": 0.23509162656098,
+  "skill": -0.1479227577606693
+ },
+ "pods": {
+  "momentum": {
+   "annual_return": -0.2001372865293929,
+   "volatility": 0.26150259147114996,
+   "max_drawdown": 0.5718360056355156,
+   "active_return": -0.1543743325482816,
+   "active_volatility": 0.14784578559216263,
+   "skill": -1.0441578157265041
+  },
+  "reversal": {
+   "annual_return": -0.13322238862869096,
+   "volatility": 0.27151636305479904,
+   "max_drawdown": 0.5226548391671684,
+   "active_return": -0.07154300450133923,
+   "active_volatility": 0.11833243255730226,
+   "skill": -0.6045933727145739
+  },
+  "low_vol": {
+   "annual_return": -0.03659542874792587,
+   "volatility": 0.16529504120974242,
+   "max_drawdown": 0.322296146717274,
+   "active_return": 0.011145464762768422,
+   "active_volatility": 0.12977366539766882,
+   "skill": 0.08588387118923616
+  },
+  "quiet": {
+   "annual_return": 0.004921114931877968,
+   "volatility": 0.2443851308057746,
+   "max_drawdown": 0.33772622044719613,
+   "active_return": 0.06936182807457705,
+   "active_volatility": 0.09062524932402628,
+   "skill": 0.765369790339303
+  },
+  "trend": {
+   "annual_return": -0.26541388029210056,
+   "volatility": 0.26229187345638977,
+   "max_drawdown": 0.6299833153067624,
+   "active_return": -0.23916332422240524,
+   "active_volatility": 0.17801435840097077,
+   "skill": -1.3435058068950747
+  },
+  "value": {
+   "annual_return": 0.011445713558568826,
+   "volatility": 0.2093147567607108,
+   "max_drawdown": 0.2713116983963134,
+   "active_return": 0.06805195099364314,
+   "active_volatility": 0.11806326617283389,
+   "skill": 0.5764024086375966
+  },
+  "earnings_yield": {
+   "annual_return": -0.05947315905495976,
+   "volatility": 0.21673188075796873,
+   "max_drawdown": 0.33419963475365944,
+   "active_return": -0.0031022649500452794,
+   "active_volatility": 0.11645617876876183,
+   "skill": -0.026638903859323864
+  },
+  "quality": {
+   "annual_return": -0.2305513806644861,
+   "volatility": 0.24176162745468052,
+   "max_drawdown": 0.6160292648581941,
+   "active_return": -0.19808966187432658,
+   "active_volatility": 0.09880830639305324,
+   "skill": -2.004787543734819
+  },
+  "growth": {
+   "annual_return": -0.15126711308874097,
+   "volatility": 0.26284100286305856,
+   "max_drawdown": 0.5382799733616366,
+   "active_return": -0.09475282659142664,
+   "active_volatility": 0.09732373864989946,
+   "skill": -0.9735839159681164
+  },
+  "margin": {
+   "annual_return": -0.12305251075204338,
+   "volatility": 0.2753462130949365,
+   "max_drawdown": 0.4861219531308436,
+   "active_return": -0.05900643935217197,
+   "active_volatility": 0.1196502550733312,
+   "skill": -0.4931576561705458
+  }
+ },
+ "versus_equal": {
+  "desk": {
+   "gain": 0.02096659893038202,
+   "low": -0.02246117101330005,
+   "high": 0.06299540513425037,
+   "chance_positive": 0.8162
+  },
+  "chase": {
+   "gain": 0.08407973903572817,
+   "low": 0.025725925959528533,
+   "high": 0.14121956221727844,
+   "chance_positive": 0.9974
+  },
+  "calm": {
+   "gain": 0.00475202473529861,
+   "low": -0.005607908342088481,
+   "high": 0.01480661202343823,
+   "chance_positive": 0.8158
+  }
+ },
+ "crossing": {
+  "traded_alone_per_year": 19.620314044904713,
+  "traded_market_per_year": 16.40294670900662,
+  "trading_avoided": 0.1639814392641501,
+  "saved_per_year": 0.005273419029533677,
+  "versus_separate": {
+   "gain": 0.0052731941174916095,
+   "low": 0.0048509294513661375,
+   "high": 0.005736227751301036,
+   "chance_positive": 1.0
+  }
+ },
+ "pod_correlation": {
+  "momentum": {
+   "momentum": 1.0,
+   "reversal": 0.0928,
+   "low_vol": -0.0354,
+   "quiet": -0.3801,
+   "trend": 0.4688,
+   "value": -0.04,
+   "earnings_yield": -0.089,
+   "quality": -0.1999,
+   "growth": -0.0057,
+   "margin": -0.1175
+  },
+  "reversal": {
+   "momentum": 0.0928,
+   "reversal": 1.0,
+   "low_vol": -0.0868,
+   "quiet": -0.0679,
+   "trend": -0.205,
+   "value": -0.1173,
+   "earnings_yield": -0.0746,
+   "quality": 0.0929,
+   "growth": 0.0663,
+   "margin": 0.0095
+  },
+  "low_vol": {
+   "momentum": -0.0354,
+   "reversal": -0.0868,
+   "low_vol": 1.0,
+   "quiet": 0.216,
+   "trend": 0.0318,
+   "value": 0.692,
+   "earnings_yield": 0.6378,
+   "quality": 0.2508,
+   "growth": -0.1728,
+   "margin": -0.0172
+  },
+  "quiet": {
+   "momentum": -0.3801,
+   "reversal": -0.0679,
+   "low_vol": 0.216,
+   "quiet": 1.0,
+   "trend": -0.3267,
+   "value": 0.3055,
+   "earnings_yield": 0.1437,
+   "quality": -0.1619,
+   "growth": -0.2394,
+   "margin": 0.0718
+  },
+  "trend": {
+   "momentum": 0.4688,
+   "reversal": -0.205,
+   "low_vol": 0.0318,
+   "quiet": -0.3267,
+   "trend": 1.0,
+   "value": 0.1219,
+   "earnings_yield": 0.0066,
+   "quality": -0.2831,
+   "growth": -0.0514,
+   "margin": -0.1139
+  },
+  "value": {
+   "momentum": -0.04,
+   "reversal": -0.1173,
+   "low_vol": 0.692,
+   "quiet": 0.3055,
+   "trend": 0.1219,
+   "value": 1.0,
+   "earnings_yield": 0.7943,
+   "quality": 0.0094,
+   "growth": -0.168,
+   "margin": -0.0907
+  },
+  "earnings_yield": {
+   "momentum": -0.089,
+   "reversal": -0.0746,
+   "low_vol": 0.6378,
+   "quiet": 0.1437,
+   "trend": 0.0066,
+   "value": 0.7943,
+   "earnings_yield": 1.0,
+   "quality": 0.3384,
+   "growth": 0.0255,
+   "margin": -0.0946
+  },
+  "quality": {
+   "momentum": -0.1999,
+   "reversal": 0.0929,
+   "low_vol": 0.2508,
+   "quiet": -0.1619,
+   "trend": -0.2831,
+   "value": 0.0094,
+   "earnings_yield": 0.3384,
+   "quality": 1.0,
+   "growth": 0.3348,
+   "margin": 0.2725
+  },
+  "growth": {
+   "momentum": -0.0057,
+   "reversal": 0.0663,
+   "low_vol": -0.1728,
+   "quiet": -0.2394,
+   "trend": -0.0514,
+   "value": -0.168,
+   "earnings_yield": 0.0255,
+   "quality": 0.3348,
+   "growth": 1.0,
+   "margin": -0.3303
+  },
+  "margin": {
+   "momentum": -0.1175,
+   "reversal": 0.0095,
+   "low_vol": -0.0172,
+   "quiet": 0.0718,
+   "trend": -0.1139,
+   "value": -0.0907,
+   "earnings_yield": -0.0946,
+   "quality": 0.2725,
+   "growth": -0.3303,
+   "margin": 1.0
+  }
+ },
+ "separate_bets": 7.389436589045705,
+ "reviews": 37,
+ "sensitivity": [
+  {
+   "case": "base case",
+   "desk_gain": 0.02096659893038202,
+   "low": -0.02246117101330005,
+   "high": 0.06299540513425037,
+   "crossing_gain": 0.0052731941174916095
+  },
+  {
+   "case": "half the trading cost",
+   "desk_gain": 0.021111417208718408,
+   "low": -0.022759590306920905,
+   "high": 0.06440315218387892,
+   "crossing_gain": 0.002862209523982066
+  },
+  {
+   "case": "double the trading cost",
+   "desk_gain": 0.02697151188128682,
+   "low": -0.017527385573318937,
+   "high": 0.06947068069225906,
+   "crossing_gain": 0.009283310672218532
+  },
+  {
+   "case": "ignore price limits",
+   "desk_gain": 0.017951060104902265,
+   "low": -0.02448305495032052,
+   "high": 0.06010562887274562,
+   "crossing_gain": 0.005301176763014581
+  },
+  {
+   "case": "shorter memory (1 year)",
+   "desk_gain": 0.029956477186098368,
+   "low": -0.003859172606614508,
+   "high": 0.06669769068985028,
+   "crossing_gain": 0.0052731941174916095
+  },
+  {
+   "case": "believe records more",
+   "desk_gain": 0.037216877308568375,
+   "low": -0.012780535946220431,
+   "high": 0.08644297499942313,
+   "crossing_gain": 0.0052731941174916095
+  },
+  {
+   "case": "cut losing pods",
+   "desk_gain": 0.039309610206534666,
+   "low": -0.0033146993308807056,
+   "high": 0.08405040234151447,
+   "crossing_gain": 0.0052731941174916095
+  },
+  {
+   "case": "allow copycats",
+   "desk_gain": 0.03968746610748881,
+   "low": 0.003051215079109634,
+   "high": 0.07702880073528705,
+   "crossing_gain": 0.0052731941174916095
+  },
+  {
+   "case": "without momentum",
+   "desk_gain": 0.019193901952921564,
+   "low": -0.020684249507442624,
+   "high": 0.05801255506466738,
+   "crossing_gain": 0.004421308998816794
+  },
+  {
+   "case": "without reversal",
+   "desk_gain": 0.026656770421040036,
+   "low": -0.019764223675823634,
+   "high": 0.07247196433441694,
+   "crossing_gain": 0.0019109858786394579
+  },
+  {
+   "case": "without low_vol",
+   "desk_gain": 0.03616788405220742,
+   "low": -0.0064941908207115,
+   "high": 0.08005190140133585,
+   "crossing_gain": 0.005346890785008048
+  },
+  {
+   "case": "without quiet",
+   "desk_gain": -0.006843539803124897,
+   "low": -0.041670820699207384,
+   "high": 0.023499807077053774,
+   "crossing_gain": 0.005338243115690768
+  },
+  {
+   "case": "without trend",
+   "desk_gain": 0.011886861143408574,
+   "low": -0.024279849826128495,
+   "high": 0.046942237798858054,
+   "crossing_gain": 0.0022555754105162457
+  },
+  {
+   "case": "without value",
+   "desk_gain": 0.035041889229031495,
+   "low": -0.004260244598628304,
+   "high": 0.07297427202906834,
+   "crossing_gain": 0.005693754143461691
+  },
+  {
+   "case": "without earnings_yield",
+   "desk_gain": 0.03332347173571111,
+   "low": -0.009535517396375067,
+   "high": 0.07653321186318747,
+   "crossing_gain": 0.0056470929864393385
+  },
+  {
+   "case": "without quality",
+   "desk_gain": 0.011528522469459172,
+   "low": -0.03453153215632842,
+   "high": 0.05361211429185643,
+   "crossing_gain": 0.005631508442012608
+  },
+  {
+   "case": "without growth",
+   "desk_gain": 0.026156858675526244,
+   "low": -0.018110680501223303,
+   "high": 0.06912112591668998,
+   "crossing_gain": 0.005583067268312542
+  },
+  {
+   "case": "without margin",
+   "desk_gain": 0.026439443814835956,
+   "low": -0.017294257875510085,
+   "high": 0.06869655785282311,
+   "crossing_gain": 0.005740682275168035
+  }
+ ]
+}

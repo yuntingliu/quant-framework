@@ -1,0 +1,12 @@
+{
+ "review_sessions": 21,
+ "lookback": 1008,
+ "min_history": 126,
+ "prior_skill": 0.5,
+ "conviction": 4.0,
+ "copycat_correlation": 0.7,
+ "warn_drawdown": 99.0,
+ "cut_drawdown": 99.0,
+ "bench_reviews": 6,
+ "max_share": 0.4
+}

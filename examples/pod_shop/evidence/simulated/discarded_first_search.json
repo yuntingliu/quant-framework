@@ -1,0 +1,76 @@
+{
+ "rules": {
+  "review_sessions": 21,
+  "lookback": 1008,
+  "min_history": 126,
+  "prior_skill": 0.5,
+  "conviction": 8.0,
+  "copycat_correlation": 1.0,
+  "warn_drawdown": 1.5,
+  "cut_drawdown": 2.0,
+  "bench_reviews": 6,
+  "max_share": 0.35
+ },
+ "seeds": {
+  "search": 101,
+  "select": 202,
+  "confirm": 303
+ },
+ "candidates": 432,
+ "confirmed": {
+  "gain": 0.33236925893156527,
+  "error": 0.006871055856385755,
+  "wins": 0.7404,
+  "annual_gain": 0.020980297926464164,
+  "gain_when_nobody_has_skill": 0.09691247512064148,
+  "fall": 0.14532155322568577,
+  "fall_equal": 0.1236691564131481
+ },
+ "variants": {
+  "chosen": {
+   "gain": 0.3535285436198999,
+   "error": 0.008798678382110398,
+   "wins": 0.759,
+   "annual_gain": 0.022485268063791124,
+   "gain_when_nobody_has_skill": 0.0993690739330284,
+   "fall": 0.14336931082827184,
+   "fall_equal": 0.12336566352300728
+  },
+  "never judge skill": {
+   "gain": 0.030998220402868006,
+   "error": 0.0040396069852775,
+   "wins": 0.5456666666666666,
+   "annual_gain": 0.0010301001905350163,
+   "gain_when_nobody_has_skill": -0.012047704811271615,
+   "fall": 0.11737504021766923,
+   "fall_equal": 0.12336566352300728
+  },
+  "allow copycats": {
+   "gain": 0.3535285436198999,
+   "error": 0.008798678382110398,
+   "wins": 0.759,
+   "annual_gain": 0.022485268063791124,
+   "gain_when_nobody_has_skill": 0.0993690739330284,
+   "fall": 0.14336931082827184,
+   "fall_equal": 0.12336566352300728
+  },
+  "never cut losers": {
+   "gain": 0.34999308113415173,
+   "error": 0.00875512826786406,
+   "wins": 0.7576666666666667,
+   "annual_gain": 0.02240761835191941,
+   "gain_when_nobody_has_skill": 0.09492957977178243,
+   "fall": 0.14155973275952993,
+   "fall_equal": 0.12336566352300728
+  },
+  "cut losers early": {
+   "gain": 0.346327266473556,
+   "error": 0.00879757386343119,
+   "wins": 0.7553333333333333,
+   "annual_gain": 0.022052995022750224,
+   "gain_when_nobody_has_skill": 0.097066516794819,
+   "fall": 0.14654659259124053,
+   "fall_equal": 0.12336566352300728
+  }
+ }
+}
