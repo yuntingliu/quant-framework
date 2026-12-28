@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 TRADING_DAYS = 252
-METHOD = "holdings_risk_v4"
+METHOD = "holdings_risk_v5"
 DISCLAIMER = (
     "Risk metrics describe past co-movement of these holdings; they are not a "
     "forecast and not a guarantee of future returns."
@@ -310,6 +310,9 @@ def _empty_hedge(target: float, reason: str) -> dict[str, Any]:
             "hedge_ratio": None,
             "short_notional": None,
             "short_notional_share": None,
+            "covered_value": None,
+            "coverage": None,
+            "partial": False,
             "residual_annualized_volatility": None,
             "hedge_effectiveness": None,
             "evaluated": False,
@@ -330,6 +333,8 @@ def _hedge_block(
     tail: Mapping[str, Any],
     benchmark: Mapping[str, Any] | None,
     minimum_observations: int,
+    covered_value: float,
+    coverage: float,
 ) -> dict[str, Any]:
     """Advice, not orders: how much exposure to cut, and what an index hedge leaves.
 
@@ -408,36 +413,63 @@ def _hedge_block(
                 portfolio_series = aligned["portfolio"]
                 benchmark_series = aligned["benchmark"]
                 variance = float(benchmark_series.var(ddof=1))
-                if variance <= 0:
+                portfolio_variance = float(portfolio_series.var(ddof=1))
+                if not math.isfinite(variance) or variance <= 0:
                     benchmark_block["note"] = (
                         "Not evaluated: the benchmark has no variance in the overlapping window."
+                    )
+                elif not math.isfinite(portfolio_variance) or portfolio_variance <= 0:
+                    benchmark_block["note"] = (
+                        "Not evaluated: the portfolio has no variance in the overlapping "
+                        "window, so beta and correlation are undefined."
                     )
                 else:
                     beta = float(portfolio_series.cov(benchmark_series) / variance)
                     correlation = float(portfolio_series.corr(benchmark_series))
-                    r_squared = max(0.0, min(1.0, correlation * correlation))
-                    residual = portfolio_series - beta * benchmark_series
-                    residual_volatility = float(
-                        residual.std(ddof=1) * math.sqrt(TRADING_DAYS)
-                    )
-                    benchmark_block.update(
-                        {
-                            "beta": beta,
-                            "correlation": correlation,
-                            "r_squared": r_squared,
-                            "hedge_ratio": beta,
-                            "short_notional": beta * float(total_value),
-                            "short_notional_share": beta,
-                            "residual_annualized_volatility": residual_volatility,
-                            "hedge_effectiveness": r_squared,
-                            "evaluated": True,
-                            "note": (
+                    if not math.isfinite(beta) or not math.isfinite(correlation):
+                        benchmark_block["note"] = (
+                            "Not evaluated: beta or correlation is not finite in the "
+                            "overlapping window."
+                        )
+                    else:
+                        r_squared = min(1.0, max(0.0, correlation * correlation))
+                        residual = portfolio_series - beta * benchmark_series
+                        residual_volatility = float(
+                            residual.std(ddof=1) * math.sqrt(TRADING_DAYS)
+                        )
+                        if not math.isfinite(residual_volatility):
+                            benchmark_block["note"] = (
+                                "Not evaluated: the residual volatility is not finite."
+                            )
+                        else:
+                            partial = coverage < 1.0 - 1e-9
+                            note = (
                                 "Minimum-variance hedge against the supplied benchmark. A proxy "
                                 "is not an investable index; the notional is advisory and no "
                                 "futures order exists."
-                            ),
-                        }
-                    )
+                            )
+                            if partial:
+                                note += (
+                                    f" The notional covers the {coverage:.2%} of holdings with "
+                                    "evaluable history; the rest has no beta estimate."
+                                )
+                            benchmark_block.update(
+                                {
+                                    "beta": beta,
+                                    "correlation": correlation,
+                                    "r_squared": r_squared,
+                                    "hedge_ratio": beta,
+                                    "short_notional": beta * float(covered_value),
+                                    "short_notional_share": beta * float(coverage),
+                                    "covered_value": float(covered_value),
+                                    "coverage": float(coverage),
+                                    "partial": partial,
+                                    "residual_annualized_volatility": residual_volatility,
+                                    "hedge_effectiveness": r_squared,
+                                    "evaluated": True,
+                                    "note": note,
+                                }
+                            )
     return {
         "method": "exposure scaling and minimum-variance hedge",
         "target_annualized_volatility": target,
@@ -694,9 +726,8 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         weights=vector,
     )
 
-    scenario_frame = returns[list(normalized)].dropna(how="any")
     result["scenarios"] = _scenarios(
-        scenario_frame, normalized, parameters, warnings, evaluated, reasons
+        returns[list(normalized)], normalized, parameters, warnings, evaluated, reasons
     )
     result["shocks"] = _shocks(
         volatility=volatility,
@@ -721,6 +752,8 @@ def analyse(inputs: Mapping[str, Any]) -> dict[str, Any]:
         tail=result["tail"],
         benchmark=benchmark,
         minimum_observations=parameters.minimum_observations,
+        covered_value=total_value * weight_sum,
+        coverage=weight_sum,
     )
     result["as_of"] = str(returns.index.max().date()) if len(returns.index) else None
     return result
@@ -872,25 +905,40 @@ def _scenarios(
         "items": [],
         "complete": not reasons,
     }
-    if returns.empty or len(returns) < window:
-        warnings.append(
-            f"Historical scenarios need {window} complete trading days; "
-            f"only {len(returns)} are available."
-        )
-        block["unevaluated_reason"] = f"fewer than {window} complete observations"
+    if returns.empty:
+        warnings.append("No return history is available for a historical scenario.")
+        block["unevaluated_reason"] = "no return history"
         return block
 
-    weight_vector = np.array([weights[symbol] for symbol in returns.columns], dtype=float)
-    daily = returns.to_numpy(dtype=float) @ weight_vector
-    daily = pd.Series(daily, index=returns.index)
-    compounded = (1.0 + daily).cumprod()
+    # A window is a run of consecutive *trading sessions*, not of whatever rows
+    # survive a dropna. Dropping a missing row would silently make two
+    # non-adjacent sessions neighbours and inflate the reported loss.
+    sessions = returns.index[returns.notna().any(axis=1)]
+    frame = returns.loc[sessions]
+    if len(frame) < window:
+        warnings.append(
+            f"Historical scenarios need {window} consecutive trading sessions; "
+            f"only {len(frame)} are available."
+        )
+        block["unevaluated_reason"] = f"fewer than {window} trading sessions"
+        return block
+
+    complete = frame.notna().all(axis=1).to_numpy(dtype=bool)
+    weight_vector = np.array([weights[symbol] for symbol in frame.columns], dtype=float)
+    daily = pd.Series(
+        frame.fillna(0.0).to_numpy(dtype=float) @ weight_vector,
+        index=frame.index,
+        dtype=float,
+    )
     candidates: list[tuple[float, int]] = []
-    for start in range(0, len(compounded) - window + 1):
-        end_value = float(compounded.iloc[start + window - 1])
-        start_value = float(compounded.iloc[start - 1]) if start > 0 else 1.0
-        if start_value <= 0:
+    for start in range(0, len(frame) - window + 1):
+        if not bool(complete[start : start + window].all()):
             continue
-        candidates.append((end_value / start_value - 1.0, start))
+        values = 1.0 + daily.iloc[start : start + window].to_numpy(dtype=float)
+        growth = float(np.prod(values) - 1.0)
+        if not math.isfinite(growth):
+            continue
+        candidates.append((growth, start))
     candidates.sort()
     used: list[tuple[int, int]] = []
     for value, start in candidates:
@@ -901,17 +949,20 @@ def _scenarios(
         block["items"].append(
             {
                 "label": f"worst window {len(block['items']) + 1}",
-                "start": str(returns.index[start].date()),
-                "end": str(returns.index[end].date()),
+                "start": str(frame.index[start].date()),
+                "end": str(frame.index[end].date()),
                 "portfolio_return": value,
                 "evaluated": True,
-                "symbols": list(returns.columns),
+                "symbols": list(frame.columns),
             }
         )
         if len(block["items"]) >= parameters.scenario_count:
             break
     if not block["items"]:
         warnings.append("No historical scenario window could be evaluated.")
+        block["unevaluated_reason"] = (
+            f"no complete window of {window} consecutive trading sessions"
+        )
     if reasons:
         block["partial"] = (
             "Computed from "

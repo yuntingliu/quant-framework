@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -87,7 +88,7 @@ def test_the_result_is_reproducible_and_carries_its_hash():
     second = analyse(inputs)
     assert first == second
     assert first["input_hash"] == input_hash(inputs)
-    assert first["method"] == "holdings_risk_v4"
+    assert first["method"] == "holdings_risk_v5"
     assert first["disclaimer"] == DISCLAIMER
     assert "frequency" in first["assumptions"]
 
@@ -471,3 +472,132 @@ def test_an_empty_account_has_the_same_hedge_shape():
     assert hedge["exposure"]["evaluated"] is False
     assert hedge["benchmark"]["evaluated"] is False
     assert hedge["exposure"]["exposure_needed"] is None
+
+
+def _index(days: int) -> list[str]:
+    return [
+        str(timestamp.date())
+        for timestamp in pd.date_range("2025-01-01", periods=days, freq="D")
+    ]
+
+
+def test_a_missing_session_breaks_a_scenario_window():
+    """A gap must not be removed so that two non-adjacent losses look consecutive."""
+    dates = ["2025-01-06", "2025-01-07", "2025-01-08", "2025-01-09", "2025-01-10", "2025-01-13"]
+    a = [
+        [day, close]
+        for day, close in zip(dates, [100.0, 90.0, None, 90.0, 81.0, 81.0])
+        if close is not None
+    ]
+    b = [[day, 100.0] for day in dates]
+    holdings = [
+        {"symbol": "A", "quantity": 1000.0, "price": 100.0, "market_value": 100_000.0},
+        {"symbol": "B", "quantity": 1000.0, "price": 100.0, "market_value": 100_000.0},
+    ]
+    parameters = HoldingsRiskParameters(
+        minimum_observations=2, scenario_window=2, scenario_count=2
+    )
+    inputs = frozen_inputs(
+        holdings=holdings,
+        series={"A": a, "B": b},
+        price_date=dates[-1],
+        parameters=parameters,
+    )
+    items = analyse(inputs)["scenarios"]["items"]
+
+    assert items
+    assert items[0]["portfolio_return"] == pytest.approx(-0.05)
+    assert items[0]["start"] == "2025-01-10"
+    assert items[0]["end"] == "2025-01-13"
+
+
+def test_adjacent_complete_sessions_across_a_weekend_stay_one_window():
+    dates = ["2025-01-09", "2025-01-10", "2025-01-13"]
+    series = {
+        "A": [[dates[0], 100.0], [dates[1], 95.0], [dates[2], 90.25]],
+    }
+    holdings = [
+        {"symbol": "A", "quantity": 1000.0, "price": 100.0, "market_value": 100_000.0}
+    ]
+    parameters = HoldingsRiskParameters(
+        minimum_observations=2, scenario_window=2, scenario_count=2
+    )
+    inputs = frozen_inputs(
+        holdings=holdings,
+        series=series,
+        price_date=dates[-1],
+        parameters=parameters,
+    )
+    items = analyse(inputs)["scenarios"]["items"]
+
+    assert items
+    assert items[0]["portfolio_return"] == pytest.approx(0.95 * 0.95 - 1.0)
+    assert items[0]["start"] == "2025-01-10"
+    assert items[0]["end"] == "2025-01-13"
+
+
+def test_the_hedge_notional_covers_only_the_evaluated_holdings():
+    closes = [100.0, 110.0, 99.0, 100.0] * 16
+    dates = _index(len(closes))
+    benchmark = {
+        "symbol": "BENCH",
+        "kind": "test",
+        "series": [[day, close] for day, close in zip(dates, closes)],
+    }
+    a = [[day, close] for day, close in zip(dates, closes)]
+    b = [[dates[0], 100.0], [dates[1], 100.0], [dates[2], 100.0]]
+    holdings = [
+        {"symbol": "A", "quantity": 10.0, "price": 100.0, "market_value": 1_000.0},
+        {"symbol": "B", "quantity": 90.0, "price": 100.0, "market_value": 9_000.0},
+    ]
+    parameters = HoldingsRiskParameters(minimum_observations=60)
+    inputs = frozen_inputs(
+        holdings=holdings,
+        series={"A": a, "B": b},
+        benchmark=benchmark,
+        price_date=dates[-1],
+        parameters=parameters,
+    )
+    hedge = analyse(inputs)["hedge"]["benchmark"]
+
+    assert hedge["evaluated"] is True
+    assert hedge["beta"] == pytest.approx(1.0)
+    assert hedge["coverage"] == pytest.approx(0.1)
+    assert hedge["covered_value"] == pytest.approx(1_000.0)
+    assert hedge["partial"] is True
+    assert hedge["short_notional"] == pytest.approx(1_000.0)
+    assert hedge["short_notional_share"] == pytest.approx(0.1)
+    assert "covers" in hedge["note"]
+
+
+def test_a_flat_portfolio_leaves_the_hedge_metrics_null_and_json_safe():
+    closes = [100.0, 110.0, 99.0, 100.0] * 16
+    dates = _index(len(closes))
+    benchmark = {
+        "symbol": "BENCH",
+        "kind": "test",
+        "series": [[day, close] for day, close in zip(dates, closes)],
+    }
+    flat = [[day, 100.0] for day in dates]
+    holdings = [
+        {"symbol": "A", "quantity": 10.0, "price": 100.0, "market_value": 1_000.0}
+    ]
+    parameters = HoldingsRiskParameters(minimum_observations=60)
+    inputs = frozen_inputs(
+        holdings=holdings,
+        series={"A": flat},
+        benchmark=benchmark,
+        price_date=dates[-1],
+        parameters=parameters,
+    )
+    result = analyse(inputs)
+    hedge = result["hedge"]["benchmark"]
+
+    assert hedge["evaluated"] is False
+    assert hedge["beta"] is None
+    assert hedge["correlation"] is None
+    assert hedge["r_squared"] is None
+    assert hedge["hedge_effectiveness"] is None
+    assert hedge["short_notional"] is None
+    assert "variance" in hedge["note"]
+    json.dumps(result, allow_nan=False)

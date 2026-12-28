@@ -257,7 +257,9 @@ holds, from daily closes:
 * **concentration** — largest position, top-3 share, HHI, and effective number
   of positions;
 * **historical scenarios** — the worst non-overlapping windows for these exact
-  weights, replayed on the supplied history;
+  weights, replayed on the supplied history. A window is a run of consecutive
+  **trading sessions**; if any session inside it lacks a return, the window is
+  skipped instead of gluing the surrounding sessions together;
 * **parameter shocks** — every price down 10%, volatility × 1.5, and every
   pairwise correlation shifted by +0.2;
 * **tail risk** — historical Value-at-Risk at the configured confidence and the
@@ -304,8 +306,14 @@ and a target above the current volatility says "no de-risking required".
 **Tier 2 — beta hedge.** When a benchmark series is supplied, the analysis runs a
 minimum-variance regression of the portfolio's daily returns on the benchmark's:
 beta, correlation, `R²` (the hedge effectiveness), the notional to short
-(`beta × portfolio value`) and the residual annualized volatility. The notional
-is advisory; negative beta is reported as a signed number rather than hidden.
+(`beta × covered value`) and the residual annualized volatility. The regression
+uses the positions with evaluable history and their normalized weights, so the
+notional covers only the **covered value**: `coverage` is the share of the
+holdings the estimate applies to, `partial` flags incomplete coverage, and the
+note names the share. When the portfolio or benchmark has no variance, or beta
+or correlation is not finite, the block stays `evaluated: false` with `null`
+numbers and a reason — never `NaN` and never a clipped `R²`. The notional is
+advisory; negative beta is reported as a signed number rather than hidden.
 
 The service can supply an **equal-weighted proxy of the bundled universe**
 (`benchmark: "universe"`, the default; `"none"` disables it). The proxy is
@@ -363,7 +371,7 @@ the dry run and the compliance snapshot — is `python scripts/check_paper_risk.
 | `tests/execution/test_risk_guard.py` | Thresholds, cash, non-finite values, missing prices, existing positions, pause and resume, fingerprints, severity |
 | `tests/execution/test_price_freshness.py` | The optional price-age rule: fresh, stale, boundary, disabled, unknown dates, validation |
 | `tests/execution/test_risk_transition.py` | Pre-existing breaches, transition window, expiry, per-symbol concentration, flow limits staying hard, publish impact |
-| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios, shocks, tail risk, diversification, liquidity, hedge advice, unevaluated gaps, reproducibility |
+| `tests/execution/test_holdings_risk.py` | Contributions, concentration, scenarios (including missing-session gaps), shocks, tail risk, diversification, liquidity, hedge advice (coverage and zero-variance guards), unevaluated gaps, reproducibility |
 | `tests/execution/test_risk_audit_pruning.py` | Dry-run counts, protected evaluations, orphan snapshots, the `--apply` path |
 | `tests/execution/test_paper_risk_service.py` | The five acceptance criteria end to end at the service layer |
 | `tests/api/test_paper_risk_api.py` | The same guarantees through HTTP, including a direct call that bypasses the UI |
