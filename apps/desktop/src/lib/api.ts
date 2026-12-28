@@ -580,6 +580,162 @@ export interface PaperRiskCheck {
   name: string
   passed: boolean
   detail: string
+  severity?: "blocking" | "warning" | "info"
+}
+
+export interface PaperRiskFinding {
+  rule: string
+  severity: "blocking" | "warning" | "info"
+  message: string
+  observed: number | null
+  limit: number | null
+  symbol: string | null
+  pre_existing?: boolean
+}
+
+export interface PaperRiskPolicy {
+  policy_id: string
+  version: number
+  label: string
+  reason: string
+  scope: string
+  scope_id: string
+  author: string
+  created_at: string | null
+  resume_condition: string
+  limits: Record<string, number | null>
+  pause: Record<string, number | boolean | null>
+  transition: { enabled: boolean; until: string | null; mode: string }
+}
+
+export interface PaperRiskLimitState {
+  current: number
+  limit: number
+  breached: boolean
+}
+
+export interface PaperRiskCompliance {
+  account_id: string
+  as_of: string | null
+  evaluated: boolean
+  compliant: boolean
+  paused: boolean
+  pause_reason: string | null
+  limits: Record<string, PaperRiskLimitState>
+  breaches: Array<{ rule: string; current: number; limit: number }>
+  transition: { active: boolean; until: string | null; describe: string }
+  policy: PaperRiskPolicy
+  note: string
+}
+
+export interface PaperRiskAnalysis {
+  method: string
+  input_hash: string
+  price_date: string | null
+  as_of: string | null
+  cached: boolean
+  assumptions: Record<string, unknown>
+  concentration: {
+    positions: number
+    evaluated_positions: number
+    top1_weight: number | null
+    top3_weight: number | null
+    hhi: number | null
+    effective_positions: number | null
+    largest: string | null
+    evaluated: boolean
+  }
+  portfolio: {
+    annualized_volatility: number | null
+    weighted_average_volatility: number | null
+    diversification_ratio: number | null
+    average_pairwise_correlation: number | null
+    observations: number
+    evaluated: boolean
+    note: string
+  }
+  tail: {
+    method: string
+    confidence: number
+    value_at_risk: number | null
+    expected_shortfall: number | null
+    observations: number
+    evaluated: boolean
+    note: string
+  }
+  liquidity: {
+    method: string
+    participation: number
+    slow_liquidation_days: number
+    positions: Array<{
+      symbol: string
+      quantity: number
+      average_daily_volume: number | null
+      participation: number
+      days_to_liquidate: number | null
+      slow: boolean
+      evaluated: boolean
+      reason: string | null
+    }>
+    unevaluated_symbols: string[]
+    max_days_to_liquidate: number | null
+    slowest_symbol: string | null
+    evaluated: boolean
+    note: string
+  }
+  hedge: {
+    method: string
+    target_annualized_volatility: number
+    exposure: {
+      current_annualized_volatility: number | null
+      exposure_needed: number | null
+      cash_weight_needed: number | null
+      projected_annualized_volatility: number | null
+      projected_expected_shortfall: number | null
+      evaluated: boolean
+      note: string
+    }
+    benchmark: {
+      symbol: string | null
+      kind: string | null
+      observations: number
+      beta: number | null
+      correlation: number | null
+      r_squared: number | null
+      hedge_ratio: number | null
+      short_notional: number | null
+      short_notional_share: number | null
+      residual_annualized_volatility: number | null
+      hedge_effectiveness: number | null
+      evaluated: boolean
+      note: string
+    }
+    evaluated: boolean
+    note: string
+  }
+  contributions: Array<{
+    symbol: string
+    weight: number
+    annualized_volatility: number | null
+    contribution_to_volatility: number | null
+    share_of_risk: number | null
+    evaluated: boolean
+  }>
+  scenarios: {
+    items: Array<{
+      label: string
+      start: string
+      end: string
+      portfolio_return: number
+      evaluated: boolean
+    }>
+    complete: boolean
+    partial?: string
+  }
+  shocks: Record<string, { evaluated?: boolean; shocked_annualized_volatility?: number | null }>
+  unevaluated: { symbols: string[]; reasons: Record<string, string>; weight_share: number }
+  warnings: string[]
+  disclaimer: string
 }
 
 export interface PaperRebalancePreview {
@@ -592,6 +748,22 @@ export interface PaperRebalancePreview {
   allowed: boolean
   risk_status: "ready" | "blocked"
   checks: PaperRiskCheck[]
+  findings?: PaperRiskFinding[]
+  blocking?: PaperRiskFinding[]
+  warnings?: PaperRiskFinding[]
+  info?: PaperRiskFinding[]
+  policy?: PaperRiskPolicy
+  account_compliant?: boolean
+  transition?: { active: boolean; until: string | null; downgraded: string[] }
+  snapshot_id?: string
+  evaluation_id?: string
+  metrics?: {
+    equity: number
+    high_water: number
+    drawdown: number
+    daily_return: number | null
+    observations: number
+  }
   account: PaperAccount
   projected_cash: number
   turnover: number
