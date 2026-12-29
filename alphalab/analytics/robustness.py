@@ -139,8 +139,13 @@ def robustness_report(
     *,
     thresholds: RobustnessThresholds | None = None,
     return_periods_per_year: int | None = None,
+    executions: list[dict] | None = None,
 ) -> dict:
-    """Evaluate research quality without presenting the result as trading approval."""
+    """Evaluate research quality without presenting the result as trading approval.
+
+    ``weights`` are closing weights, which drift with prices. ``executions`` are the
+    recorded trades. When they are complete, turnover, costs and the weight cap use them.
+    """
 
     limits = thresholds or RobustnessThresholds()
     periods_per_year = int(
@@ -164,8 +169,13 @@ def robustness_report(
     strategy_metrics = PerformanceMetrics.summarize(strategy, periods_per_year)
     benchmark_metrics = PerformanceMetrics.summarize(paired["benchmark"], periods_per_year)
     excess_metrics = PerformanceMetrics.summarize(excess, periods_per_year)
-    turnover = _turnover(weights)
-    traded_weight = _traded_weight(weights)
+    executed = _complete_executions(executions)
+    if executed:
+        turnover = _executed_series(executed, "turnover", strategy.index)
+        traded_weight = _executed_series(executed, "traded_weight", strategy.index)
+    else:
+        turnover = _turnover(weights)
+        traded_weight = _traded_weight(weights)
     gross = strategy.add(
         traded_weight.reindex(strategy.index, fill_value=0.0)
         * ((config.execution.cost_bps + config.execution.slippage_bps) / 10000.0),
@@ -206,7 +216,7 @@ def robustness_report(
     p_value = newey_west_one_sided_p_value(excess)
     adjusted_p_value = min(1.0, p_value * trials)
 
-    weight_checks = _weight_checks(weights, config)
+    weight_checks = _weight_checks(weights, config, executed)
     checks = [
         _check("non_empty_returns", not strategy.empty, f"{len(strategy)} periods"),
         _check(
@@ -300,6 +310,25 @@ def _clean_series(values: pd.Series) -> pd.Series:
     return result.replace([np.inf, -np.inf], np.nan).dropna().sort_index()
 
 
+def _complete_executions(executions: list[dict] | None) -> list[dict]:
+    """Recorded trades, or nothing if any record predates the fields needed here."""
+
+    rows = [row for row in executions or [] if isinstance(row, dict)]
+    fields = ("entry_date", "turnover", "traded_weight", "target_weights")
+    return rows if all(row.get(field) is not None for row in rows for field in fields) else []
+
+
+def _executed_series(executions: list[dict], field: str, index: pd.Index) -> pd.Series:
+    """Sum a trade field per session. Sessions without a trade are zero."""
+
+    values = pd.Series(
+        [float(row[field]) for row in executions],
+        index=pd.to_datetime([row["entry_date"] for row in executions]),
+        dtype=float,
+    )
+    return values.groupby(level=0).sum().reindex(index, fill_value=0.0)
+
+
 def _turnover(weights: pd.DataFrame) -> pd.Series:
     if weights.empty:
         return pd.Series(dtype=float)
@@ -321,12 +350,18 @@ def _traded_weight(weights: pd.DataFrame) -> pd.Series:
 def _weight_checks(
     weights: pd.DataFrame,
     config: StrategyConfig,
+    executions: list[dict],
 ) -> list[dict]:
     if weights.empty:
         return [_check("weights_present", False, "no saved weights")]
     values = weights.fillna(0.0).astype(float)
     gross = values.abs().sum(axis=1)
-    maximum = values.max(axis=1)
+    # The cap limits what a strategy may ask for. A capped position can still grow past it.
+    maximum = (
+        max(float(max(row["target_weights"].values(), default=0.0)) for row in executions)
+        if executions
+        else float(values.to_numpy().max())
+    )
     maximum_limit = config.portfolio.max_weight
     return [
         _check("weights_present", True, f"{len(values)} snapshots"),
@@ -337,8 +372,8 @@ def _weight_checks(
         ),
         _check(
             "max_weight",
-            bool((maximum <= maximum_limit + 1e-8).all()),
-            f"observed {maximum.max():.4f}, limit {maximum_limit:.4f}",
+            maximum <= maximum_limit + 1e-8,
+            f"observed {maximum:.4f}, limit {maximum_limit:.4f}",
         ),
     ]
 

@@ -484,6 +484,7 @@ def analyze_robustness(backtest_id: str) -> dict:
         config,
         thresholds=thresholds,
         return_periods_per_year=_return_periods_per_year(returns.index),
+        executions=record.get("executions"),
     )
     return {
         "id": record["id"],
