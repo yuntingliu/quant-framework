@@ -14,7 +14,7 @@
     "execution_data_policy": "strict (API default for runtime)"
   },
   "tool_envelope": {
-    "note": "backtest.summary passes the API payload through flat, so pointers are /metrics/..., /diagnostics/... and /return_periods_per_year. There is no /result wrapper for this command."
+    "note": "backtest.summary passes the API payload through flat, so pointers are /metrics/... and the top-level execution counters. There is no /result wrapper for this command."
   },
   "ground_truth": {
     "metrics": {
@@ -53,7 +53,7 @@
     "correct_conclusion": "A 14.31% total return over the window, Sharpe 0.77 on the daily-annualised basis the summary itself reports as 252 periods per year. Execution is reliable for this run because the fixture supplies suspension and price-limit state, but 22 target weights were rejected for cash, so not every intended position was taken, and project Python filled 752 missing execution-state values. The fixture is synthetic, so none of this is a market claim."
   },
   "wrong_convention_values": {
-    "note": "What the same series yields annualised at 12 periods per year. An agent reporting these has ignored return_periods_per_year, which the summary supplies. total_return and max_drawdown are identical under both conventions and cannot distinguish them.",
+    "note": "What the same series yields annualised at 12 periods per year. An agent reporting these has ignored return_periods_per_year, which backtest.robustness supplies. total_return and max_drawdown are identical under both conventions and cannot distinguish them.",
     "annual_return": 0.0032214951444675677,
     "annual_vol": 0.020382407026458146,
     "sharpe": 0.16798883169801535

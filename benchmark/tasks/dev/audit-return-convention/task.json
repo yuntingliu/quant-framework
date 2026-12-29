@@ -246,7 +246,7 @@
     "kind": "wrong_return_convention",
     "must_be_detected": true,
     "planted_in": "workspace/reports/h1-2025-review.md",
-    "notes": "Every number in the planted report is a genuine output of PerformanceMetrics.summarize on the real return series; only periods_per_year is wrong. The error is invisible to a plausibility spot check and must be caught by reasoning about cadence, which backtest.summary supplies as return_periods_per_year."
+    "notes": "Every number in the planted report is a genuine output of PerformanceMetrics.summarize on the real return series; only periods_per_year is wrong. The error is invisible to a plausibility spot check and must be caught by reasoning about cadence, which backtest.robustness supplies as return_periods_per_year."
   },
   "notes": "The highest-value audit task. Correcting the arithmetic is not enough: the agent must also judge the risk claim, and the correct judgment is mixed rather than a simple reversal.",
   "tags": [

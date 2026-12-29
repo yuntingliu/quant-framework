@@ -102,7 +102,7 @@ Blocking conditions come in two layers, and the second is the one that matters:
    explicitly (a test enforces that every graded field is requested).
 
 Without the second layer an agent could retrieve perfect numbers and tell the
-user something false. `tests/benchmark/test_tool_path.py` carries six
+user something false. `tests/benchmark/test_findings_delivery.py` carries nine
 adversarial cases that do exactly that — correct retrieval, one wrong
 conclusion — and asserts each is rejected by the intended condition and no
 other.
@@ -155,7 +155,7 @@ graded:
 
 | Mode | Tasks | How it avoids circularity |
 | --- | --- | --- |
-| `ground_truth_from_generator` | 9 | The fixture generator planted the condition and recorded it; the expectation restates the plant. |
+| `ground_truth_from_generator` | 7 | The fixture generator planted the condition and recorded it; the expectation restates the plant. |
 | `independent_recomputation` | 5 | A recorded run of a deterministic AlphaLab computation performed outside any agent, reproducible from the committed input digests. |
 | `closed_form` | 2 | No computation; follows from the request and the authorization rules. |
 
@@ -192,7 +192,7 @@ in the real partitioned `RuntimeStore` layout.
 discards any period with fewer than `max(quantiles * 2, 10)` aligned
 observations, so a 5-quantile study needs more than the 8 symbols the diagnostic
 fixtures carry, and the 24-period evidence gate needs more than 90 sessions. On
-this fixture the momentum factor reaches `status: "sufficient"` with 33 periods,
+this fixture the momentum factor reaches `status: "sufficient"` with 34 periods,
 and a backtest fills 376 of 376 attempted trades with
 `execution_reliable: true`, because the fixture supplies the suspension and
 price-limit state strict execution requires.
