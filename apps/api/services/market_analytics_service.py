@@ -101,7 +101,7 @@ def _drawdown_series(series: pd.Series) -> pd.Series:
     if values.empty:
         return pd.Series(dtype=float)
     nav = (1.0 + values).cumprod()
-    return nav / nav.cummax() - 1.0
+    return nav / nav.cummax().clip(lower=1.0) - 1.0
 
 
 def _series_payload(frame: pd.DataFrame) -> dict:
