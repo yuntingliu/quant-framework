@@ -143,7 +143,7 @@ def analyze_record(record: dict) -> dict:
         dtype=float,
     )
     equity = (1.0 + returns).cumprod()
-    drawdown = equity / equity.cummax() - 1.0 if not equity.empty else equity
+    drawdown = equity / equity.cummax().clip(lower=1.0) - 1.0 if not equity.empty else equity
     benchmark_returns = _benchmark_returns(record, returns)
     excess_returns = returns - benchmark_returns
     benchmark_equity = _compound_with_gaps(benchmark_returns)

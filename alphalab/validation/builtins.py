@@ -45,7 +45,7 @@ def performance(
     excess = returns - period_rf
     # 单点样本或零波动没有可解释的 Sharpe，明确返回 0。
     sharpe = float(excess.mean() / excess.std(ddof=1) * np.sqrt(periods_per_year)) if len(excess) > 1 and excess.std(ddof=1) > 0 else 0.0
-    drawdown = equity / equity.cummax() - 1.0
+    drawdown = equity / equity.cummax().clip(lower=1.0) - 1.0
     return {
         "total_return": total_return,
         "annual_return": annual_return,
@@ -209,7 +209,8 @@ def risk(
     tail_95 = _tail_loss(returns, confidence_95) if sufficient else (None, None)
     tail_99 = _tail_loss(returns, confidence_99) if sufficient else (None, None)
     equity = (1.0 + returns).cumprod() if not returns.empty else pd.Series(dtype=float)
-    drawdown = equity.div(equity.cummax()).sub(1.0) if not equity.empty else equity
+    drawdown = equity.div(equity.cummax().clip(lower=1.0)).sub(1.0) if not equity.empty else equity
+    # Downside deviation is measured from zero, so steady losses count as risk.
     downside = returns.where(returns.lt(0), 0.0)
     portfolio = _portfolio_risk(context.weights)
     turnover = _weight_turnover(context.weights)
@@ -221,7 +222,7 @@ def risk(
         "var_99": tail_99[0],
         "cvar_99": tail_99[1],
         "downside_volatility_annualized": (
-            float(downside.std(ddof=1) * np.sqrt(periods_per_year))
+            float(np.sqrt(downside.pow(2).mean() * periods_per_year))
             if len(downside) > 1 else None
         ),
         "current_drawdown": float(drawdown.iloc[-1]) if not drawdown.empty else None,

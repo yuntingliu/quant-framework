@@ -31,7 +31,7 @@ class PerformanceMetrics:
             if period_vol > 0
             else 0.0
         )
-        max_drawdown = float((nav / nav.cummax() - 1).min())
+        max_drawdown = float((nav / nav.cummax().clip(lower=1.0) - 1).min())
         return {
             "total_return": total,
             "annual_return": annual_return,
