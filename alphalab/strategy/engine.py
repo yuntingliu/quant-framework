@@ -372,7 +372,9 @@ def run_strategy_backtest(
     asset_values: dict[str, float] = {}
     entry_prices: dict[str, float] = {}
     cash_value = 1.0
-    previous_close_prices: dict[str, float] = {}
+    # The last price seen for each symbol. A missing bar leaves the old price in place, so the
+    # move across the gap is booked when the next price arrives.
+    last_prices: dict[str, float] = {}
     previous_nav = 1.0
     returns: dict[pd.Timestamp, float] = {}
     weights: dict[pd.Timestamp, dict[str, float]] = {}
@@ -405,7 +407,7 @@ def run_strategy_backtest(
             delisted = _settle_delisted_positions(
                 asset_values,
                 entry_prices,
-                previous_close_prices,
+                last_prices,
                 prepared.instruments,
                 current_date,
             )
@@ -423,12 +425,13 @@ def run_strategy_backtest(
 
             open_prices = _prices(rows, "open")
             close_prices = _prices(rows, "close")
-            # Carry the actual previous-close book through the overnight gap.
+            # Carry the actual book from its last known prices to this open.
             for symbol in list(asset_values):
-                old_close = previous_close_prices.get(symbol)
+                last_price = last_prices.get(symbol)
                 new_open = open_prices.get(symbol)
-                if old_close and new_open and old_close > 0:
-                    asset_values[symbol] *= new_open / old_close
+                if last_price and new_open and last_price > 0:
+                    asset_values[symbol] *= new_open / last_price
+            last_prices.update(open_prices)
 
             open_nav = cash_value + sum(asset_values.values())
             if not math.isfinite(open_nav) or open_nav <= 0:
@@ -523,7 +526,7 @@ def run_strategy_backtest(
 
             # Mark the actual open book to the close before close-event code runs.
             for symbol in list(asset_values):
-                start_price = open_prices.get(symbol)
+                start_price = last_prices.get(symbol)
                 finish_price = close_prices.get(symbol)
                 if start_price and finish_price and start_price > 0:
                     asset_values[symbol] *= finish_price / start_price
@@ -628,7 +631,7 @@ def run_strategy_backtest(
                 if value > 1e-12
             }
             previous_nav = close_nav
-            previous_close_prices = close_prices
+            last_prices.update(close_prices)
 
     returns_series = pd.Series(returns, name=project_id, dtype=float)
     weights_frame = (
@@ -1802,7 +1805,7 @@ def _trade_rejection_reason(
 def _settle_delisted_positions(
     asset_values: dict[str, float],
     entry_prices: dict[str, float],
-    previous_close_prices: dict[str, float],
+    last_prices: dict[str, float],
     instruments: pd.DataFrame,
     as_of: pd.Timestamp,
 ) -> list[dict[str, Any]]:
@@ -1837,7 +1840,7 @@ def _settle_delisted_positions(
             }
         )
         entry_prices.pop(symbol, None)
-        previous_close_prices.pop(symbol, None)
+        last_prices.pop(symbol, None)
     return settled
 
 
