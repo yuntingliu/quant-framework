@@ -323,19 +323,30 @@ goes to the Host as `Idempotency-Key`.
 
 The Host itself has no idempotency, so
 [`integrations/conexus/run-submissions.mjs`](../integrations/conexus/run-submissions.mjs)
-adds it from the launcher, without changing the vendored snapshot. It saves the Run
-and its access token to a `0600` file before the 202 leaves, so a restart between the
-two still replays the same Run. `GET /api/alphalab/submissions/:key` answers what
+adds it from the launcher, without changing the vendored snapshot. It records each
+key before the request reaches the Host, and the Run and its access token before the
+202 leaves, in a `0600` file written one whole state at a time. A restart therefore
+still replays the same Run, and a crash mid-acceptance leaves the key blocked rather
+than free. `GET /api/alphalab/submissions/:key?since=<attempt time>` answers what
 became of a key.
+
+The file keeps the newest 200 Runs. A key it does not hold was either never seen or
+dropped, so the answer `known: false` carries `authoritative`. It is `true` only when
+the file has been kept since before the attempt began and nothing dropped since then
+could have been it. A missing, unreadable or first-format file vouches for nothing
+before the Host started. The attempt time comes from the API on the same machine, so
+this relies on one clock.
 
 | What happened to `POST /api/conexus/runs` | Recorded as | A repeat of the same message |
 | --- | --- | --- |
 | Accepted | `accepted` | `200` with the same Run and `replayed: true` |
 | Another attempt is in flight | `submitting` | `409 submission_in_progress` |
-| Refused by the Host | row removed | Forwarded again |
+| Refused with a 4xx other than 408 or 409 | row removed | Forwarded again |
 | Connection never established | row removed | Forwarded again |
 | Connection lost after sending | `unconfirmed` | Asks the Host; never resends while unknown |
-| Host says it never saw the key | `not_started` | Forwarded again |
+| 5xx, 408 or 409, which can follow acceptance | `unconfirmed` | Asks the Host at once; adopts its Run, or shows the Host's own error once it vouches |
+| Host vouches it never saw the key | `not_started` | Forwarded again, by whichever retry claims it first |
+| Host does not hold the key but cannot vouch | `unconfirmed` | Never resent |
 
 While a submission stays unconfirmed the API returns `409 submission_unconfirmed`. An
 `unconfirmed` submission is settled by the Host's answer, in a request or by the
@@ -350,9 +361,18 @@ being recorded with no browser open. Every two seconds it reads open Runs, resol
 open submissions, and drains events by `Last-Event-ID` into the trace.
 
 A Run is marked `failed` with `run_record_lost` only after `LOST_RUN_READS` (3)
-consecutive answers of 401, 403, 404 or 410. An unreachable Host or a 503 is an
-outage, says nothing about the Run, and never ends it. Lost is not reported as
-cancelled, because nobody knows what the Run did.
+consecutive answers of 404 or 410, which is how the Host answers for a Run it does not
+hold. A cancel that gets one of these answers counts toward the same three and is
+otherwise reported as `503 cancellation_unconfirmed`, leaving the Run and its jobs
+alone. A 401 or 403 means the credentials were refused, which says nothing about the
+Run: it is noted once in the trace as `host.access_denied` and counts toward nothing.
+An unreachable Host or a 503 is an outage, says nothing about the Run, and never ends
+it. Lost is not reported as cancelled, because nobody knows what the Run did.
+
+A slow read can arrive after a newer one. Whatever the store keeps is what the Run
+response, conversation history, trace and output delivery all report, so a refused
+read never reaches any of them. A question answered through the API, or resolved in
+the Host's events, is remembered for the Run, so no later read can ask it again.
 
 ### Trace
 
@@ -369,8 +389,11 @@ open work and any task still owed its delivery or events are kept.
 
 `complete` is `false` when the account has a known hole: `events.gap` if the Host
 evicted events before they were read, `trace.truncated` past
-`MAX_TRACE_ENTRIES_PER_RUN`, `trace.incomplete` if the Host disappeared first. A
-trace can be incomplete; it does not claim otherwise.
+`MAX_TRACE_ENTRIES_PER_RUN`, `trace.incomplete` if the Host disappeared first. The
+truncation marker and terminal events are kept past the cap. A finished Run's event
+stream can close before its terminal event, so the trace is closed as incomplete only
+after `TERMINAL_DRAIN_ATTEMPTS` (3) reads have ended without it. A trace can be
+incomplete; it does not claim otherwise.
 
 Three limits. **Token usage is unavailable:** the pinned Host discards the provider's
 usage, so `usage.available` is `false` and only model turns are counted. **Job

@@ -83,7 +83,11 @@ _RUN_COLUMNS = {
     "missing_reads": "INTEGER NOT NULL DEFAULT 0",
     "event_cursor": "INTEGER NOT NULL DEFAULT 0",
     "trace_open": "INTEGER NOT NULL DEFAULT 0",
+    "drain_misses": "INTEGER NOT NULL DEFAULT 0",
+    "resolved_interactions": "TEXT NOT NULL DEFAULT '[]'",
 }
+# Answered or withdrawn questions remembered per Run, so a late read cannot ask them again.
+MAX_RESOLVED_INTERACTIONS = 50
 
 
 def _utc_now() -> str:
@@ -113,10 +117,13 @@ def _append_trace(
         "SELECT COUNT(*), COALESCE(MAX(seq), 0) FROM agent_run_trace WHERE scope = ? AND run_id = ?",
         (scope, run_id),
     ).fetchone()
-    # A terminal event must survive the cap, or a long Run could never show how it ended.
-    if count >= MAX_TRACE_ENTRIES_PER_RUN and kind.split(".")[-1] not in TERMINAL_RUN_STATES:
-        if kind != "trace.truncated":
-            _append_trace(connection, scope, run_id, "trace.truncated", {"limit": MAX_TRACE_ENTRIES_PER_RUN})
+    # A terminal event must survive the cap, or a long Run could never show how it ended,
+    # and so must the marker, or a truncated trace would claim to be complete.
+    if (
+        count >= MAX_TRACE_ENTRIES_PER_RUN and kind != "trace.truncated"
+        and kind.split(".")[-1] not in TERMINAL_RUN_STATES
+    ):
+        _append_trace(connection, scope, run_id, "trace.truncated", {"limit": MAX_TRACE_ENTRIES_PER_RUN})
         return False
     connection.execute(
         """INSERT INTO agent_run_trace
@@ -129,6 +136,30 @@ def _append_trace(
 
 def _encoded(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def has_artifacts(run: dict[str, Any]) -> bool:
+    changes = run.get("nodeChanges") or {}
+    return bool(changes.get("created") or changes.get("updated"))
+
+
+def _resolve_interaction(connection: sqlite3.Connection, scope: str, run_id: str, interaction_id: str) -> None:
+    row = connection.execute(
+        "SELECT snapshot_json, resolved_interactions FROM agent_conversation_runs WHERE scope = ? AND run_id = ?",
+        (scope, run_id),
+    ).fetchone()
+    if row is None or not interaction_id:
+        return
+    resolved = json.loads(row["resolved_interactions"] or "[]")
+    if interaction_id not in resolved:
+        resolved = [*resolved, interaction_id][-MAX_RESOLVED_INTERACTIONS:]
+    snapshot = json.loads(row["snapshot_json"])
+    if (snapshot.get("pendingInteraction") or {}).get("id") == interaction_id:
+        snapshot.pop("pendingInteraction")
+    connection.execute(
+        "UPDATE agent_conversation_runs SET snapshot_json = ?, resolved_interactions = ? WHERE scope = ? AND run_id = ?",
+        (_encoded(snapshot), json.dumps(resolved), scope, run_id),
+    )
 
 
 def _before(stamp: str, cutoff: str) -> bool:
@@ -478,6 +509,25 @@ class AgentConversationStore:
             ).fetchone()
         return int(row["missing_reads"]) if row else 0
 
+    def note_drain_miss(self, scope: str, run_id: str) -> int:
+        """Count reads of a finished Run's events that ended without its terminal event."""
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE agent_conversation_runs SET drain_misses = drain_misses + 1 WHERE scope = ? AND run_id = ?",
+                (scope, run_id),
+            )
+            row = connection.execute(
+                "SELECT drain_misses FROM agent_conversation_runs WHERE scope = ? AND run_id = ?",
+                (scope, run_id),
+            ).fetchone()
+        return int(row["drain_misses"]) if row else 0
+
+    def resolve_interaction(self, scope: str, run_id: str, interaction_id: str) -> None:
+        """Remember that a question was answered, so no later read can ask it again."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            _resolve_interaction(connection, scope, run_id, interaction_id)
+
     def reset_missing_reads(self, scope: str, run_id: str) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -528,6 +578,9 @@ class AgentConversationStore:
                         dedupe=f"gap:{cursor}:{sequence}",
                     )
                 cursor = sequence
+                if event.get("type") == "run.interaction_resolved":
+                    interaction = event.get("interaction") if isinstance(event.get("interaction"), dict) else {}
+                    _resolve_interaction(connection, scope, run_id, str(interaction.get("id") or ""))
                 entry = trace_entry(event)
                 if entry:
                     kind, detail = entry
@@ -654,9 +707,14 @@ class AgentConversationStore:
     def record_run(
         self, scope: str, run: dict[str, Any], *, artifacts: list[dict] | None = None,
         checkpoint: dict | None = None, delivered: bool = False,
-        reconciliation: dict[str, Any] | None = None,
-    ) -> None:
-        """Monotonic snapshots and one deterministic terminal reply share a transaction."""
+        reconciliation: dict[str, Any] | None = None, deliver_if_plain: bool = False,
+    ) -> dict[str, Any] | None:
+        """Monotonic snapshots and one deterministic terminal reply share a transaction.
+
+        Returns the snapshot that was kept, which every caller reports and delivers from,
+        so a late read that was refused cannot leak into a response or a delivery.
+        ``deliver_if_plain`` settles delivery when that snapshot has no outputs to fetch.
+        """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -664,19 +722,23 @@ class AgentConversationStore:
                 (scope, run["id"]),
             ).fetchone()
             if row is None:
-                return
+                return None
             previous = json.loads(row["snapshot_json"])
+            pending = run.get("pendingInteraction")
+            if isinstance(pending, dict) and pending.get("id") in json.loads(row["resolved_interactions"] or "[]"):
+                run = {key: value for key, value in run.items() if key != "pendingInteraction"}
             # A slow read cannot move a task backwards, and a terminal state is final.
             if previous["status"] in TERMINAL_RUN_STATES or status_rank(run.get("status")) < status_rank(previous["status"]):
                 run = previous
             terminal = run["status"] in TERMINAL_RUN_STATES
+            delivered = delivered or (deliver_if_plain and not has_artifacts(run))
             connection.execute(
                 """UPDATE agent_conversation_runs SET snapshot_json = ?, delivered = MAX(delivered, ?)
                    WHERE scope = ? AND run_id = ?""",
                 (_encoded(run), int(terminal and delivered), scope, run["id"]),
             )
             if not terminal:
-                return
+                return run
             if reconciliation is not None:
                 _append_trace(connection, scope, run["id"], "delivery.reconciled", reconciliation)
             elif delivered:
@@ -685,7 +747,7 @@ class AgentConversationStore:
                 "SELECT payload_json FROM agent_conversations WHERE id = ?", (row["conversation_id"],),
             ).fetchone()
             if conversation is None:
-                return
+                return run
             value = json.loads(conversation["payload_json"])
             created_at = run.get("completedAt") or run["createdAt"]
             content = str(run.get("summary") or (run.get("error") or {}).get("message") or {
@@ -702,3 +764,4 @@ class AgentConversationStore:
             if checkpoint:
                 value["researchCheckpoint"] = checkpoint
             self._upsert(connection, value)
+        return run

@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from apps.api.routers import backtests, conexus
-from apps.api.services import agent_run_service, backtest_job_service
+from apps.api.services import agent_conversation_service, agent_run_service, backtest_job_service
 from apps.api.services.agent_conversation_service import (
     LOST_RUN_READS,
     SUBMISSION_STALE_SECONDS,
@@ -27,6 +27,8 @@ from apps.api.services.agent_conversation_service import (
 )
 
 RUN = {"id": "run-1", "status": "running", "createdAt": "2026-09-10T00:00:00Z", "slug": "alphalab-research-agent", "version": 1}
+QUESTION = {"id": "ask-1", "kind": "question", "question": "Which universe?", "choices": ["A", "B"]}
+REPORT = {"id": "report-1", "type": "note", "label": "R", "description": "AlphaLab quantitative report", "updatedByRunId": "run-1", "values": {"content": "# R"}}
 
 
 def sse(*events: dict) -> bytes:
@@ -49,7 +51,10 @@ class FakeHost:
         self.create_status = 202
         self.lose_acknowledgement = False
         self.run_status = 200
-        self.lookup: dict | None = {"known": False}
+        # What the Host can vouch for: it kept its ledger throughout and never saw the key.
+        self.lookup: dict | None = {"known": False, "authoritative": True}
+        self.lookups: list[httpx.Request] = []
+        self.accept_then_status: int | None = None
         self.nodes: list[dict] = []
         self.workspace_status = 200
 
@@ -59,6 +64,10 @@ class FakeHost:
             if self.create_failure:
                 raise self.create_failure
             self.posts.append(request)
+            if self.accept_then_status:
+                # A gateway answers with an error after the Host has already accepted the Run.
+                self.lookup = {"known": True, "state": "accepted", "run": deepcopy(self.run), "accessToken": "run-secret"}
+                return httpx.Response(self.accept_then_status, text="Bad gateway")
             if self.create_status != 202:
                 return httpx.Response(self.create_status, json={"error": {"code": "local_host_error", "message": "Local run queue is full."}})
             if self.lose_acknowledgement:
@@ -66,6 +75,7 @@ class FakeHost:
                 raise httpx.ReadError("connection dropped after the Host accepted the Run")
             return httpx.Response(202, json={"run": deepcopy(self.run), "accessToken": "run-secret"})
         if "/api/alphalab/submissions/" in path:
+            self.lookups.append(request)
             return httpx.Response(200, json=self.lookup)
         if path.endswith("/workspace"):
             return httpx.Response(self.workspace_status, json={"workspace": {"nodes": self.nodes}})
@@ -81,6 +91,8 @@ class FakeHost:
             )
         if path.endswith("/cancel"):
             self.run.update(status="cancelled", completedAt="2026-09-10T00:01:00Z", error={"code": "run_cancelled", "message": "Run cancelled."})
+        if path.endswith("/answer"):
+            self.run.pop("pendingInteraction", None)
         return httpx.Response(200, json={"run": deepcopy(self.run)})
 
 
@@ -215,7 +227,7 @@ def test_host_that_never_saw_the_request_allows_a_safe_retry_with_one_post(world
     host.create_failure = httpx.ReadError("dropped before the Host read it")
     assert submit(client).json()["code"] == "submission_unconfirmed"
     host.create_failure = None
-    host.lookup = {"known": False}
+    host.lookup = {"known": False, "authoritative": True}
     retried = submit(client)
     assert retried.status_code == 202, retried.text
     assert len(host.posts) == 1
@@ -250,6 +262,79 @@ def test_remote_host_that_cannot_be_asked_stays_unconfirmed_and_never_resends(wo
     again = submit(client)
     assert again.status_code == 409 and again.json()["code"] == "submission_unconfirmed"
     assert len(host.posts) == 1
+
+
+def test_gateway_error_after_acceptance_is_never_resent_to_a_remote_host(world, monkeypatch):
+    client, store, host = world
+    monkeypatch.setenv("ALPHALAB_AGENT_MODE", "remote")
+    host.accept_then_status = 502
+    first = submit(client)
+    assert first.status_code == 503 and first.json()["code"] == "submission_unconfirmed"
+    host.accept_then_status = None
+    again = submit(client)
+    assert again.status_code == 409 and again.json()["code"] == "submission_unconfirmed"
+    assert len(host.posts) == 1
+    assert store.get_submission(scope(), "chat-1:user-1")["state"] == "unconfirmed"
+
+
+def test_gateway_error_after_acceptance_adopts_the_run_the_local_host_recorded(world):
+    client, store, host = world
+    host.accept_then_status = 502
+    adopted = submit(client)
+    assert adopted.status_code == 200 and adopted.json()["run"]["id"] == "run-1", adopted.text
+    host.accept_then_status = None
+    assert submit(client).json()["run"]["id"] == "run-1"
+    assert len(host.posts) == 1
+    assert users(store)[0]["runId"] == "run-1"
+
+
+def test_a_host_error_it_can_vouch_for_is_shown_and_the_message_may_be_resent(world):
+    client, store, host = world
+    # The Host refused before creating a Run, for example because no model is configured.
+    host.create_status = 503
+    refused = submit(client)
+    assert refused.status_code == 503 and "queue is full" in refused.text
+    assert store.get_submission(scope(), "chat-1:user-1") is None
+    host.create_status = 202
+    assert submit(client).status_code == 202
+    assert len(host.posts) == 2
+
+
+def test_a_host_that_has_forgotten_the_key_cannot_clear_a_lost_acknowledgement(world):
+    # Evicted from the Host's ledger, or lost with it: "not known" is not "never started".
+    client, store, host = world
+    host.create_failure = httpx.ReadError("acknowledgement lost")
+    submit(client)
+    host.create_failure = None
+    host.lookup = {"known": False, "authoritative": False}
+    again = submit(client)
+    assert again.status_code == 409 and again.json()["code"] == "submission_unconfirmed"
+    reconcile()
+    submission = store.get_submission(scope(), "chat-1:user-1")
+    assert submission["state"] == "unconfirmed"
+    assert not host.posts, "nothing was forwarded after the first attempt"
+    assert host.lookups[-1].url.params["since"] == submission["created_at"], "the Host is told when the attempt began"
+
+
+def test_concurrent_retries_of_a_settled_send_forward_once(world, monkeypatch):
+    client, store, host = world
+    host.create_failure = httpx.ReadError("dropped before the Host read it")
+    submit(client)
+    host.create_failure = None
+    settle = agent_run_service.resolve_submission
+    other = {"id": "chat-1", "title": "Research", "createdAt": "2026-09-10T00:00:00Z", "updatedAt": "2026-09-10T00:00:00Z", "messages": []}
+
+    async def raced(key, http=None):
+        state = await settle(key, http)
+        if http is None:
+            # Another retry settled the same attempt as never started, and claimed it first.
+            assert store.claim_submission(scope(), key, other, message_id="user-1")["claimed"]
+        return state
+
+    monkeypatch.setattr(agent_run_service, "resolve_submission", raced)
+    loser = submit(client)
+    assert loser.status_code == 409 and loser.json()["code"] == "submission_in_progress"
+    assert not host.posts
 
 
 def test_a_reloaded_browser_learns_of_the_undecided_send_with_its_identity(world):
@@ -322,6 +407,42 @@ def test_a_transient_unknown_answer_does_not_accumulate_toward_lost(world):
     assert json.loads(store.get_run(scope(), "run-1")["snapshot_json"])["status"] == "running"
 
 
+def test_refused_credentials_never_mark_a_live_run_lost(world):
+    client, store, host = world
+    submit(client)
+    for status in (401, 403):
+        host.run_status = status
+        for _ in range(LOST_RUN_READS * 2):
+            reconcile()
+    assert json.loads(store.get_run(scope(), "run-1")["snapshot_json"])["status"] == "running"
+    assert store.get_run(scope(), "run-1")["missing_reads"] == 0
+    # The credential is fixed and the Run turns out to have been running all along.
+    host.run_status = 200
+    run = client.get("/api/conexus/runs/run-1").json()["run"]
+    assert run["status"] == "running" and run["lifecycle"]["stop"] is None
+    denied = [item["detail"] for item in store.trace_entries(scope(), "run-1") if item["kind"] == "host.access_denied"]
+    assert denied == [{"status": 401}, {"status": 403}]
+
+
+def test_one_unknown_answer_to_cancel_does_not_end_a_live_run(world, monkeypatch):
+    client, store, host = world
+    submit(client)
+    monkeypatch.setattr(agent_run_service, "cancel_run_jobs", lambda _run_id: pytest.fail("jobs of a live Run were cancelled"))
+    host.run_status = 404
+    refused = client.post("/api/conexus/runs/run-1/cancel")
+    assert refused.status_code == 503 and refused.json()["code"] == "cancellation_unconfirmed"
+    assert json.loads(store.get_run(scope(), "run-1")["snapshot_json"])["status"] == "running"
+    assert not any(item["kind"] == "run.lost" for item in store.trace_entries(scope(), "run-1"))
+    host.run_status = 200
+    reconcile()
+    assert store.get_run(scope(), "run-1")["missing_reads"] == 0
+    # The answer before the successful read does not count toward the next run of answers.
+    host.run_status = 404
+    for _ in range(LOST_RUN_READS - 1):
+        reconcile()
+    assert json.loads(store.get_run(scope(), "run-1")["snapshot_json"])["status"] == "running"
+
+
 def test_host_outage_never_becomes_a_terminal_state(world, monkeypatch):
     client, store, host = world
     submit(client)
@@ -351,6 +472,77 @@ def test_a_slow_read_cannot_move_a_running_task_back_to_queued(world):
     assert json.loads(store.get_run(scope(), "run-1")["snapshot_json"])["status"] == "running"
 
 
+def test_every_view_of_a_run_agrees_after_a_late_snapshot_is_refused(world):
+    client, store, host = world
+    submit(client)
+    host.run_status = 404
+    for _ in range(LOST_RUN_READS):
+        reconcile()
+    host.run_status = 200
+    host.run.update(status="completed", summary="Late success")
+    response = client.get("/api/conexus/runs/run-1").json()["run"]
+    history = client.get("/api/conexus/conversations").json()["runs"][0]["run"]
+    trace = client.get("/api/conexus/runs/run-1/trace").json()
+    assert response["status"] == history["status"] == trace["status"] == "failed"
+    assert response["lifecycle"]["stop"]["category"] == "lost"
+
+
+def test_an_answered_question_cannot_come_back_from_a_late_read(world):
+    client, store, host = world
+    submit(client)
+    host.run["pendingInteraction"] = deepcopy(QUESTION)
+    assert client.get("/api/conexus/runs/run-1").json()["run"]["lifecycle"]["phase"] == "awaiting_input"
+    answered = client.post("/api/conexus/runs/run-1/interactions/ask-1/answer", json={"answer": "A"})
+    assert answered.status_code == 200 and "pendingInteraction" not in answered.json()["run"]
+    # Reads that began before the answer land after it, still asking, with the same status.
+    asyncio.run(agent_run_service.record_snapshot({**RUN, "pendingInteraction": deepcopy(QUESTION)}))
+    host.run["pendingInteraction"] = deepcopy(QUESTION)
+    response = client.get("/api/conexus/runs/run-1").json()["run"]
+    history = client.get("/api/conexus/conversations").json()["runs"][0]["run"]
+    assert "pendingInteraction" not in response and "pendingInteraction" not in history
+    assert response["lifecycle"]["phase"] == "running"
+
+
+def test_a_stale_read_without_the_question_does_not_hide_a_live_one(world):
+    client, _, host = world
+    submit(client)
+    host.run["pendingInteraction"] = deepcopy(QUESTION)
+    client.get("/api/conexus/runs/run-1")
+    asyncio.run(agent_run_service.record_snapshot(deepcopy(RUN)))
+    assert client.get("/api/conexus/runs/run-1").json()["run"]["pendingInteraction"]["id"] == "ask-1"
+
+
+def test_a_question_resolved_in_the_event_stream_is_not_asked_again(world):
+    client, _, host = world
+    submit(client)
+    host.run["pendingInteraction"] = deepcopy(QUESTION)
+    host.events = [event(1), event(2, "run.interaction_requested", interaction=QUESTION),
+                   event(3, "run.interaction_resolved", interaction=QUESTION)]
+    reconcile()
+    assert "pendingInteraction" not in client.get("/api/conexus/conversations").json()["runs"][0]["run"]
+    assert "pendingInteraction" not in client.get("/api/conexus/runs/run-1").json()["run"]
+
+
+def test_a_late_snapshot_cannot_settle_a_delivery_still_owed(world):
+    client, store, host = world
+    submit(client)
+    host.nodes = [deepcopy(REPORT)]
+    host.workspace_status = 503
+    host.run.update(status="completed", summary="Done", completedAt="2026-09-10T00:00:05Z",
+                    nodeChanges={"created": ["report-1"], "updated": []})
+    client.get("/api/conexus/runs/run-1")
+    assert store.get_run(scope(), "run-1")["delivered"] == 0
+    late = {**RUN, "status": "cancelled", "completedAt": "2026-09-10T00:00:06Z", "error": {"code": "run_cancelled", "message": "Run cancelled."}}
+    assert asyncio.run(agent_run_service.record_snapshot(late))["status"] == "completed"
+    assert store.get_run(scope(), "run-1")["delivered"] == 0, "the original artifact is still owed"
+    host.workspace_status = 200
+    reconcile()
+    assert store.get_run(scope(), "run-1")["delivered"] == 1
+    assert replies(store)[0]["artifacts"][0]["producerNodeId"] == "report-1"
+    delivery = client.get("/api/conexus/runs/run-1/trace").json()["delivery"]
+    assert delivery["expected"] == ["report-1"] and delivery["delivered"] == ["report-1"]
+
+
 def test_host_restart_is_explained_as_interrupted_and_not_resumable(world):
     client, store, host = world
     submit(client)
@@ -376,9 +568,13 @@ def test_cancelling_a_run_the_host_lost_reports_lost_rather_than_cancelled(world
     client, store, host = world
     submit(client)
     host.run_status = 404
+    for _ in range(LOST_RUN_READS - 1):
+        assert client.post("/api/conexus/runs/run-1/cancel").json()["code"] == "cancellation_unconfirmed"
     run = client.post("/api/conexus/runs/run-1/cancel").json()["run"]
     assert run["status"] == "failed" and run["error"]["code"] == "run_record_lost"
     assert len(replies(store)) == 1
+    lost = next(item for item in store.trace_entries(scope(), "run-1") if item["kind"] == "run.lost")
+    assert lost["detail"] == {"reads": LOST_RUN_READS}
 
 
 def test_cancel_during_host_outage_does_not_claim_cancellation(world, monkeypatch):
@@ -433,10 +629,41 @@ def test_finished_run_whose_events_are_gone_closes_as_incomplete_and_stops_polli
     client, store, host = world
     submit(client)
     host.run.update(status="completed", summary="Done")
-    reconcile()
+    for _ in range(agent_run_service.TERMINAL_DRAIN_ATTEMPTS):
+        assert store.runs_to_reconcile(scope()), "one read that ends early proves nothing"
+        reconcile()
     assert not store.runs_to_reconcile(scope())
     trace = client.get("/api/conexus/runs/run-1/trace").json()
     assert trace["complete"] is False and any(item["kind"] == "trace.incomplete" for item in trace["entries"])
+
+
+def test_a_terminal_event_missed_by_an_early_close_is_fetched_on_the_next_pass(world):
+    client, store, host = world
+    submit(client)
+    host.events = [event(1, "run.queued", "queued"), event(2)]
+    host.run.update(status="completed", summary="Done", completedAt="2026-09-10T00:00:03Z")
+    # The stream closes before the terminal event, although the Run has already finished.
+    reconcile()
+    assert store.runs_to_reconcile(scope())
+    host.events.append(event(3, "run.completed", "completed"))
+    reconcile()
+    assert host.event_requests[-1] == "2"
+    assert client.get("/api/conexus/runs/run-1/trace").json()["complete"] is True
+    assert not store.runs_to_reconcile(scope())
+
+
+def test_a_truncated_trace_never_claims_to_be_complete(world, monkeypatch):
+    client, _, host = world
+    monkeypatch.setattr(agent_conversation_service, "MAX_TRACE_ENTRIES_PER_RUN", 2)
+    submit(client)
+    turn = {"role": "assistant", "content": "Thinking.", "tool_calls": []}
+    host.events = [event(n, "run.message", message=turn) for n in (1, 2, 3)] + [event(4, "run.completed", "completed")]
+    host.run.update(status="completed", summary="Done")
+    reconcile()
+    trace = client.get("/api/conexus/runs/run-1/trace").json()
+    kinds = [item["kind"] for item in trace["entries"]]
+    assert kinds.count("trace.truncated") == 1 and "run.completed" in kinds
+    assert trace["complete"] is False
 
 
 def test_trace_correlates_a_task_through_tools_jobs_and_delivered_outputs(world, monkeypatch):

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -254,6 +255,13 @@ def test_real_host_honours_idempotency_correlates_jobs_and_survives_restart(tmp_
                             assert duplicate.json()["run"]["id"] == run_id and duplicate.json()["replayed"] is True
                             known = host_lookup().json()
                             assert known["known"] is True and known["run"]["id"] == run_id
+                            # The ledger has been kept since before now, so it can vouch for an unseen key.
+                            unseen = httpx.get(
+                                f"{os.environ['CONEXUS_WEB_ORIGIN']}/api/alphalab/submissions/{'0' * 64}", trust_env=False, timeout=5,
+                                params={"since": datetime.now(timezone.utc).isoformat()},
+                                headers={"Authorization": f"Bearer {os.environ['CONEXUS_PUBLICATION_WORKSPACE_TOKEN']}"},
+                            )
+                            assert unseen.json() == {"known": False, "authoritative": True}
                             wait_for(client, f"/api/conexus/runs/{run_id}", lambda r: r.json()["run"]["status"] == "completed",
                                      timeout=90 if sys.platform == "win32" else 35)
                             trace = wait_for(client, f"/api/conexus/runs/{run_id}/trace", lambda r: r.json()["complete"] is True).json()

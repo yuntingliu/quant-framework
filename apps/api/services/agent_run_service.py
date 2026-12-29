@@ -19,6 +19,7 @@ from apps.api.services.agent_conversation_service import (
     LOST_RUN_READS,
     TERMINAL_RUN_STATES,
     AgentConversationStore,
+    has_artifacts,
 )
 from apps.api.services.agent_lifecycle import describe_stop, elapsed_ms, task_phase
 from apps.api.services.workspace_output_service import validate_workspace_delivery
@@ -26,9 +27,16 @@ from apps.api.services.workspace_output_service import validate_workspace_delive
 logger = logging.getLogger(__name__)
 
 AGENT_RUN_HEADER = "x-alphalab-agent-run"
-# Answers that mean the Host does not know this Run, rather than that it is unreachable.
-RUN_UNKNOWN_STATUSES = frozenset({401, 403, 404, 410})
+# The Host answers 404 for a Run it does not hold. Only these count toward declaring it lost.
+RUN_MISSING_STATUSES = frozenset({404, 410})
+# Refused credentials say nothing about the Run, which may still be running.
+RUN_AUTH_STATUSES = frozenset({401, 403})
+# Answers after which the stored record, not the Host's reply, is served.
+RUN_UNKNOWN_STATUSES = RUN_MISSING_STATUSES | RUN_AUTH_STATUSES
 EVENT_DRAIN_SECONDS = 1.0
+# Reads of a finished Run's events that may end without its terminal event before the
+# trace is closed as incomplete. A stream can close early, so one such read proves nothing.
+TERMINAL_DRAIN_ATTEMPTS = 3
 TRACE_RETENTION_DEFAULT_DAYS = 30
 _PRUNE_INTERVAL_SECONDS = 3600.0
 _last_prune = 0.0
@@ -118,23 +126,22 @@ def _delivery(run: dict, workspace: dict) -> tuple[list[dict], dict | None, dict
     return artifacts, checkpoint if len(checkpoint) > 3 else None, reconciliation
 
 
-async def record_snapshot(run: dict, client: httpx.AsyncClient | None = None) -> None:
+async def record_snapshot(run: dict, client: httpx.AsyncClient | None = None) -> dict:
+    """Record a Host snapshot and return the one that was kept, which may be the stored one."""
+
     store = conversation_store()
     scope = run_scope()
     row = store.get_run(scope, run["id"])
     if row is None:
-        return
-    changes = run.get("nodeChanges") or {}
-    has_artifacts = bool(changes.get("created") or changes.get("updated"))
-    terminal = run["status"] in TERMINAL_RUN_STATES
+        return run
     # Commit the reply first: a transient workspace outage must not lose the text.
-    store.record_run(scope, run, delivered=terminal and not has_artifacts)
-    if not terminal or row["delivered"] or not has_artifacts:
-        return
+    run = store.record_run(scope, run, deliver_if_plain=True) or run
+    # Delivery follows the kept snapshot, so a refused late read cannot settle what is owed.
+    if run["status"] not in TERMINAL_RUN_STATES or row["delivered"] or not has_artifacts(run):
+        return run
     if client is None:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as owned:
-            await record_snapshot(run, owned)
-        return
+            return await record_snapshot(run, owned)
     try:
         response = await client.get(
             f"{web_origin()}/api/public/harnesses/{quote(publication_slug(), safe='')}/workspace",
@@ -150,6 +157,7 @@ async def record_snapshot(run: dict, client: httpx.AsyncClient | None = None) ->
         # Keep the durable delivery pending so the background worker can enrich it later.
         logger.warning("Agent reply saved; workspace artifacts will be retried")
         store.add_trace(scope, run["id"], "delivery.retrying")
+    return run
 
 
 def workspace_headers() -> dict[str, str]:
@@ -160,7 +168,9 @@ async def resolve_submission(key: str, client: httpx.AsyncClient | None = None) 
     """Settle an attempt whose outcome is unknown, without ever repeating it blindly.
 
     Returns ``accepted`` when the Host has the Run, ``not_started`` when the Host can
-    say it never saw the request, and ``unconfirmed`` when nobody can tell.
+    vouch that it never saw the request, and ``unconfirmed`` when nobody can tell. A
+    Host that only does not remember the key, because its record was evicted or lost,
+    cannot vouch, so that answer stays ``unconfirmed``.
     """
 
     store = conversation_store()
@@ -175,14 +185,16 @@ async def resolve_submission(key: str, client: httpx.AsyncClient | None = None) 
         async with httpx.AsyncClient(timeout=5, trust_env=False) as owned:
             return await resolve_submission(key, owned)
     try:
+        # When this attempt began. Any record of it on the Host would be from then on.
         response = await client.get(
             f"{web_origin()}/api/alphalab/submissions/{host_submission_key(key)}", headers=workspace_headers(),
+            params={"since": row["created_at"]},
         )
         response.raise_for_status()
         answer = response.json()
         if answer.get("known") is True and answer.get("state") == "accepted":
             run, token = answer["run"], answer["accessToken"]
-        elif answer.get("known") is False:
+        elif answer.get("known") is False and answer.get("authoritative") is True:
             store.mark_submission(scope, key, "not_started")
             return "not_started"
         else:
@@ -220,14 +232,16 @@ async def drain_events(row: dict, client: httpx.AsyncClient, *, terminal: bool) 
     """Copy new Host events into the trace, resuming from the stored cursor.
 
     Independent of any browser. A stream that closes early or times out loses
-    nothing: the next pass resumes from the last sequence that was committed.
+    nothing: the next pass resumes from the last sequence that was committed. A
+    finished Run is given ``TERMINAL_DRAIN_ATTEMPTS`` reads to produce its terminal
+    event before the trace is closed as incomplete.
     """
 
     store = conversation_store()
     scope = run_scope()
     run_id = row["run_id"]
 
-    async def read() -> bool:
+    async def read() -> bool | None:
         headers = {
             "Accept": "text/event-stream", "Authorization": f"Bearer {row['access_token']}",
             "Last-Event-ID": str(row.get("event_cursor") or 0),
@@ -235,7 +249,7 @@ async def drain_events(row: dict, client: httpx.AsyncClient, *, terminal: bool) 
         url = f"{web_origin()}/api/public/runs/{quote(run_id, safe='')}/events"
         async with client.stream("GET", url, headers=headers) as response:
             if response.status_code != 200:
-                return response.status_code in RUN_UNKNOWN_STATUSES
+                return True if response.status_code in RUN_MISSING_STATUSES else None
             buffer = ""
             async for chunk in response.aiter_text():
                 events, buffer = _sse_blocks(f"{buffer}{chunk}".replace("\r\n", "\n"))
@@ -247,20 +261,43 @@ async def drain_events(row: dict, client: httpx.AsyncClient, *, terminal: bool) 
         ended_without_terminal = await asyncio.wait_for(read(), timeout=EVENT_DRAIN_SECONDS)
     except (asyncio.TimeoutError, httpx.HTTPError):
         return
-    if ended_without_terminal and terminal:
-        # A finished Run has no more events to offer, so a missing terminal event stays missing.
+    if ended_without_terminal and terminal and store.note_drain_miss(scope, run_id) >= TERMINAL_DRAIN_ATTEMPTS:
+        # Repeated reads of a finished Run have not produced it, so it is not coming.
         store.close_trace(scope, run_id, incomplete_reason="host_events_unavailable")
 
 
-def mark_run_lost(run_id: str) -> dict | None:
+def note_missing_run(run_id: str) -> dict | None:
+    """Count one "no such Run" answer. Returns the lost record once enough agree.
+
+    Recovery and cancellation share this, so neither can declare a live Run lost
+    on fewer consecutive answers than the other.
+    """
+
     store = conversation_store()
     scope = run_scope()
+    current = store.get_run(scope, run_id)
+    if current is None:
+        return None
+    if json.loads(current["snapshot_json"])["status"] in TERMINAL_RUN_STATES:
+        # Already ended: a Host that has since forgotten it changes nothing.
+        return json.loads(current["snapshot_json"])
+    reads = store.note_missing_read(scope, run_id)
+    if reads < LOST_RUN_READS:
+        return None
     snapshot = store.lost_run_snapshot(scope, run_id)
     if snapshot is None:
         return None
-    store.record_run(scope, snapshot, delivered=True)
-    store.add_trace(scope, run_id, "run.lost", {"reads": LOST_RUN_READS})
+    snapshot = store.record_run(scope, snapshot, delivered=True) or snapshot
+    store.add_trace(scope, run_id, "run.lost", {"reads": reads})
+    store.close_trace(scope, run_id, incomplete_reason="run_record_lost")
     return snapshot
+
+
+def note_refused_credentials(run_id: str, status_code: int) -> None:
+    # Said once in the trace, so a Run that stays active while reads are refused is explained.
+    conversation_store().add_trace(
+        run_scope(), run_id, "host.access_denied", {"status": status_code}, dedupe=f"access-denied:{status_code}",
+    )
 
 
 def _prune_due() -> None:
@@ -299,11 +336,13 @@ async def reconcile_runs() -> None:
                             f"{web_origin()}/api/public/runs/{quote(row['run_id'], safe='')}",
                             headers={"Authorization": f"Bearer {row['access_token']}"},
                         )
-                        if response.status_code in RUN_UNKNOWN_STATUSES:
+                        if response.status_code in RUN_MISSING_STATUSES:
                             # Declared only after repeated answers, because this cannot be undone.
-                            if store.note_missing_read(scope, row["run_id"]) >= LOST_RUN_READS:
-                                mark_run_lost(row["run_id"])
-                                store.close_trace(scope, row["run_id"], incomplete_reason="run_record_lost")
+                            note_missing_run(row["run_id"])
+                            return
+                        if response.status_code in RUN_AUTH_STATUSES:
+                            # Like an outage: the Run is neither confirmed nor counted toward lost.
+                            note_refused_credentials(row["run_id"], response.status_code)
                             return
                         response.raise_for_status()
                         store.reset_missing_reads(scope, row["run_id"])

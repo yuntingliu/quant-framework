@@ -265,8 +265,8 @@ def test_authenticated_workstation_uses_saved_run_credential(monkeypatch, method
         assert run_id == "run-managed"
         return {"authorization": "Bearer saved-run-credential"}
 
-    async def record_snapshot(_run):
-        pass
+    async def record_snapshot(run):
+        return run
 
     def upstream(request):
         observed.append(request.headers.get("authorization"))

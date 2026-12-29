@@ -329,12 +329,34 @@ _UNCONFIRMED = (
     "The Agent Host may have accepted this message, but that could not be confirmed. "
     "It was not sent again, to avoid a second billed run."
 )
+_CANCELLATION_UNCONFIRMED = (
+    "The Agent Host did not recognize this task just now, so the cancellation is not confirmed. "
+    "The task may still be running. Try cancelling again."
+)
+
+
+def _definitely_refused(status_code: int) -> bool:
+    """A client error means the request was refused before any Run existed.
+
+    A gateway error, a timeout or a conflict may arrive after the Host accepted it.
+    """
+    return 400 <= status_code < 500 and status_code not in {408, 409}
 
 
 def _accepted_submission(run: dict[str, Any], turn: dict[str, Any]) -> JSONResponse:
     store = _conversation_store()
     saved = next((item for item in store.list_conversations() if item["id"] == turn["id"]), turn)
     return JSONResponse({"run": agent_run_service.decorate_run(run), "conversation": saved, "replayed": True})
+
+
+def _replayed_submission(key: str, turn: dict[str, Any], run_id: str | None = None) -> JSONResponse | None:
+    """Whichever attempt won, every duplicate sees the one Run it created."""
+    accepted = _conversation_store().get_submission(agent_run_service.run_scope(), key) or {}
+    run = agent_run_service.stored_run(accepted.get("run_id") or run_id or "")
+    if run is None:
+        return None
+    turn["messages"][0]["runId"] = run["id"]
+    return _accepted_submission(run, turn)
 
 
 @router.post("/runs")
@@ -368,18 +390,17 @@ async def create_run(request: Request) -> Response:
         if state == "unconfirmed":
             state = await agent_run_service.resolve_submission(key)
         if state == "accepted":
-            # Whichever attempt won, every duplicate sees the one Run it created.
-            accepted = store.get_submission(scope, key) or {}
-            run = agent_run_service.stored_run(accepted.get("run_id") or claim.get("run_id") or "")
-            if run is not None:
-                turn["messages"][0]["runId"] = run["id"]
-                return _accepted_submission(run, turn)
+            replayed = _replayed_submission(key, turn, claim.get("run_id"))
+            if replayed is not None:
+                return replayed
             state = "unconfirmed"
         if state == "submitting":
             return _submission_response(409, "submission_in_progress", _IN_PROGRESS)
         if state != "not_started":
             return _submission_response(409, "submission_unconfirmed", _UNCONFIRMED)
-        store.claim_submission(scope, key, turn, message_id=conversation.messageId)
+        # Settled as never started, but another retry may have got here first. Only one forwards.
+        if not store.claim_submission(scope, key, turn, message_id=conversation.messageId)["claimed"]:
+            return _submission_response(409, "submission_in_progress", _IN_PROGRESS)
 
     try:
         response = await _forward(
@@ -394,13 +415,22 @@ async def create_run(request: Request) -> Response:
         store.mark_submission(scope, key, "unconfirmed")
         return _submission_response(503, "submission_unconfirmed", _UNCONFIRMED)
     if not 200 <= response.status_code < 300:
-        store.release_submission(scope, key)
-        return response
+        if _definitely_refused(response.status_code):
+            store.release_submission(scope, key)
+            return response
+        # The Host may have accepted it before this answer was produced. Only its record can say.
+        store.mark_submission(scope, key, "unconfirmed")
+        state = await agent_run_service.resolve_submission(key)
+        if state == "not_started":
+            store.release_submission(scope, key)
+            return response
+        replayed = _replayed_submission(key, turn) if state == "accepted" else None
+        return replayed or _submission_response(503, "submission_unconfirmed", _UNCONFIRMED)
     result = json.loads(response.body)
     run = result["run"]
     turn["messages"][0]["runId"] = run["id"]
     saved = store.attach_run(scope, run, result["accessToken"], turn, submission_key=key)
-    await agent_run_service.record_snapshot(run)
+    run = await agent_run_service.record_snapshot(run)
     # Managed browser sessions authenticate through the server's saved Run credential.
     return JSONResponse(
         {"run": agent_run_service.decorate_run(run), "conversation": saved}, status_code=response.status_code,
@@ -450,9 +480,12 @@ async def get_run(run_id: str, request: Request) -> Response:
 async def cancel_run(run_id: str, request: Request) -> Response:
     response = await _forward(request, "POST", f"/api/public/runs/{_path_segment(run_id)}/cancel")
     stored = agent_run_service.stored_run(run_id)
-    if response.status_code in agent_run_service.RUN_UNKNOWN_STATUSES and stored is not None:
+    if response.status_code in agent_run_service.RUN_MISSING_STATUSES and stored is not None:
+        # One answer could be transient, so it counts toward lost exactly as a recovery read does.
+        run = agent_run_service.note_missing_run(run_id)
+        if run is None:
+            return _submission_response(503, "cancellation_unconfirmed", _CANCELLATION_UNCONFIRMED)
         # Nothing is left to cancel at the Host, and saying "cancelled" would be a guess.
-        run = agent_run_service.mark_run_lost(run_id) or stored
         return _run_payload(run, jobs=agent_run_service.cancel_run_jobs(run_id))
     if response.status_code != 200 or stored is None:
         return response
@@ -460,7 +493,7 @@ async def cancel_run(run_id: str, request: Request) -> Response:
     run = payload.get("run")
     if not isinstance(run, dict):
         return response
-    await agent_run_service.record_snapshot(run)
+    run = await agent_run_service.record_snapshot(run)
     return _run_payload(run, jobs=agent_run_service.cancel_run_jobs(run_id))
 
 
@@ -471,6 +504,9 @@ async def answer_interaction(run_id: str, interaction_id: str, request: Request)
         "POST",
         f"/api/public/runs/{_path_segment(run_id)}/interactions/{_path_segment(interaction_id)}/answer",
     )
+    if response.status_code in {200, 409}:
+        # Answered now, or no longer pending: either way a later read must not ask it again.
+        _conversation_store().resolve_interaction(agent_run_service.run_scope(), run_id, interaction_id)
     return await _record_run_response(response)
 
 
@@ -478,8 +514,9 @@ async def _record_run_response(response: Response) -> Response:
     if response.status_code == 200:
         payload = json.loads(response.body)
         if isinstance(payload.get("run"), dict):
-            await agent_run_service.record_snapshot(payload["run"])
-            return JSONResponse({**payload, "run": agent_run_service.decorate_run(payload["run"])})
+            # Report what was kept, so the response agrees with history and the trace.
+            run = await agent_run_service.record_snapshot(payload["run"])
+            return JSONResponse({**payload, "run": agent_run_service.decorate_run(run)})
     return response
 
 
