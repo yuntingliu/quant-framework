@@ -142,3 +142,18 @@ test('cancellation before or during asynchronous boundaries never accepts', asyn
     resolveRef: async ref => { during.abort(); return fixtures().bytes.get(ref.id) },
   })), 'CANCELLED')
 })
+
+test('a successful saveReceipt is accepted even if cancelled during the save', async () => {
+  const controller = new AbortController()
+  let saved
+  const accepted = await acceptResult(options({
+    signal: controller.signal,
+    saveReceipt: async receipt => {
+      saved = receipt
+      controller.abort()
+      return true
+    },
+  }))
+  assert.equal(accepted.status, 'accepted')
+  assert.deepEqual(saved, accepted)
+})

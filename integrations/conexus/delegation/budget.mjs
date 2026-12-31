@@ -22,15 +22,20 @@ const RESERVATION_KEYS = new Set([
   'cost_bound_micros',
 ])
 
-function fail(code) {
+function fail(code, detail) {
   const error = new Error('Budgeted call denied.')
   error.code = code
+  if (detail?.status === 'blocked' || detail?.status === 'failed') {
+    error.status = detail.status
+    error.reason = typeof detail.reason === 'string' && detail.reason.trim() ? detail.reason : code
+  }
   throw error
 }
 
 function fromControl(error, fallback) {
   const code = typeof error?.code === 'string' && STABLE_CODE.test(error.code) ? error.code : fallback
-  fail(code)
+  // Only an invoked child can supply a structured failure, never the ledger.
+  fail(code, fallback === 'CALL_FAILED' ? error : undefined)
 }
 
 function isPlainObject(value) {

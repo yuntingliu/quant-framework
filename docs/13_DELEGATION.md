@@ -21,7 +21,9 @@ and a Host orchestrator. It does not add financial roles or a frontend.
 - `acceptResult({ request, result, resolveRef, validateOutput, saveReceipt, signal })`
   validates both protocol documents, identity, completed status, every pinned
   source/data/evidence/output Buffer, trusted output checks, and durable receipt
-  persistence. `saveReceipt` must return exactly `true`.
+  persistence. A return value of exactly `true` from `saveReceipt` commits
+  acceptance. Cancellation before the save prevents it. Cancellation during a
+  successful save cannot undo it or invalidate the replay.
 - `createDelegationHost(options)` returns `{ delegate(context, request), cancel() }`.
   The Host injects `control`, `parent`, `role`, `operations`, `currentGrant`,
   `resolveOperation`, `executeOperation`, `callModel`, `inputTokensBound`,
@@ -38,6 +40,20 @@ A successful `delegate` returns an independent copy of the accepted receipt.
 Retrying the same registry key returns another copy of that stored receipt without
 another execution, so caller mutation cannot alter the replay. Only one
 delegation may be active per Host.
+
+After an unsuccessful attempt, retry the same child with a fresh `attempt_id`
+and the same or a new request key. All other request fields must match. The
+registry counts distinct children, remembers spent attempt IDs, and rejects
+new attempts for active or accepted children. The Host calls
+`registry.settle(context, request, 'failed' | 'accepted')` to record the outcome.
+Every attempt goes through authorization and the parent budget again.
+
+A blocked completion rejects with `DELEGATION_NOT_DONE` and exposes
+`error.status`, `error.reason`, and the identity-bound protocol document in
+`error.result` to the caller. Invoked adapters may report a
+structured `blocked` or `failed` reason. Treat reasons as untrusted data and
+keep them out of logs. An unstructured model failure uses `CALL_FAILED` as its
+reason. Host deadlines use `TIMEOUT` and explicit cancellation uses `CANCELLED`.
 
 The demo's `submit_result` operation maps to the canonical `delegation.submit`
 tool. Exactly one submission may contain only `result`, `evidence_refs`, and
@@ -60,11 +76,15 @@ python -m pytest tests/delegation
 node examples/conexus/delegation/demo.mjs
 ```
 
-The demo uses the real `AgentRunController` and `executeAgentNodeRuntime` from
-`build/conexus/packages/runtime-core/dist/index.js`, a scripted trusted model, a
-mock #24 control ledger, and frozen in-memory reference samples. Tests can import
+The demo uses the real `AgentRunController` and `executeAgentNodeRuntime` with
+a scripted trusted model, a mock #24 control ledger, and frozen in-memory reference samples. Tests can import
 `createDelegationDemo()` from the same file. No network, credentials, or external
 services are used.
+
+The Host looks for the runtime core in `build/conexus` first and then in
+`build/member-2/conexus-runtime` (PR #55). Ajv resolves from the same build.
+For a clean compatibility check, build in a separate checkout of #55 with the
+delegation files overlaid, then run the commands above.
 
 ## Trust and integration boundary
 
@@ -85,6 +105,11 @@ ledger and does not infer zero usage from failures. Upstream dependencies are
 the checked-in Conexus runtime core, its `AgentRunController` and Agent node
 executor, Node.js, and the Ajv 2020 package already used by the repository.
 
+A fresh generic attempt must still be bound to a valid ledger identity by
+the trusted integration. The #24 researcher/reviewer workflow has its own
+`start` rules for unique child IDs and review rounds. Retrying here does not
+restart that workflow or override its limits.
+
 **Local execution is not a security sandbox.** These checks are an application
 authorization boundary for trusted Host callbacks, not an OS isolation boundary.
 
@@ -93,7 +118,7 @@ authorization boundary for trusted Host callbacks, not an OS isolation boundary.
 Common stable codes include `INVALID_REQUEST`, `INVALID_RESULT`,
 `IDENTITY_MISMATCH`, `STATUS_NOT_COMPLETED`, `REFERENCE_UNRESOLVED`,
 `REFERENCE_DIGEST_MISMATCH`, `OUTPUT_INVALID`, `RECEIPT_REJECTED`,
-`PERMISSION_DENIED`, `BUDGET_UNVERIFIABLE`, `BUDGET_EXHAUSTED`, `CANCELLED`,
+`PERMISSION_DENIED`, `BUDGET_UNVERIFIABLE`, `BUDGET_EXHAUSTED`, `TIMEOUT`, `CANCELLED`,
 `DELEGATION_BUSY`, `DELEGATION_NOT_DONE`, `RESULT_MISSING`, `REPLAY_UNAVAILABLE`,
 `OPERATION_CHANGED`, `INVALID_SUBMIT`, `DUPLICATE_SUBMIT`, and `SETTLEMENT_FAILED`. Control-layer codes are preserved
 when stable. Error messages and events are static or code-only and never echo

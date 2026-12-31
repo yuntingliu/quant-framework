@@ -1,9 +1,7 @@
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { Ajv2020 } from './runtime.mjs'
 import { isDeepStrictEqual } from 'node:util'
 
-const require = createRequire(new URL('../../../build/conexus/package.json', import.meta.url))
-const Ajv2020 = require('ajv/dist/2020')
 const protocol = JSON.parse(readFileSync(new URL('./protocol.v1.json', import.meta.url), 'utf8'))
 const validateProtocol = new Ajv2020({ strict: true }).compile(protocol)
 
@@ -51,7 +49,7 @@ export function createDelegationRegistry(options = {}) {
   }
 
   const entries = new Map()
-  const childTasksByRoot = new Map()
+  const childStatesByRoot = new Map()
   const attemptsByRoot = new Map()
   const roots = new Map()
 
@@ -77,19 +75,31 @@ export function createDelegationRegistry(options = {}) {
 
       const snapshot = structuredClone(request)
       const key = JSON.stringify([rootRunId, parentTaskId, requestKey])
+      const childStates = childStatesByRoot.get(rootRunId) ?? new Map()
+      const childState = childStates.get(snapshot.child_task_id)
+      const attempts = attemptsByRoot.get(rootRunId) ?? new Set()
       const existing = entries.get(key)
       if (existing) {
-        if (!isDeepStrictEqual(existing, snapshot)) {
+        if (isDeepStrictEqual(existing.request, snapshot)) {
+          if (existing.state === 'failed') {
+            fail('DUPLICATE_ATTEMPT', 'Attempt id already registered under this root.')
+          }
+          return { dispatch: false, request: structuredClone(existing.request) }
+        }
+        if (existing.state !== 'failed' || existing.request.child_task_id !== snapshot.child_task_id) {
           fail('DUPLICATE_CONFLICT', 'Request key already registered with different content.')
         }
-        return { dispatch: false, request: structuredClone(existing) }
       }
 
-      const childTasks = childTasksByRoot.get(rootRunId) ?? new Set()
-      if (childTasks.has(snapshot.child_task_id)) {
-        fail('DUPLICATE_CHILD_TASK', 'Child task id already registered under this root.')
+      // Only a new attempt of the same immutable task can reuse a child slot.
+      if (childState) {
+        if (childState.state !== 'failed') {
+          fail('DUPLICATE_CHILD_TASK', 'Child task id already registered under this root.')
+        }
+        if (!isDeepStrictEqual({ ...childState.request, attempt_id: snapshot.attempt_id }, snapshot)) {
+          fail('DUPLICATE_CONFLICT', 'Retry changed the registered task.')
+        }
       }
-      const attempts = attemptsByRoot.get(rootRunId) ?? new Set()
       if (attempts.has(snapshot.attempt_id)) {
         fail('DUPLICATE_ATTEMPT', 'Attempt id already registered under this root.')
       }
@@ -110,19 +120,33 @@ export function createDelegationRegistry(options = {}) {
       if (childDepth > maxDepth) {
         fail('DEPTH_EXCEEDED', 'Delegation depth limit exceeded.')
       }
-      if (childTasks.size >= maxChildren) {
+      if (!childState && childStates.size >= maxChildren) {
         fail('CHILD_LIMIT', 'Cumulative child task limit exceeded for this root.')
       }
 
-      entries.set(key, snapshot)
-      childTasks.add(snapshot.child_task_id)
-      childTasksByRoot.set(rootRunId, childTasks)
+      const entry = { request: snapshot, state: 'active' }
+      entries.set(key, entry)
+      childStates.set(snapshot.child_task_id, entry)
+      childStatesByRoot.set(rootRunId, childStates)
       attempts.add(snapshot.attempt_id)
       attemptsByRoot.set(rootRunId, attempts)
       root.depthByTask.set(snapshot.child_task_id, childDepth)
       roots.set(rootRunId, root)
 
       return { dispatch: true, request: structuredClone(snapshot) }
+    },
+
+    settle(context, request, outcome) {
+      const { rootRunId, parentTaskId, requestKey } = assertContext(context)
+      if (outcome !== 'accepted' && outcome !== 'failed') {
+        fail('INVALID_STATE', 'Delegation outcome must be accepted or failed.')
+      }
+      const key = JSON.stringify([rootRunId, parentTaskId, requestKey])
+      const entry = entries.get(key)
+      if (!entry || entry.state !== 'active' || !isDeepStrictEqual(entry.request, request)) {
+        fail('REPLAY_UNAVAILABLE', 'Delegation request is not active.')
+      }
+      entry.state = outcome
     },
   }
 }

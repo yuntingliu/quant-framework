@@ -297,3 +297,73 @@ test('rejections do not reserve ids and error messages never echo input', () => 
     sentinel,
   )
 })
+
+test('failed attempt allows a fresh attempt_id for the same child without bypassing guards', () => {
+  const registry = createDelegationRegistry({ maxChildren: 1 })
+  const ctx = context()
+  const first = registry.register(ctx, request())
+  assert.equal(first.dispatch, true)
+  registry.settle(ctx, first.request, 'failed')
+
+  assertErrorCode(() => registry.register(ctx, request()), 'DUPLICATE_ATTEMPT')
+  assertErrorCode(
+    () => registry.register(context({ requestKey: 'key-reused-attempt' }), request()),
+    'DUPLICATE_ATTEMPT',
+  )
+
+  for (const retryContext of [ctx, context({ requestKey: 'changed' })]) {
+    assertErrorCode(
+      () => registry.register(retryContext, request({ attempt_id: 'attempt-2', requirements: ['Changed task'] })),
+      'DUPLICATE_CONFLICT',
+    )
+  }
+
+  const sameKey = registry.register(ctx, request({ attempt_id: 'attempt-2' }))
+  assert.equal(sameKey.dispatch, true)
+  assert.equal(sameKey.request.attempt_id, 'attempt-2')
+  registry.settle(ctx, sameKey.request, 'failed')
+
+  const newKey = registry.register(context({ requestKey: 'key-3' }), request({ attempt_id: 'attempt-3' }))
+  assert.equal(newKey.dispatch, true)
+  assert.equal(newKey.request.attempt_id, 'attempt-3')
+  assertErrorCode(
+    () => registry.register(context({ requestKey: 'key-4' }), request({
+      child_task_id: 'task-child-2',
+      attempt_id: 'attempt-4',
+    })),
+    'CHILD_LIMIT',
+  )
+
+  registry.settle(context({ requestKey: 'key-3' }), newKey.request, 'accepted')
+  assertErrorCode(
+    () => registry.register(context({ requestKey: 'key-5' }), request({ attempt_id: 'attempt-5' })),
+    'DUPLICATE_CHILD_TASK',
+  )
+  assert.deepEqual(registry.register(context({ requestKey: 'key-3' }), newKey.request), {
+    dispatch: false,
+    request: newKey.request,
+  })
+})
+
+test('concurrent retries with new attempt ids dispatch only one active attempt per child', async () => {
+  const registry = createDelegationRegistry()
+  const ctx = context()
+  const first = registry.register(ctx, request())
+  assert.equal(first.dispatch, true)
+  registry.settle(ctx, first.request, 'failed')
+
+  const outcomes = await Promise.all(
+    Array.from({ length: 8 }, (_, index) => Promise.resolve().then(() => {
+      try {
+        return registry.register(
+          context({ requestKey: `retry-${index}` }),
+          request({ attempt_id: `attempt-${index + 2}` }),
+        )
+      } catch (error) {
+        return { error }
+      }
+    })),
+  )
+  assert.equal(outcomes.filter(outcome => outcome.dispatch === true).length, 1)
+  assert.equal(outcomes.filter(outcome => outcome.error?.code === 'DUPLICATE_CHILD_TASK').length, 7)
+})

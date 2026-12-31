@@ -8,21 +8,22 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import {
-  AgentRunController,
-  executeAgentCompletionTool,
-  executeAgentNodeRuntime,
-} from '../../../build/conexus/packages/runtime-core/dist/index.js'
+import { runtimeEntry } from './runtime.mjs'
 import { acceptResult } from './acceptance.mjs'
 import { runBudgetedCall } from './budget.mjs'
 import { createDelegationPolicy } from './policy.mjs'
 import { createDelegationRegistry } from './registry.mjs'
 
+const { AgentRunController, executeAgentCompletionTool, executeAgentNodeRuntime } = await import(runtimeEntry)
+
 const SAFE_CODE = /^[A-Z_]{1,80}$/
 
-function fail(code) {
+function fail(code, status, reason, result) {
   const error = new Error('Delegation host denied the call.')
   error.code = code
+  if (status === 'blocked' || status === 'failed') error.status = status
+  if (typeof reason === 'string' && reason.trim().length > 0) error.reason = reason
+  if (result !== undefined) error.result = result
   throw error
 }
 
@@ -129,17 +130,23 @@ export function createDelegationHost(options) {
       activeController = controller
       const started = Date.now()
       let timer
+      const deadline = Symbol('deadline')
+      let activeRequest
+      const abortCode = () => (controller.signal.reason === deadline ? 'TIMEOUT' : 'CANCELLED')
+      let trustedContext
       try {
-        if (controller.signal.aborted) fail('CANCELLED')
-        const key = requestKey(context)
-        const registration = registry.register(context, request)
+        trustedContext = Object.freeze({ ...context })
+        if (controller.signal.aborted) fail(abortCode())
+        const key = requestKey(trustedContext)
+        const registration = registry.register(trustedContext, request)
         if (!registration.dispatch) {
           const receipt = receipts.get(key)
           if (!receipt) fail('REPLAY_UNAVAILABLE')
           return structuredClone(receipt)
         }
-        emit({ type: 'delegation_registered' })
         const boundRequest = registration.request
+        activeRequest = structuredClone(boundRequest)
+        emit({ type: 'delegation_registered' })
         let operationSnapshot
         try {
           operationSnapshot = structuredClone(operations)
@@ -147,13 +154,13 @@ export function createDelegationHost(options) {
           fail('INVALID_HOST')
         }
         const policy = createDelegationPolicy({ parent, role, requested: boundRequest.permissions, operations: operationSnapshot })
-        const identityValue = identityFor(context, boundRequest, identity)
+        const identityValue = identityFor(trustedContext, boundRequest, identity)
         const totals = { tokens: 0, cost: 0 }
 
         const limitsNow = async () => {
           let parentLimits
           try {
-            parentLimits = await remainingBudget(context, boundRequest)
+            parentLimits = await remainingBudget(trustedContext, boundRequest)
           } catch {
             fail('BUDGET_UNVERIFIABLE')
           }
@@ -164,7 +171,7 @@ export function createDelegationHost(options) {
             max_cost_micros: boundRequest.budget.max_cost_micros,
           }
           const elapsed = Date.now() - started
-          if (elapsed >= limits.timeout_ms) fail('BUDGET_EXHAUSTED')
+          if (elapsed >= limits.timeout_ms) fail('TIMEOUT')
           return {
             ...limits,
             parent_tokens: parentLimits.max_tokens,
@@ -173,7 +180,9 @@ export function createDelegationHost(options) {
           }
         }
         const initial = await limitsNow()
-        timer = setTimeout(() => controller.abort('timeout'), Math.min(initial.remaining_ms, 2147483647))
+        timer = setTimeout(() => {
+          controller.abort(deadline)
+        }, Math.min(initial.remaining_ms, 2147483647))
 
         const remaining = async () => {
           const limits = await limitsNow()
@@ -190,7 +199,7 @@ export function createDelegationHost(options) {
           if (totals.tokens > initial.max_tokens || totals.cost > initial.max_cost_micros) fail('BUDGET_EXHAUSTED')
         }
         const checkCancellation = () => {
-          if (controller.signal.aborted) fail('CANCELLED')
+          if (controller.signal.aborted) fail(abortCode())
         }
         const recordUsage = usage => {
           const delta = usageTotals(usage)
@@ -346,7 +355,11 @@ export function createDelegationHost(options) {
           dispatchTool,
         })
         checkCancellation()
-        if (!execution.success || execution.status !== 'done' || execution.completionGaps?.length) fail('DELEGATION_NOT_DONE')
+        if (!execution.success || execution.status !== 'done' || execution.completionGaps?.length) {
+          const reason = execution.completion?.blocker?.trim()
+            || execution.completionGaps?.join(', ') || 'DELEGATION_NOT_DONE'
+          fail('DELEGATION_NOT_DONE', execution.status === 'blocked' ? 'blocked' : 'failed', reason)
+        }
         if (!submitted) fail('RESULT_MISSING')
         const result = {
           kind: 'delegation_result',
@@ -368,15 +381,33 @@ export function createDelegationHost(options) {
           saveReceipt,
           signal: controller.signal,
         })
-        checkCancellation()
+        // A successful saveReceipt is final acceptance, even if cancelled during the save.
         receipts.set(key, structuredClone(receipt))
+        try { registry.settle?.(trustedContext, activeRequest, 'accepted') } catch {
+          // A custom registry cannot roll back an already persisted receipt.
+          emit({ type: 'registry_error', code: 'REGISTRY_SETTLEMENT_FAILED' })
+        }
         emit({ type: 'delegation_accepted' })
         return structuredClone(receipt)
       } catch (error) {
-        const code = safeCode(error, 'DELEGATION_FAILED')
-        if (controller.signal.aborted && code !== 'CANCELLED') fail('CANCELLED')
+        const code = controller.signal.aborted ? abortCode() : safeCode(error, 'DELEGATION_FAILED')
+        if (activeRequest) {
+          try { registry.settle?.(trustedContext, activeRequest, 'failed') } catch {
+            emit({ type: 'registry_error', code: 'REGISTRY_SETTLEMENT_FAILED' })
+          }
+        }
         emit({ type: 'delegation_denied', code })
-        fail(code)
+        if (!activeRequest || controller.signal.aborted) fail(code)
+        const status = error?.status ?? (code === 'CALL_FAILED' ? 'failed' : undefined)
+        if (status !== 'blocked' && status !== 'failed') fail(code)
+        const reason = typeof error.reason === 'string' && error.reason.trim() ? error.reason : code
+        const { root_run_id, parent_task_id, child_task_id, attempt_id } = activeRequest
+        fail(code, status, reason, Object.freeze({
+          kind: 'delegation_result',
+          version: '1.0',
+          root_run_id, parent_task_id, child_task_id, attempt_id,
+          status, reason, evidence_refs: [], output_refs: [],
+        }))
       } finally {
         if (timer) clearTimeout(timer)
         if (!controller.signal.aborted) controller.abort('host_cleanup')

@@ -9,10 +9,8 @@
 
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { Ajv2020 } from './runtime.mjs'
 
-const require = createRequire(new URL('../../../build/conexus/package.json', import.meta.url))
-const Ajv2020 = require('ajv/dist/2020')
 const protocol = JSON.parse(readFileSync(new URL('./protocol.v1.json', import.meta.url), 'utf8'))
 const validateProtocol = new Ajv2020({ strict: true }).compile(protocol)
 const IDENTITY_FIELDS = ['root_run_id', 'parent_task_id', 'child_task_id', 'attempt_id']
@@ -114,7 +112,6 @@ export async function acceptResult({
   } catch {
     fail('RECEIPT_REJECTED')
   }
-  checkSignal(signal)
   if (saved !== true) fail('RECEIPT_REJECTED')
   return receipt
 }
