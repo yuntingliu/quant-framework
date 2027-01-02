@@ -412,7 +412,7 @@ def test_observer_shorter_than_runner_blocks_latency_without_discarding_cost():
     assert "inconsistent_timing_evidence" in comparison["reasons"]
 
 
-@pytest.mark.parametrize("status", ["not_run_budget", "skipped"])
+@pytest.mark.parametrize("status", ["not_run_budget", "not_run_bookkeeping", "skipped"])
 def test_unexecuted_record_is_not_an_attempt_or_qualified_and_only_proven_zero_is_known(status):
     case = _record(status=status, source="live")
     record, grade = case

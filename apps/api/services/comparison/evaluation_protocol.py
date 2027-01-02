@@ -296,8 +296,8 @@ class FrozenTask:
 
 
 def validate_skip_mode(status: str, mode: str) -> None:
-    if status == "skipped" and mode != "bookkeeping_only":
-        raise ValueError("skipped requires top-level execution_mode=bookkeeping_only")
+    if status in ("not_run_bookkeeping", "skipped") and mode != "bookkeeping_only":
+        raise ValueError(f"{status} requires top-level execution_mode=bookkeeping_only")
 
 
 def _file_sha256(path: Path) -> str:

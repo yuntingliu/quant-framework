@@ -57,7 +57,7 @@ _RECORD_SECTIONS = {
 _IDENTITY_FIELDS = ("trial_id", "config", "task_id", "task_category", "adapter_type")
 _RUNTIME_STATUSES = {
     "pending", "running", "completed", "blocked", "failed", "timeout", "cancelled", "interrupted",
-    "not_run_budget", "skipped",
+    "not_run_budget", "not_run_bookkeeping", "skipped",
 }
 
 

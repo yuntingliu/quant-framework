@@ -102,22 +102,24 @@ def test_current_aligned_issue8_export_passes_strict_suite_identity(capsys):
     assert summary["task_id"] == "data-pit-leak-crosscheck"
     assert summary["task_category"] == "data_diagnostics"
     assert summary["execution_mode"] == "bookkeeping_only"
-    assert summary["status"] == "skipped"
+    assert summary["status"] == "not_run_bookkeeping"
     assert summary["is_complete"] is True
     args = ["--suite-root", str(_SUITE), "--records", str(_ISSUE8_ALIGNED_EXPORT)]
     assert main(args) == 0
     assert "Suite identity and runtime metadata check passed" in capsys.readouterr().out
 
 
-def test_ambiguous_skipped_status_is_rejected_by_strict_check(tmp_path, capsys):
+@pytest.mark.parametrize("status", ["not_run_bookkeeping", "skipped"])
+def test_bookkeeping_status_requires_top_level_mode(tmp_path, capsys, status):
     record = read_json(_ISSUE8_ALIGNED_EXPORT)
+    record["execution"]["status"] = status
     del record["execution_mode"]
     path = tmp_path / "record.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     args = ["--suite-root", str(_SUITE), "--records", str(path)]
     assert main(args) == 2
     error = capsys.readouterr().err
-    assert "skipped requires top-level execution_mode=bookkeeping_only" in error
+    assert f"{status} requires top-level execution_mode=bookkeeping_only" in error
     assert main([*args, "--shape-only"]) == 0
 
 
@@ -192,3 +194,11 @@ def test_issue65_request_digest_checked_against_suite_prompt(tmp_path):
         record["reproducibility"]["task_version"] = hashlib.sha256(encoded).hexdigest()
         path.write_text(json.dumps(record), encoding="utf-8")
         assert main(["--suite-root", str(_SUITE), "--records", str(path)]) == expected
+
+
+def test_legacy_skipped_with_bookkeeping_mode_remains_compatible(tmp_path):
+    record = read_json(_ISSUE8_ALIGNED_EXPORT)
+    record["execution"]["status"] = "skipped"
+    path = tmp_path / "legacy.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert main(["--suite-root", str(_SUITE), "--records", str(path)]) == 0

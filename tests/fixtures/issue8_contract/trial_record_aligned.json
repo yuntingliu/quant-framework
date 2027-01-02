@@ -22,7 +22,7 @@
     "events": [],
     "financial_entry_points": [],
     "permissions": [],
-    "status": "skipped",
+    "status": "not_run_bookkeeping",
     "tool_calls": []
   },
   "execution_mode": "bookkeeping_only",

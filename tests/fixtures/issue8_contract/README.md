@@ -10,6 +10,6 @@ Issue #9 evaluator.
   pass strict suite-identity validation.
 - `trial_record_aligned.json` is a normalized example of the proposed Issue #7 /
   Issue #8 / Issue #9 vocabulary: it uses an Issue #7 task identifier and
-  `data_diagnostics` category, the `skipped` execution status,
+  `data_diagnostics` category, the `not_run_bookkeeping` execution status,
   and the top-level `bookkeeping_only` execution mode. It must pass strict
   compatibility validation.
