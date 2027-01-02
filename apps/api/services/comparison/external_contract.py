@@ -115,7 +115,10 @@ def validate_trial_record_identity(
     if summary["adapter_type"] != CONFIG_ADAPTERS[summary["config"]]:
         raise ValueError(f"Trial {trial_id!r} adapter_type differs from the base configuration")
     if summary["status"] not in _RUNTIME_STATUSES:
-        raise ValueError(f"Trial {trial_id!r} has an unknown execution.status")
+        raise ValueError(
+            f"Trial {trial_id!r} has an unknown execution.status "
+            f"{summary['status']!r}; expected one of {sorted(_RUNTIME_STATUSES)}"
+        )
     reproducibility = record["reproducibility"]
     repetition = reproducibility.get("repetition_index")
     if type(repetition) is not int or repetition < 0:

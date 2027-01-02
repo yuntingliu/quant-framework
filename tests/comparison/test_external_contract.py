@@ -17,6 +17,7 @@ _DEMO = _ROOT / "benchmark" / "evaluation"
 _SUITE = _ROOT / "tests" / "fixtures" / "agent_benchmark"
 _ISSUE8_EXPORT = _ROOT / "tests" / "fixtures" / "issue8_contract" / "trial_record_5683d27.json"
 _ISSUE8_LATEST_EXPORT = _ROOT / "tests" / "fixtures" / "issue8_contract" / "trial_record_7d7d67a.json"
+_ISSUE8_ALIGNED_EXPORT = _ROOT / "tests" / "fixtures" / "issue8_contract" / "trial_record_aligned.json"
 
 
 def test_issue8_record_shape_is_accepted_and_missing_fields_are_rejected():
@@ -91,6 +92,32 @@ def test_current_pinned_issue8_serializer_export_includes_execution_mode(capsys)
     args = ["--suite-root", str(_SUITE), "--records", str(_ISSUE8_LATEST_EXPORT)]
     assert main(args) == 2
     assert "outside the frozen development suite" in capsys.readouterr().err
+    assert main([*args, "--shape-only"]) == 0
+
+
+def test_current_aligned_issue8_export_passes_strict_suite_identity(capsys):
+    record = read_json(_ISSUE8_ALIGNED_EXPORT)
+    summary = validate_trial_record_shape(record)
+    assert summary["task_id"] == "data-pit-leak-crosscheck"
+    assert summary["task_category"] == "data_diagnostics"
+    assert summary["execution_mode"] == "bookkeeping_only"
+    assert summary["status"] == "not_run_budget"
+    assert summary["is_complete"] is True
+    args = ["--suite-root", str(_SUITE), "--records", str(_ISSUE8_ALIGNED_EXPORT)]
+    assert main(args) == 0
+    assert "Suite identity and runtime metadata check passed" in capsys.readouterr().out
+
+
+def test_legacy_skipped_status_is_rejected_by_strict_check(tmp_path, capsys):
+    record = read_json(_ISSUE8_ALIGNED_EXPORT)
+    record["execution"]["status"] = "skipped"
+    path = tmp_path / "record.json"
+    path.write_text(json.dumps(record), encoding="utf-8")
+    args = ["--suite-root", str(_SUITE), "--records", str(path)]
+    assert main(args) == 2
+    error = capsys.readouterr().err
+    assert "unknown execution.status 'skipped'" in error
+    assert "not_run_budget" in error and "blocked" in error
     assert main([*args, "--shape-only"]) == 0
 
 
