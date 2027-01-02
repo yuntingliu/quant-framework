@@ -151,6 +151,9 @@ def test_the_locked_plan_is_intact_and_detects_changes(tmp_path):
     for name in ("plan.json", "questions.jsonl", "truth.jsonl"):
         (tmp_path / name).write_bytes((ai_test.FOLDER / name).read_bytes())
     ai_test.load_exam(tmp_path)
+    truth = (tmp_path / "truth.jsonl").read_bytes().replace(b"\r\n", b"\n")
+    (tmp_path / "truth.jsonl").write_bytes(truth.replace(b"\n", b"\r\n"))  # A Windows checkout.
+    ai_test.load_exam(tmp_path)
     (tmp_path / "truth.jsonl").write_text("{}\n")
     with pytest.raises(Stop, match="truth.jsonl"):
         ai_test.load_exam(tmp_path)
