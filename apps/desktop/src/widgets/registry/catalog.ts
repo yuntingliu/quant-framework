@@ -24,6 +24,7 @@ const widgetDefinitions: Omit<WidgetMeta, "status">[] = [
   { id: "strategy.workbench", title: "策略工作台", titleEn: "Strategy Workbench", category: "研究流程", categoryEn: "Research Flow", description: "在同一 Python 模块中编辑信号、组合、状态事件和执行", descriptionEn: "Edit signals, portfolio, stateful events, and execution in one Python module" },
   { id: "validation.workbench", title: "验证与回测", titleEn: "Validation & Backtest", category: "研究流程", categoryEn: "Research Flow", description: "运行当前已保存策略的预览、因子检验和事件回测", descriptionEn: "Run previews, factor tests, and event backtests for the current saved strategy" },
   { id: "report.workbench", title: "报告工作台", titleEn: "Report Workbench", category: "研究流程", categoryEn: "Research Flow", description: "查看 Agent 生成的文档、表格、图表和来源", descriptionEn: "Inspect Agent documents, tables, charts, and sources" },
+  { id: "fund.pod-shop", title: "多团队基金", titleEn: "Pod Shop", category: "研究流程", categoryEn: "Research Flow", description: "多个策略团队共用一只基金：资金分配、内部撮合与能力检验", descriptionEn: "Many strategy pods in one fund: capital allocation, internal crossing, and skill tests" },
 
   // Optional extension slots retained outside the core workflow.
   { id: "home.market-detail", title: "行情详情", titleEn: "Market Detail", category: "主页", categoryEn: "Home", description: "点击指数/个股查看真实K线", descriptionEn: "Click index/stock rows to inspect real K-lines" },
@@ -82,6 +83,7 @@ export const coreWorkflowWidgetIds = [
 
 const activeWidgetIds = new Set<string>([
   ...coreWorkflowWidgetIds,
+  "fund.pod-shop",
   "trading.rebalance",
   "trading.alerts",
 ])

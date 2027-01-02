@@ -173,6 +173,23 @@ individual project file.
   risk-budget utilisation, divide volatility by the volatility budget; do not
   substitute drawdown, add the two quantities, or guess the percentage.
 - `backtest.compare`: `backtest_ids` containing two to six frozen runs.
+- `fund.evidence`: no args. Frozen Pod Shop results. The shared trading book saved
+  money in both periods; the desk's choice of pods lost to an equal split on
+  unseen data. Say both, and never present a past winner as a forecast.
+- `fund.explain`: optional `as_of`, `pod`. Why the desk gave each pod its share.
+  Quote its numbers; do not recompute them.
+- `fund.interview`: `project_id`; requires `confirm_python_execution=true`. Tests
+  a saved strategy project as a new pod: hidden future, copycat, cost and doubted
+  skill. Report every failed check. A pass means "waiting list", never money. Do
+  not rewrite a rejected pod just to pass; explain the idea that failed. No
+  command can move the fund's money.
+- `fund.build`: `strategy_ids` (two to ten saved project ids or ready-made pods:
+  `ready:momentum`, `reversal`, `low_vol`, `quiet`, `trend`, `value`,
+  `earnings_yield`, `quality`, `growth`, `margin`, each with the `ready:` prefix);
+  optional `start`, `end`; requires `confirm_python_execution=true`. Runs them as
+  one fund. If the result says `running`, send the same request again. Report
+  copies first, then trading avoided, then equal split against the desk with its
+  range. Never pick strategies because they won here; this is past data.
 - `market_risk.evaluate`: `name`, `expression`; optional `start_date`,
   `end_date`.
 

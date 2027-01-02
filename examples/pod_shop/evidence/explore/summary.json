@@ -1,0 +1,140 @@
+{
+ "note": "Exploratory. Done after the holdout was opened.",
+ "swap": {
+  "order_kept": -0.5393939393939393,
+  "pods": {
+   "momentum": {
+    "before": -1.0441578159928775,
+    "after": 0.8585072903884019
+   },
+   "reversal": {
+    "before": -0.60459337280625,
+    "after": 0.12101855441693783
+   },
+   "low_vol": {
+    "before": 0.08588387117933839,
+    "after": -1.9206646894262809
+   },
+   "quiet": {
+    "before": 0.7653697902169043,
+    "after": -1.5689715860304876
+   },
+   "trend": {
+    "before": -1.3435058071161048,
+    "after": 1.0199870373464095
+   },
+   "value": {
+    "before": 0.5764024087366632,
+    "after": -0.8912840074126513
+   },
+   "earnings_yield": {
+    "before": -0.026638903844858564,
+    "after": -0.23388100721350655
+   },
+   "quality": {
+    "before": -2.0047875430951008,
+    "after": -1.025537190907717
+   },
+   "growth": {
+    "before": -0.9735839159865303,
+    "after": -0.15102580645549343
+   },
+   "margin": {
+    "before": -0.49315765611758555,
+    "after": -2.2925506588166393
+   }
+  }
+ },
+ "memory": [
+  {
+   "memory": "1 month",
+   "months": 51,
+   "link": -0.020320855614973266,
+   "error": 0.06923665679834022
+  },
+  {
+   "memory": "3 months",
+   "months": 49,
+   "link": 0.07680890538033394,
+   "error": 0.06599457601757037
+  },
+  {
+   "memory": "6 months",
+   "months": 46,
+   "link": 0.11409749670619235,
+   "error": 0.0645066847267517
+  },
+  {
+   "memory": "1 year",
+   "months": 40,
+   "link": 0.1296969696969697,
+   "error": 0.06608234424883604
+  },
+  {
+   "memory": "2 years",
+   "months": 28,
+   "link": 0.08095238095238096,
+   "error": 0.07281821466933579
+  }
+ ],
+ "hidden_bet": {
+  "meeting": "2024-12-27",
+  "favourites": [
+   "quiet",
+   "value",
+   "low_vol"
+  ],
+  "favourites_share": 0.7330226159524037,
+  "link_between_favourites": {
+   "before": 0.40450821327946956,
+   "after": 0.6821836569704546
+  },
+  "real_bets_desk": {
+   "before": 3.0605865675653585,
+   "after": 2.014258953228989
+  },
+  "real_bets_equal": {
+   "before": 7.4283095110047626,
+   "after": 10.994812676120235
+  },
+  "favourites_active_return_after": -0.20377370647064677,
+  "others_active_return_after": -0.005523007268979152
+ },
+ "rotation": [
+  {
+   "skill_lasts_years": 0.5,
+   "desk": 0.008875458189938122,
+   "short_memory_desk": 0.009788352655239769,
+   "chase": 0.016212224216666998
+  },
+  {
+   "skill_lasts_years": 1.0,
+   "desk": 0.01713513614151089,
+   "short_memory_desk": 0.020417319415392345,
+   "chase": 0.032620208412361344
+  },
+  {
+   "skill_lasts_years": 2.0,
+   "desk": 0.03209333071325905,
+   "short_memory_desk": 0.031832733625218115,
+   "chase": 0.05094729472666085
+  },
+  {
+   "skill_lasts_years": 4.0,
+   "desk": 0.0465063409287899,
+   "short_memory_desk": 0.040375030888537874,
+   "chase": 0.06447720226426801
+  },
+  {
+   "skill_lasts_years": null,
+   "desk": 0.07502801646614234,
+   "short_memory_desk": 0.05267108741750585,
+   "chase": 0.08331797623833946
+  }
+ ],
+ "proof": {
+  "gap_swing": 0.04071975959708029,
+  "promised_gain": 0.014733750978454864,
+  "years_for_95_percent": 29.34241820489984
+ }
+}

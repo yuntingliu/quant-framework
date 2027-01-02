@@ -11,7 +11,7 @@ import {
 import { useLanguage } from "@/contexts/LanguageContext"
 import { useTheme } from "@/contexts/ThemeContext"
 import { useWorkspace } from "@/contexts/WorkspaceContext"
-import type { WorkspaceMode } from "@/layouts/presets"
+import { PROJECT_FREE_MODES, type WorkspaceMode } from "@/layouts/presets"
 import { cn } from "@/lib/utils"
 import { preloadPythonEditor } from "@/components/python/pythonEditorLoader"
 import { SdkDocumentation } from "@/components/shared/SdkDocumentation"
@@ -68,7 +68,7 @@ export function ModeSidebar({
         {WORKSPACE_MODES.map((mode) => {
           const { icon: Icon, labelKey, detailKey } = MODE_CONFIG[mode]
           const isActive = activeMode === mode
-          const disabled = mode !== "project" && !projectReady
+          const disabled = !PROJECT_FREE_MODES.has(mode) && !projectReady
           return (
             <button
               key={mode}
@@ -108,7 +108,7 @@ export function ModeSidebar({
         <div className="space-y-1">
           <ModelProviderSettings collapsed={collapsed} />
           <SdkDocumentation
-            topic={activeMode === "project" ? "overview" : activeMode}
+            topic={activeMode === "project" || activeMode === "fund" ? "overview" : activeMode}
             trigger={<button
               type="button"
               className={cn(

@@ -48,7 +48,7 @@ def random_plan(market: Market, seed: int, pods: int = 3):
 
 
 def share_count_book(market: Market, targets, shares, decisions, costs: CostModel,
-                     crossing: bool = True) -> np.ndarray:
+                     crossing: bool = True, decided=None) -> np.ndarray:
     """Fund value from share counts and prices, stock by stock, with plain Python loops."""
 
     pods = targets.shape[1]
@@ -63,7 +63,8 @@ def share_count_book(market: Market, targets, shares, decisions, costs: CostMode
                 seen[s] = market.open[day, s]
         if day in trade:
             k = trade[day]
-            worth = [cash[p] + sum(u * seen[s] for s, u in units[p].items()) for p in range(pods)]
+            before = [cash[p] + sum(u * seen[s] for s, u in units[p].items()) for p in range(pods)]
+            worth = list(before)
             fund = sum(worth)
             if np.isfinite(shares[k]).all():
                 for p in range(pods):
@@ -76,7 +77,11 @@ def share_count_book(market: Market, targets, shares, decisions, costs: CostMode
                 for s in range(len(market.symbols)):
                     if s not in seen:
                         continue
-                    change = targets[k, p, s] * worth[p] / seen[s] - units[p].get(s, 0.0)
+                    owned = units[p].get(s, 0.0)
+                    if decided is None or decided[k, p]:
+                        change = targets[k, p, s] * worth[p] / seen[s] - owned
+                    else:
+                        change = owned * (worth[p] / before[p] - 1)
                     if change > 0 and not market.can_buy[day, s]:
                         continue
                     if change < 0 and not market.can_sell[day, s]:
@@ -111,3 +116,30 @@ def share_count_book(market: Market, targets, shares, decisions, costs: CostMode
                 seen[s] = market.close[day, s]
         out.append(sum(cash) + sum(u * seen[s] for book in units for s, u in book.items()))
     return np.array(out)
+
+
+class CompleteStocks:
+    """The bundled data without stocks that have missing bars."""
+
+    def __init__(self, engine, keep):
+        self.engine, self.keep = engine, keep
+
+    def _filter(self, frame):
+        return frame.loc[frame["symbol"].isin(self.keep)].reset_index(drop=True)
+
+    def get_bars(self, *args, **kwargs):
+        return self._filter(self.engine.get_bars(*args, **kwargs))
+
+    def get_instruments(self, *args, **kwargs):
+        return self._filter(self.engine.get_instruments(*args, **kwargs))
+
+    def get_instrument_master(self, *args, **kwargs):
+        return self._filter(self.engine.get_instrument_master(*args, **kwargs))
+
+    def get_symbols(self, *args, **kwargs):
+        return [s for s in self.engine.get_symbols(*args, **kwargs) if s in self.keep]
+
+    def __getattr__(self, name):
+        if name.startswith("__") or name in {"engine", "keep"}:
+            raise AttributeError(name)
+        return getattr(self.engine, name)

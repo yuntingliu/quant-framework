@@ -20,7 +20,7 @@ import { toast } from "sonner"
 import { isActiveWidgetId, widgetComponents, widgetTitleById } from "@/widgets/registry"
 import { StatusBar } from "@/widgets/StatusBar"
 import { LaunchSyncBanner } from "@/widgets/home/LaunchSyncBanner"
-import { layoutPresets, LAYOUT_VERSION, normalizeWorkspaceMode, type WorkspaceMode } from "@/layouts/presets"
+import { layoutPresets, LAYOUT_VERSION, normalizeWorkspaceMode, PROJECT_FREE_MODES, type WorkspaceMode } from "@/layouts/presets"
 import { WorkspaceProvider, useWorkspace, type LinkGroup } from "@/contexts/WorkspaceContext"
 import { StrategySdkProvider, useStrategySdk } from "@/contexts/StrategySdkContext"
 import { PanelContext } from "@/contexts/PanelContext"
@@ -288,7 +288,7 @@ function WorkspaceInner() {
   const switchMode = useCallback((rawMode: unknown) => {
     const mode = normalizeWorkspaceMode(rawMode)
     if (!(mode in MODE_CONFIG)) return false
-    if (mode !== "project" && !projectReadyRef.current) return false
+    if (!PROJECT_FREE_MODES.has(mode) && !projectReadyRef.current) return false
     if (mode === activeModeRef.current) return true
     const previousMode = activeModeRef.current
     const previousApi = apiRefsRef.current[previousMode]
@@ -311,7 +311,7 @@ function WorkspaceInner() {
   }, [language, setActiveMode])
 
   useEffect(() => {
-    if (!projectReady && activeModeRef.current !== "project") switchMode("project")
+    if (!projectReady && !PROJECT_FREE_MODES.has(activeModeRef.current)) switchMode("project")
   }, [projectReady, switchMode])
 
   const openAgentRail = useCallback(() => {
@@ -359,7 +359,7 @@ function WorkspaceInner() {
       return Promise.resolve(undefined)
     }
     const targetMode = rawMode ? normalizeWorkspaceMode(rawMode) : activeModeRef.current
-    if (targetMode !== "project" && !projectReadyRef.current) return Promise.resolve(undefined)
+    if (!PROJECT_FREE_MODES.has(targetMode) && !projectReadyRef.current) return Promise.resolve(undefined)
     const targetApi = apiRefsRef.current[targetMode] ?? null
 
     return new Promise((resolve) => {

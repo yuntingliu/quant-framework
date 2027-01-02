@@ -1,0 +1,26 @@
+{
+ "locked_at": "2026-12-29T13:50:07+00:00",
+ "seed": 20270105,
+ "funds": 120,
+ "questions": 300,
+ "main_question": "ai_notes_vs_desk",
+ "second_question": "ai_notes_vs_ai_plain",
+ "rule": "Better or worse only if the whole 95% range is on one side of zero. An unusable answer gets one retry, then counts as an equal split. Every model that finishes is reported.",
+ "predictions": {
+  "desk_vs_equal": "better",
+  "ai_plain_vs_desk": "worse",
+  "ai_notes_vs_ai_plain": "better",
+  "ai_notes_vs_desk": "no clear difference"
+ },
+ "code": {
+  "ai_desk.py": "f1fef54440611700886cb6b67d2821e59f44197f0468542d6f3b5949c21eae23",
+  "planted.py": "4e1f77c40a0c59c6f6353338e7074925a89d02402c865ea0dac19bdd228c0ab2",
+  "desk.py": "e7853289cf6503f6b824c52dd21d711ef49e9d772b4421b805e948aee3026d7f",
+  "contracts.py": "4004ad587c9a7f563b8ad6644fd4a53cd8b7b65e2e4b894193ec3235acf40463",
+  "rules.json": "62de76ff89c82e87ee3575053a3607fc30ca7cd141176bef137bb79a1fe227d4"
+ },
+ "files": {
+  "questions.jsonl": "e16e012ceffa8e8bf4cfc59cafe782e655d1eb80dc3d325f9c0ceeb639d93627",
+  "truth.jsonl": "604cb4d9d876c8c77e1c9b8c3aa8c4370f409a0c122a4e8b2c077c4027c17ea9"
+ }
+}

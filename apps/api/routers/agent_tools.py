@@ -44,7 +44,9 @@ def invoke_data_tool(tool_name: str, request: DataToolInvocation) -> dict:
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=exc.errors()) from exc
+        # Context can hold the original exception object, which is not JSON serializable.
+        detail = exc.errors(include_context=False)
+        raise HTTPException(status_code=422, detail=detail) from exc
     except MissingDataError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except DataLoadError as exc:

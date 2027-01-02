@@ -17,7 +17,7 @@ from alphalab.pods.market import Market, load_market
 from alphalab.strategy.engine import run_strategy_backtest
 from alphalab.strategy.repository import StrategyRepository
 
-from .helpers import random_market
+from .helpers import CompleteStocks, random_market
 
 RULES = DeskRules(min_history=63, conviction=4.0, max_share=0.6)
 
@@ -94,33 +94,6 @@ def test_performance_starts_from_the_money_put_in():
     days = pd.bdate_range("2024-01-01", periods=3)
     lost = pd.Series([-0.2, 0.0, 0.0], index=days)
     assert performance(lost, lost * 0)["max_drawdown"] == pytest.approx(0.2)
-
-
-class CompleteStocks:
-    """The bundled data without stocks that have missing bars."""
-
-    def __init__(self, engine, keep):
-        self.engine, self.keep = engine, keep
-
-    def _filter(self, frame):
-        return frame.loc[frame["symbol"].isin(self.keep)].reset_index(drop=True)
-
-    def get_bars(self, *args, **kwargs):
-        return self._filter(self.engine.get_bars(*args, **kwargs))
-
-    def get_instruments(self, *args, **kwargs):
-        return self._filter(self.engine.get_instruments(*args, **kwargs))
-
-    def get_instrument_master(self, *args, **kwargs):
-        return self._filter(self.engine.get_instrument_master(*args, **kwargs))
-
-    def get_symbols(self, *args, **kwargs):
-        return [s for s in self.engine.get_symbols(*args, **kwargs) if s in self.keep]
-
-    def __getattr__(self, name):
-        if name.startswith("__") or name in {"engine", "keep"}:
-            raise AttributeError(name)
-        return getattr(self.engine, name)
 
 
 def test_book_reproduces_alphalabs_own_engine(tmp_path):

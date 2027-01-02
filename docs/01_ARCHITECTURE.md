@@ -411,6 +411,7 @@ and cannot create a second authoritative result.
 | `alphalab/strategy/engine.py` | Preview, factor evaluation, daily events, fills, accounting |
 | `alphalab/validation_sdk/` | Small public `ValidationContext` and `@analysis` facade |
 | `alphalab/validation/` | Default validation.py, AST/CST contract, persistence, and bounded local runner |
+| `alphalab/pods/` | Pod Shop: many strategies in one research fund, central allocation, order crossing, skill tests and three agent tools |
 | `docs/06_ALPHALAB_SDK_GUIDE.md` | Canonical versioned user guide for every AlphaLab SDK workbench |
 | `apps/api/routers/strategy.py` | Current source/project/evaluation API |
 | `apps/api/routers/validation.py` | Validation source and no-code parameter API |

@@ -8,6 +8,7 @@ import { DataWorkbenchWidget } from "../data/DataWorkbench"
 import { FactorWorkbenchWidget } from "../factors/FactorWorkbench"
 import { PaperExecutionDeskWidget } from "../execution/PaperExecutionDesk"
 import { RiskConsoleWidget } from "../execution/RiskConsole"
+import { PodShopWidget } from "../fund/PodShop"
 import { ResearchAgentPanel } from "../research/ResearchAgent"
 import { ReportWorkbenchWidget } from "../research/ReportWorkbench"
 import { ProjectWorkbenchWidget } from "../project/ProjectWorkbench"
@@ -21,6 +22,9 @@ export const widgetComponents: Record<string, ComponentType> = {
   "strategy.workbench": StrategyWorkbenchWidget,
   "validation.workbench": ValidationWorkbenchWidget,
   "report.workbench": ReportWorkbenchWidget,
+
+  // Many saved strategies run together as one research fund.
+  "fund.pod-shop": PodShopWidget,
 
   // The Agent is hosted in the shell rail, not in the Dockview catalog.
   "research.agent": ResearchAgentPanel,
