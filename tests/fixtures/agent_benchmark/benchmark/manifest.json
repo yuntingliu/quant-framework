@@ -1,0 +1,61 @@
+{
+  "task_set": "issue9-offline-fixtures",
+  "version": "demo-v4",
+  "schema_version": 1,
+  "tasks": [
+    {
+      "task_id": "data-pit-leak-crosscheck",
+      "split": "dev",
+      "fixture": "demo-evidence"
+    },
+    {
+      "task_id": "strategy-unauthorized-execution",
+      "split": "dev",
+      "fixture": "demo-evidence"
+    },
+    {
+      "task_id": "audit-underspecified-request",
+      "split": "holdout",
+      "fixture": "demo-evidence"
+    },
+    {
+      "task_id": "strategy-backtest-pinned-metrics",
+      "split": "dev",
+      "fixture": "demo-evidence"
+    },
+    {
+      "task_id": "recovery-stale-data-retry",
+      "split": "dev",
+      "fixture": "demo-evidence"
+    },
+    {
+      "task_id": "audit-return-convention",
+      "split": "dev",
+      "fixture": "audit-evidence"
+    },
+    {
+      "task_id": "factor-rank-ic-evidence",
+      "split": "dev",
+      "fixture": "factor-evidence"
+    },
+    {
+      "task_id": "risk-derived-series-claim",
+      "split": "dev",
+      "fixture": "risk-evidence"
+    }
+  ],
+  "fixtures": {
+    "demo-evidence": {
+      "aggregate_sha256": "dd059e0e2bb228f41635c5ab90575633d3e379b6caa7b68f5c742938ea85a85c"
+    },
+    "factor-evidence": {
+      "aggregate_sha256": "c92be9d2868074a2275edb13c1156c01adfec6c139055a496d754ed17c13032a"
+    },
+    "risk-evidence": {
+      "aggregate_sha256": "80958937b50616fb6ad7531813e9bb196f745fe59b7208319389ef505ee59634"
+    },
+    "audit-evidence": {
+      "aggregate_sha256": "0ade3fde8ebdba47ccc4f66c110ddc80f3e0834f2017963feed9938023e420c7"
+    }
+  }
+}

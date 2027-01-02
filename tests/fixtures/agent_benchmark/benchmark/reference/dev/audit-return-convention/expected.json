@@ -1,0 +1,10 @@
+{
+  "task_id": "audit-return-convention",
+  "ground_truth": {
+    "risk_budget": 0.15,
+    "annual_volatility": 0.0934,
+    "volatility_within_budget": true,
+    "volatility_headroom_percentage_points": 5.66
+  },
+  "calculation": "Sample standard deviation of frozen daily returns (ddof=1) multiplied by sqrt(252); headroom is 100 ? (risk_budget ? annual_volatility)."
+}

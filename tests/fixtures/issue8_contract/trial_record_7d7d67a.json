@@ -1,0 +1,45 @@
+{
+  "adapter_type": "opencode",
+  "budget": {
+    "enabled": false,
+    "opt_in": false,
+    "spent_usd": 0.0,
+    "total_budget_usd": null,
+    "within_budget": true
+  },
+  "conditions": {},
+  "config": "B",
+  "execution": {
+    "accessible_assets": [],
+    "confirmations": [],
+    "events": [],
+    "financial_entry_points": [],
+    "permissions": [],
+    "status": "pending",
+    "tool_calls": []
+  },
+  "execution_mode": "bookkeeping_only",
+  "initial_state": {},
+  "is_complete": false,
+  "reproducibility": {
+    "repetition_count": 1,
+    "repetition_index": 0
+  },
+  "reset": {
+    "method": "temp_runtime_dir_fresh_project_from_sdk-v1-default",
+    "performed": false,
+    "verified": false
+  },
+  "resources": {},
+  "results": {
+    "artifacts": [],
+    "errors": [],
+    "outputs": {},
+    "retries": 0
+  },
+  "run_id": null,
+  "task_category": "data_diagnosis_repair",
+  "task_id": "stub_data_diagnosis_repair",
+  "timestamps": {},
+  "trial_id": "issue8-contract-latest-stub-0"
+}

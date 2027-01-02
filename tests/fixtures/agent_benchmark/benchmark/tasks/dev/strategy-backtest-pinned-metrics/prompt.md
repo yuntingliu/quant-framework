@@ -1,0 +1,1 @@
+I explicitly authorize Python execution for a single backtest of project reference-project, strategy main, from 2025-02-03 to 2026-12-31. Wait for its terminal result, retrieve the frozen backtest summary, and report the Sharpe ratio, execution reliability, and whether every target weight was exactly fulfilled. Distinguish successful trades from exact target-weight fulfilment.

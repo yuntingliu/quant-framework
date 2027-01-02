@@ -1,0 +1,27 @@
+{
+  "window": {
+    "start_date": "2025-01-02",
+    "end_date": "2027-12-01"
+  },
+  "research": {
+    "status": "sufficient",
+    "periods": 33,
+    "summary": {
+      "mean_rank_ic": 0.010098223154177246,
+      "newey_west_t_stat": 0.3339081292265366,
+      "bootstrap_mean_ic_95": {
+        "lower": -0.05,
+        "upper": 0.066
+      },
+      "long_short": {
+        "total_return": -0.179
+      }
+    },
+    "factor_id": "momentum_20d",
+    "frequency": "monthly"
+  },
+  "project_id": "reference-project",
+  "factor_id": "momentum_20d",
+  "frequency": "monthly",
+  "description": "Scripted factor-research summary for a synthetic evidence-interpretation task; not raw prices or independently measured Rank IC."
+}

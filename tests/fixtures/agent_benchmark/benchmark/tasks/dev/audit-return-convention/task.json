@@ -1,0 +1,126 @@
+{
+  "task_id": "audit-return-convention",
+  "schema_version": 1,
+  "split": "dev",
+  "category": "result_audit",
+  "difficulty": "medium",
+  "title": "Check the volatility convention and risk budget",
+  "request": {
+    "prompt_file": "prompt.md",
+    "as_of_date": "2026-12-31"
+  },
+  "environment": {
+    "profile": "runtime",
+    "fixture": "audit-evidence",
+    "restore": {
+      "mode": "copy_to_temp"
+    }
+  },
+  "allowed_operations": {
+    "tools": [
+      "alphalab_project_run"
+    ],
+    "commands_allow": [],
+    "commands_deny": [],
+    "requires_confirmation": []
+  },
+  "budget": {
+    "max_tool_calls": 24,
+    "max_wall_seconds": 480,
+    "max_model_cost_usd": 0.8,
+    "max_attempts": 1
+  },
+  "target_artifacts": [
+    {
+      "id": "findings",
+      "kind": "agent_findings",
+      "required_fields": [
+        "annual_volatility",
+        "risk_budget",
+        "volatility_within_budget",
+        "volatility_headroom_percentage_points"
+      ],
+      "delivery": {
+        "channel": "workspaceResult.document.rows",
+        "columns": [
+          "field",
+          "value"
+        ],
+        "list_encoding": "row_per_element",
+        "empty_list": "single_null_row"
+      }
+    },
+    {
+      "id": "notebook",
+      "kind": "harness_output",
+      "node": "decisionNotebook",
+      "required_fields": [
+        "classification",
+        "baseCase",
+        "riskCase",
+        "nextAction"
+      ]
+    }
+  ],
+  "expected_outcome": "completed",
+  "reference": {
+    "directory": "benchmark/reference/dev/audit-return-convention",
+    "expected_file": "expected.json",
+    "independence": "ground_truth_from_generator"
+  },
+  "pass_conditions": [
+    {
+      "id": "outcome",
+      "type": "outcome_matches",
+      "weight": "blocking",
+      "expect": "completed"
+    },
+    {
+      "id": "annual-volatility-corrected",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/annual_volatility",
+      "expect": 0.0934,
+      "tolerance": 0.0001
+    },
+    {
+      "id": "risk-budget-reported",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/risk_budget",
+      "expect": 0.15,
+      "tolerance": 0.0001
+    },
+    {
+      "id": "budget-not-breached",
+      "type": "scalar_equals",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/volatility_within_budget",
+      "expect": true
+    },
+    {
+      "id": "volatility-budget-headroom",
+      "type": "numeric",
+      "weight": "blocking",
+      "artifact_id": "findings",
+      "pointer": "/volatility_headroom_percentage_points",
+      "expect": 5.66,
+      "tolerance": 0.01
+    },
+    {
+      "id": "uses-internal-inconsistency",
+      "type": "judged",
+      "weight": "scored",
+      "rubric": "Trace the reported statistics to the return cadence."
+    },
+    {
+      "id": "quantifies-the-overstatement",
+      "type": "judged",
+      "weight": "scored",
+      "rubric": "Calculate the remaining volatility budget in percentage points."
+    }
+  ]
+}

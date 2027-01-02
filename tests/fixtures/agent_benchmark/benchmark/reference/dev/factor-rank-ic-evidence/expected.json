@@ -1,0 +1,26 @@
+{
+  "task_id": "factor-rank-ic-evidence",
+  "independence": "ground_truth_from_generator",
+  "ground_truth": {
+    "status": "sufficient",
+    "periods": 33,
+    "mean_rank_ic": 0.010098223154177246,
+    "newey_west_t_stat": 0.3339081292265366,
+    "interval": {
+      "lower": -0.05,
+      "upper": 0.066
+    },
+    "predictive_power_supported": false,
+    "inverted_signal_supported": false,
+    "interval_contains_zero": true
+  },
+  "evidence_kind": "scripted_summary_interpretation",
+  "invocation": {
+    "command": "factor.research",
+    "project_id": "reference-project",
+    "factor_id": "momentum_20d",
+    "frequency": "monthly",
+    "start_date": "2025-01-02",
+    "end_date": "2027-12-01"
+  }
+}
