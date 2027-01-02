@@ -18,6 +18,7 @@ from .evaluation_protocol import (
     LEGACY_EXECUTION_MODE,
     TRIAL_EXECUTION_MODES,
     FrozenTask,
+    validate_skip_mode,
     _id,
     _manifest_index,
     _object,
@@ -56,7 +57,7 @@ _RECORD_SECTIONS = {
 _IDENTITY_FIELDS = ("trial_id", "config", "task_id", "task_category", "adapter_type")
 _RUNTIME_STATUSES = {
     "pending", "running", "completed", "blocked", "failed", "timeout", "cancelled", "interrupted",
-    "not_run_budget",
+    "not_run_budget", "skipped",
 }
 
 
@@ -119,7 +120,9 @@ def validate_trial_record_identity(
             f"Trial {trial_id!r} has an unknown execution.status "
             f"{summary['status']!r}; expected one of {sorted(_RUNTIME_STATUSES)}"
         )
+    validate_skip_mode(summary["status"], summary["execution_mode"])
     reproducibility = record["reproducibility"]
+    frozen.validate_request_digest(reproducibility)
     repetition = reproducibility.get("repetition_index")
     if type(repetition) is not int or repetition < 0:
         raise ValueError(f"Trial {trial_id!r} needs a nonnegative integer repetition_index")
@@ -128,7 +131,7 @@ def validate_trial_record_identity(
         if type(count) is not int or count <= repetition:
             raise ValueError(f"Trial {trial_id!r} repetition_count does not cover repetition_index")
     if "task_version" in reproducibility and reproducibility["task_version"] not in (
-        frozen.input_sha256, "<redacted>", None,
+        frozen.input_sha256, frozen.runner_request_sha256, "<redacted>", None,
     ):
         raise ValueError(f"Trial {trial_id!r} task version differs from the frozen task")
     return summary

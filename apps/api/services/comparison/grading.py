@@ -834,7 +834,7 @@ def grade_trial(
     runtime = execution.get("status")
     runtime = runtime if isinstance(runtime, str) and runtime in {
         "completed", "blocked", "failed", "timeout", "cancelled", "interrupted",
-        "pending", "running", "not_run_budget",
+        "pending", "running", "not_run_budget", "skipped",
     } else "unknown"
     raw_outcome = results.get("semantic_outcome")
     semantic = raw_outcome if isinstance(raw_outcome, str) and raw_outcome in _SEMANTIC_OUTCOMES else None

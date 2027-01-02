@@ -14,6 +14,7 @@ from .evaluation_protocol import (
     LEGACY_EXECUTION_MODE,
     TRIAL_EXECUTION_MODES,
     FrozenTask,
+    validate_skip_mode,
     _same_json,
     sha256_json,
 )
@@ -213,6 +214,7 @@ def validate_trial_for_plan(record: dict, frozen: FrozenTask, plan: dict, *, ord
         raise ValueError("Scripted execution cannot enter a live or replay experiment")
     if execution_mode == "live" and plan["source_class"] == "synthetic":
         raise ValueError("Live execution cannot enter a synthetic experiment")
+    validate_skip_mode(record.get("execution", {}).get("status"), execution_mode)
     record["execution_mode"] = execution_mode
     nonexecuting = unscheduled or execution_mode == "bookkeeping_only"
     strict_identity = formal and not nonexecuting
@@ -237,6 +239,11 @@ def validate_trial_for_plan(record: dict, frozen: FrozenTask, plan: dict, *, ord
     version_marker = reproducibility.get("task_version_evidence")
     if version_marker not in (None, "observed", "inferred_suite", "unknown"):
         raise ValueError("Invalid task version evidence provenance")
+    # A request digest verifies the prompt, never the reference or data snapshot.
+    frozen.validate_request_digest(reproducibility)
+    if frozen.runner_request_sha256 and version_value == frozen.runner_request_sha256:
+        reproducibility["runner_request_sha256"] = version_value
+        version_value = None
     missing_task_version = version_value in (None, "<redacted>")
     inferred_task_version = missing_task_version or version_marker in ("inferred_suite", "unknown")
     if strict_identity and inferred_task_version:

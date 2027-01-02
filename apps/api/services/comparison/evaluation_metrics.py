@@ -27,7 +27,7 @@ _STATES = {
     "interrupted",
     "refused",
     "clarification_required",
-    "not_run_budget",
+    "not_run_budget", "skipped",
     "unknown",
 }
 _SEMANTIC_OUTCOMES = {"completed", "refused", "clarification_required"}
@@ -276,7 +276,7 @@ def trial_accounting(record: Mapping, source: str = "unknown") -> dict[str, Any]
     not_executed = _not_executed(record)
     execution = _mapping(record.get("execution"))
     proven_no_charge = (
-        execution.get("status") == "not_run_budget" and _number(budget.get("spent_usd")) == 0
+        execution.get("status") in ("not_run_budget", "skipped") and _number(budget.get("spent_usd")) == 0
         and record.get("run_id") is None
         and all(value is None or isinstance(value, list) and not value
                 for value in (execution.get("tool_calls"), events))

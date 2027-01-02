@@ -488,6 +488,10 @@ def test_confirmation_rejects_unregistered_digest_and_keeps_unmatched_failed_tri
     redacted["reproducibility"]["task_version"] = "<redacted>"
     with pytest.raises(ValueError, match="Trial task_version differs"):
         validate_trial_for_plan(redacted, tasks[task_id], plan, order={(task_id, "B", 0): 1})
+    redacted["reproducibility"]["task_version"] = tasks[task_id].runner_request_sha256
+    assert tasks[task_id].runner_request_sha256
+    with pytest.raises(ValueError, match="lacks observed evidence"):
+        validate_trial_for_plan(redacted, tasks[task_id], plan, order={(task_id, "B", 0): 1})
     for cache_fields in ({}, {"cache": "unknown"}, {"cold_start": True}):
         unverified_cache = deepcopy(record)
         for key in ("cache", "cold_start", "warm_cache"):
@@ -568,3 +572,30 @@ def test_freeze_rejects_malformed_manifest_with_clear_error(tmp_path, field, val
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         freeze_protocol(_plan(), suite)
+
+
+def test_runner_request_digest_is_not_observed_suite_evidence():
+    record = _fixture("demo_records.json")[0]
+    frozen = freeze_protocol(_plan(), _SUITE)[1][record["task_id"]]
+    assert frozen.runner_request_sha256
+    record["reproducibility"]["task_version"] = frozen.runner_request_sha256
+    checked = validate_trial_for_plan(record, frozen, _plan(), order={})
+    metadata = checked["reproducibility"]
+    assert metadata["runner_request_sha256"] == frozen.runner_request_sha256
+    assert metadata["task_version"] == frozen.input_sha256
+    assert metadata["task_version_evidence"] == "inferred_suite"
+    record["execution"]["status"] = "skipped"
+    with pytest.raises(ValueError, match="bookkeeping_only"):
+        validate_trial_for_plan(record, frozen, _plan(), order={})
+
+
+def test_explicit_runner_digest_is_checked_alongside_observed_frozen_version():
+    record = _fixture("demo_records.json")[0]
+    frozen = freeze_protocol(_plan(), _SUITE)[1][record["task_id"]]
+    metadata = record["reproducibility"]
+    metadata.update(runner_request_sha256=frozen.runner_request_sha256, task_version=frozen.input_sha256)
+    checked = validate_trial_for_plan(record, frozen, _plan(), order={})
+    assert checked["reproducibility"]["task_version_evidence"] == "observed"
+    metadata["runner_request_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="Runner request digest"):
+        validate_trial_for_plan(record, frozen, _plan(), order={})

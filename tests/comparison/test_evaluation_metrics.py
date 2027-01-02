@@ -412,8 +412,9 @@ def test_observer_shorter_than_runner_blocks_latency_without_discarding_cost():
     assert "inconsistent_timing_evidence" in comparison["reasons"]
 
 
-def test_budget_omitted_record_is_not_an_attempt_or_qualified_and_only_proven_zero_is_known():
-    case = _record(status="not_run_budget", source="live")
+@pytest.mark.parametrize("status", ["not_run_budget", "skipped"])
+def test_unexecuted_record_is_not_an_attempt_or_qualified_and_only_proven_zero_is_known(status):
+    case = _record(status=status, source="live")
     record, grade = case
     record["execution_mode"] = "bookkeeping_only"
     record["timestamps"] = {
@@ -423,14 +424,14 @@ def test_budget_omitted_record_is_not_an_attempt_or_qualified_and_only_proven_ze
     grade.update(qualified=True, outcome="completed")
     report = _report([case])
     row = report["trial_outcomes"][0]
-    assert row["runtime_status"] == row["outcome"] == "not_run_budget"
+    assert row["runtime_status"] == row["outcome"] == status
     assert not row["qualified"]
     assert row["execution_mode"] == "bookkeeping_only"
     assert row["recorded_attempt_count"] == 0
     assert row["elapsed_seconds"] is None
     assert row["timing_reasons"] == []
     assert row["cost_usd"] == 0
-    assert report["summaries"][0]["not_run_budget_count"] == 1
+    assert report["summaries"][0]["not_run_budget_count"] == int(status == "not_run_budget")
     assert report["summaries"][0]["attempt_count"] == 0
     record["resources"]["cost_usd"] = False
     assert _report([case])["trial_outcomes"][0]["cost_usd"] is None

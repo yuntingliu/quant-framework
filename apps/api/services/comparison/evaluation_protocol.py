@@ -286,6 +286,18 @@ class FrozenTask:
     reference: dict
     input_sha256: str
     fixture_sha256: str
+    runner_request_sha256: str | None = None
+
+    def validate_request_digest(self, metadata: dict) -> None:
+        if "runner_request_sha256" in metadata and (
+            not self.runner_request_sha256 or metadata["runner_request_sha256"] != self.runner_request_sha256
+        ):
+            raise ValueError("Runner request digest differs from the frozen prompt")
+
+
+def validate_skip_mode(status: str, mode: str) -> None:
+    if status == "skipped" and mode != "bookkeeping_only":
+        raise ValueError("skipped requires top-level execution_mode=bookkeeping_only")
 
 
 def _file_sha256(path: Path) -> str:
@@ -388,6 +400,7 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
         request = task.get("request")
         if request is not None and not isinstance(request, dict):
             raise ValueError(f"Task {task_id} request must be an object")
+        runner_hash = None
         if isinstance(request, dict) and "prompt_file" in request:
             prompt_path = _safe_path(task_dir, request["prompt_file"])
             if not prompt_path.is_file():
@@ -396,6 +409,13 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
             raw_as_of = request["as_of_date"]
             if _iso_date(raw_as_of) is None:
                 raise ValueError(f"Task {task_id} has an invalid request.as_of_date: {raw_as_of!r}")
+        if isinstance(request, dict) and "prompt_file" in request and request.get("as_of_date"):
+            # Match PR #65's UTF-8 request digest without changing the frozen suite lock.
+            payload = json.dumps({
+                "task_id": task_id, "user_request": prompt_path.read_text(encoding="utf-8"),
+                "as_of_date": request["as_of_date"],
+            }, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            runner_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         reference_dir = _safe_path(benchmark / "reference", f"{plan['split']}/{task_id}")
         reference = _object(task.get("reference"), "task reference")
         ref = _object(read_json(_safe_path(reference_dir, reference.get("expected_file"))), "reference")
@@ -414,7 +434,7 @@ def freeze_protocol(plan: dict, root: Path) -> tuple[dict, dict[str, FrozenTask]
             "fixture_manifest": _portable_file_sha256(benchmark / "data" / fixture / "fixture.json"),
             "schema": _portable_file_sha256(schema_path),
         })
-        tasks[task_id] = FrozenTask(task, ref, input_hash, fixture_hash)
+        tasks[task_id] = FrozenTask(task, ref, input_hash, fixture_hash, runner_hash)
     body = {
         "schema_version": 1, "evaluator_version": EVALUATOR_VERSION,
         "task_set": _id(manifest["task_set"], "task_set"),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -101,23 +102,22 @@ def test_current_aligned_issue8_export_passes_strict_suite_identity(capsys):
     assert summary["task_id"] == "data-pit-leak-crosscheck"
     assert summary["task_category"] == "data_diagnostics"
     assert summary["execution_mode"] == "bookkeeping_only"
-    assert summary["status"] == "not_run_budget"
+    assert summary["status"] == "skipped"
     assert summary["is_complete"] is True
     args = ["--suite-root", str(_SUITE), "--records", str(_ISSUE8_ALIGNED_EXPORT)]
     assert main(args) == 0
     assert "Suite identity and runtime metadata check passed" in capsys.readouterr().out
 
 
-def test_legacy_skipped_status_is_rejected_by_strict_check(tmp_path, capsys):
+def test_ambiguous_skipped_status_is_rejected_by_strict_check(tmp_path, capsys):
     record = read_json(_ISSUE8_ALIGNED_EXPORT)
-    record["execution"]["status"] = "skipped"
+    del record["execution_mode"]
     path = tmp_path / "record.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     args = ["--suite-root", str(_SUITE), "--records", str(path)]
     assert main(args) == 2
     error = capsys.readouterr().err
-    assert "unknown execution.status 'skipped'" in error
-    assert "not_run_budget" in error and "blocked" in error
+    assert "skipped requires top-level execution_mode=bookkeeping_only" in error
     assert main([*args, "--shape-only"]) == 0
 
 
@@ -143,6 +143,7 @@ def test_current_issue8_budget_unscheduled_status_is_recognized(tmp_path):
     ("reproducibility.repetition_index", -1, "repetition_index"),
     ("reproducibility.repetition_count", 0, "repetition_count"),
     ("reproducibility.task_version", "wrong-version", "task version differs"),
+    ("reproducibility.runner_request_sha256", "0" * 64, "Runner request digest"),
 ])
 def test_compat_cli_rejects_bogus_metadata_unless_explicitly_shape_only(
     tmp_path, capsys, field, value, error,
@@ -177,3 +178,17 @@ def test_compat_cli_with_no_record_files_reports_unchecked(tmp_path, capsys):
     assert main(["--suite-root", str(_SUITE), "--out", str(output)]) == 0
     assert "record compatibility was not checked" in capsys.readouterr().out
     assert read_json(output)["records"]["status"] == "not_checked"
+
+
+def test_issue65_request_digest_checked_against_suite_prompt(tmp_path):
+    record = read_json(_ISSUE8_ALIGNED_EXPORT)
+    directory = _SUITE / "benchmark/tasks/dev" / record["task_id"]
+    request = read_json(directory / "task.json")["request"]
+    prompt = (directory / request["prompt_file"]).read_text(encoding="utf-8")
+    path = tmp_path / "runner.json"
+    for text, expected in [(prompt, 0), (prompt + " changed", 2)]:
+        payload = {"task_id": record["task_id"], "user_request": text, "as_of_date": request["as_of_date"]}
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        record["reproducibility"]["task_version"] = hashlib.sha256(encoded).hexdigest()
+        path.write_text(json.dumps(record), encoding="utf-8")
+        assert main(["--suite-root", str(_SUITE), "--records", str(path)]) == expected
