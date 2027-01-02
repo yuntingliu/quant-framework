@@ -7,12 +7,14 @@ const readOnly = new Set([
   'sync.list', 'sync.status', 'backtest.status', 'backtest.wait', 'backtest.summary',
   'backtest.events', 'backtest.analysis', 'backtest.attribution', 'backtest.robustness',
   'backtest.signals', 'backtest.validation', 'backtest.compare', 'market_risk.evaluate',
+  'fund.evidence', 'fund.explain',
 ])
 const actions = new Set([
   'projects.create', 'projects.update', 'projects.migrate_default', 'projects.delete',
   'strategies.create', 'strategies.rename', 'files.write', 'files.install_factor_template',
   'recipe.plan', 'recipe.sync', 'sync.cancel', 'strategy.preview', 'factor.snapshot',
   'factor.history', 'factor.research', 'backtest.run', 'backtest.batch',
+  'fund.interview', 'fund.build',
 ])
 
 /** Authority belongs to the host, never to the Tool's model-supplied booleans. */

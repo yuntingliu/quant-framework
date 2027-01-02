@@ -69,7 +69,7 @@ where = ["."]
 include = ["alphalab*", "apps", "apps.api*"]
 
 [tool.setuptools.package-data]
-"alphalab" = ["schema.sql"]
+"alphalab" = ["schema.sql", "pods/evidence.json", "pods/ready_decisions.json.gz", "pods/rules.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

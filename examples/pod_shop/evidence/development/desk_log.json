@@ -1,0 +1,3422 @@
+[
+ {
+  "date": "2022-01-28",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "trend",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "value",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quality",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "growth",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   }
+  ]
+ },
+ {
+  "date": "2022-02-25",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "trend",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "value",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quality",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "growth",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   }
+  ]
+ },
+ {
+  "date": "2022-03-25",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "trend",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "value",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quality",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "growth",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   }
+  ]
+ },
+ {
+  "date": "2022-04-29",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "trend",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "value",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quality",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "growth",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   }
+  ]
+ },
+ {
+  "date": "2022-05-27",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "trend",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "value",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quality",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "growth",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   }
+  ]
+ },
+ {
+  "date": "2022-06-24",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "trend",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "value",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "quality",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "growth",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1,
+    "measured_skill": 0.0,
+    "doubted_skill": 0.0,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "waiting"
+   }
+  ]
+ },
+ {
+  "date": "2022-07-29",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.06497888343931739,
+    "measured_skill": -2.0811230412307973,
+    "doubted_skill": -0.25060643951993894,
+    "drawdown": 1.4294980592062723,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.15737578645908934,
+    "measured_skill": -0.15049688840638045,
+    "doubted_skill": -0.018122661954695026,
+    "drawdown": 0.8961739034237427,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.027125306825147015,
+    "measured_skill": -1.721700683185806,
+    "doubted_skill": -0.20732521315850017,
+    "drawdown": 1.2943601912810137,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.1588676594015892,
+    "measured_skill": -0.5633935294187706,
+    "doubted_skill": -0.067843199877653,
+    "drawdown": 0.6003582108710149,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.059912470395027624,
+    "measured_skill": -1.5082645116129667,
+    "doubted_skill": -0.18162347522040959,
+    "drawdown": 0.8749378192826522,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.032306846428285255,
+    "measured_skill": -0.7788231680912804,
+    "doubted_skill": -0.0937849888277458,
+    "drawdown": 1.0111222159028317,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.03700882125830065,
+    "measured_skill": -0.5707426147141365,
+    "doubted_skill": -0.06872816826400595,
+    "drawdown": 0.9833004161642761,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.11117404577695912,
+    "measured_skill": -1.528623082303644,
+    "doubted_skill": -0.18407503085331836,
+    "drawdown": 0.8631523740726018,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.2549710237055195,
+    "measured_skill": 1.0197300208240805,
+    "doubted_skill": 0.12279471454949659,
+    "drawdown": 0.4948355041204891,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.09627915631076484,
+    "measured_skill": -1.2189507994517959,
+    "doubted_skill": -0.1467846512428864,
+    "drawdown": 0.702302111990257,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2022-08-26",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.05178082980472927,
+    "measured_skill": -2.2163783199493574,
+    "doubted_skill": -0.3003325682264138,
+    "drawdown": 1.6863419743496246,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1960681901981552,
+    "measured_skill": 0.3039863105461672,
+    "doubted_skill": 0.04119197003970362,
+    "drawdown": 0.6423333388317083,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.025900614077523046,
+    "measured_skill": -1.5609157833537652,
+    "doubted_skill": -0.21151345949390643,
+    "drawdown": 1.336762816540718,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.14945414636229007,
+    "measured_skill": -0.6043886310839439,
+    "doubted_skill": -0.08189828791703528,
+    "drawdown": 0.6823419452327704,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.03701883654046384,
+    "measured_skill": -2.165857526421196,
+    "doubted_skill": -0.29348669740527356,
+    "drawdown": 1.4145364171650978,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.031362044020284065,
+    "measured_skill": -0.7606987651856733,
+    "doubted_skill": -0.1030792494848511,
+    "drawdown": 1.0899038469498903,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.04054773958490792,
+    "measured_skill": -0.32937239866552875,
+    "doubted_skill": -0.04463193738349361,
+    "drawdown": 0.9016745839335518,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.11600570666704448,
+    "measured_skill": -1.1692490664308148,
+    "doubted_skill": -0.15844026800692002,
+    "drawdown": 0.7635440319118659,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.2568595297209927,
+    "measured_skill": 0.9587762661116446,
+    "doubted_skill": 0.12991994000483692,
+    "drawdown": 0.47246975898002863,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.09500236302360954,
+    "measured_skill": -1.024354855376681,
+    "doubted_skill": -0.13880623254675437,
+    "drawdown": 0.6824097479848177,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2022-09-30",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.04187296008373915,
+    "measured_skill": -2.0328857633477093,
+    "doubted_skill": -0.3109119402767085,
+    "drawdown": 1.7595282862761243,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.229365852583571,
+    "measured_skill": 0.6893065744377809,
+    "doubted_skill": 0.10542335844342532,
+    "drawdown": 0.35228376796086663,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03496307682641454,
+    "measured_skill": -0.6831789464353558,
+    "doubted_skill": -0.10448619180776031,
+    "drawdown": 0.8530676425710458,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.16223522693931702,
+    "measured_skill": -0.21462880150179545,
+    "doubted_skill": -0.032825581406156955,
+    "drawdown": 0.4633573506083848,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.03011482007444619,
+    "measured_skill": -2.1177394468763637,
+    "doubted_skill": -0.3238895624634439,
+    "drawdown": 1.5927408982319,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.033603832966744185,
+    "measured_skill": -0.39947763711843143,
+    "doubted_skill": -0.06109657979458363,
+    "drawdown": 0.9166856275647638,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.04585690287580072,
+    "measured_skill": 0.06477046478272662,
+    "doubted_skill": 0.009906071084417014,
+    "drawdown": 0.6671488165842738,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.11856346403606625,
+    "measured_skill": -0.8467682293040635,
+    "doubted_skill": -0.1295057291876803,
+    "drawdown": 0.6458283731443231,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.17760246122223194,
+    "measured_skill": 0.4078130754923344,
+    "doubted_skill": 0.06237141154588645,
+    "drawdown": 0.8013324424773031,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.12582140239166906,
+    "measured_skill": -0.20800963593314284,
+    "doubted_skill": -0.03181323843683361,
+    "drawdown": 0.19778856745549692,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2022-10-28",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.04388865101279859,
+    "measured_skill": -1.96014902392816,
+    "doubted_skill": -0.3204558985177158,
+    "drawdown": 1.8271288813789672,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.21418471772465383,
+    "measured_skill": 0.4085697073098652,
+    "doubted_skill": 0.06679521356020203,
+    "drawdown": 0.5333744699906592,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.030287873084941366,
+    "measured_skill": -0.99890092016551,
+    "doubted_skill": -0.16330579358722447,
+    "drawdown": 1.1453775628688576,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.22198664234256021,
+    "measured_skill": 0.11750699673063314,
+    "doubted_skill": 0.01921068743231098,
+    "drawdown": 0.22374543109866765,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.032609616293430954,
+    "measured_skill": -2.0051337830259843,
+    "doubted_skill": -0.32781025332458,
+    "drawdown": 1.635336599240517,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.03672603511740879,
+    "measured_skill": -0.39758573983892326,
+    "doubted_skill": -0.06499949439690281,
+    "drawdown": 0.9522807871975556,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.04267725266328304,
+    "measured_skill": -0.18565170938621728,
+    "doubted_skill": -0.03035135829799569,
+    "drawdown": 0.8644043383855747,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.08979458842259613,
+    "measured_skill": -1.3445851208655522,
+    "doubted_skill": -0.2198201400917127,
+    "drawdown": 1.0885652857913588,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.18114531126275818,
+    "measured_skill": 0.25965952882211013,
+    "doubted_skill": 0.042450561973407214,
+    "drawdown": 0.9089552426870057,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.10669931207556892,
+    "measured_skill": -0.5626798075057264,
+    "doubted_skill": -0.09198997682873702,
+    "drawdown": 0.492059579296212,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2022-11-25",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.035622992715666595,
+    "measured_skill": -2.16219863378233,
+    "doubted_skill": -0.38301804369858417,
+    "drawdown": 2.1647094265421165,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.2031264179847515,
+    "measured_skill": 0.2726862386472912,
+    "doubted_skill": 0.04830441941752016,
+    "drawdown": 0.6176993688639939,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03596051707274267,
+    "measured_skill": -0.7112760569520507,
+    "doubted_skill": -0.12599747294579183,
+    "drawdown": 0.980119527049901,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.28298944157777295,
+    "measured_skill": 0.4200721522205236,
+    "doubted_skill": 0.07441278125049275,
+    "drawdown": 0.017926357538767427,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.020795246727330824,
+    "measured_skill": -2.52859688566456,
+    "doubted_skill": -0.4479228768891507,
+    "drawdown": 2.25267389979798,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.04714733930407086,
+    "measured_skill": -0.06811984328609998,
+    "doubted_skill": -0.012066943667823425,
+    "drawdown": 0.7111267513311783,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.05041077137865084,
+    "measured_skill": 0.0255389047038732,
+    "doubted_skill": 0.004524034547543253,
+    "drawdown": 0.702378248740877,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.07015756264003754,
+    "measured_skill": -1.6301772628373852,
+    "doubted_skill": -0.28877425798833684,
+    "drawdown": 1.445126933368597,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.14639855665796558,
+    "measured_skill": -0.1255702279683094,
+    "doubted_skill": -0.02224386895438624,
+    "drawdown": 1.2434686070737517,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.10739115394101072,
+    "measured_skill": -0.5579171699269025,
+    "doubted_skill": -0.09883104152990846,
+    "drawdown": 0.5376120295463246,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2022-12-30",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.02838459999090359,
+    "measured_skill": -2.295936858249179,
+    "doubted_skill": -0.4444933757570411,
+    "drawdown": 2.517440326589433,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.2016303864176834,
+    "measured_skill": 0.21740362728719861,
+    "doubted_skill": 0.042089342242801656,
+    "drawdown": 0.6614884846680613,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03180940293749872,
+    "measured_skill": -0.8503860967734665,
+    "doubted_skill": -0.16463474833534314,
+    "drawdown": 1.1981385396450124,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.28530530270087917,
+    "measured_skill": 0.36314540494238734,
+    "doubted_skill": 0.0703049503968462,
+    "drawdown": 0.16067571371978193,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.02244221110181831,
+    "measured_skill": -2.2227507336286165,
+    "doubted_skill": -0.4303245420305002,
+    "drawdown": 2.2177303976863434,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.04178586601300008,
+    "measured_skill": -0.23419802670307388,
+    "doubted_skill": -0.045340737969715106,
+    "drawdown": 0.8899137242563108,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.042868818873536114,
+    "measured_skill": -0.2082952681494966,
+    "doubted_skill": -0.040325963913742546,
+    "drawdown": 0.9406891310228653,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.060685195523416086,
+    "measured_skill": -1.6979203435342995,
+    "doubted_skill": -0.32871737850824045,
+    "drawdown": 1.6761535199593594,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.12823221568174306,
+    "measured_skill": -0.32018125555240473,
+    "doubted_skill": -0.061987091074945565,
+    "drawdown": 1.4745375834211332,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.15685600075952147,
+    "measured_skill": -0.03236945986337536,
+    "doubted_skill": -0.00626672742954947,
+    "drawdown": 0.09438975251843577,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-01-20",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.02650857598979434,
+    "measured_skill": -2.187844404168747,
+    "doubted_skill": -0.44310772742658167,
+    "drawdown": 2.540701340536132,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.2415113122199499,
+    "measured_skill": 0.5163090604678743,
+    "doubted_skill": 0.10456892363906314,
+    "drawdown": 0.36088296075226395,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.024609124344548303,
+    "measured_skill": -1.0454122573104772,
+    "doubted_skill": -0.2117290647717422,
+    "drawdown": 1.4512965013356074,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.26506749160896964,
+    "measured_skill": 0.3425084520958427,
+    "doubted_skill": 0.06936880042447446,
+    "drawdown": 0.17044896627951991,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.018096570415838436,
+    "measured_skill": -2.292197076051406,
+    "doubted_skill": -0.4642424457825632,
+    "drawdown": 2.4162330062655157,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.038093391403343196,
+    "measured_skill": -0.26061476930183625,
+    "doubted_skill": -0.052782738086447845,
+    "drawdown": 0.9454698511946278,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.03802597879736141,
+    "measured_skill": -0.26258593948813413,
+    "doubted_skill": -0.053181962427976535,
+    "drawdown": 1.0212947880593608,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.06074332768254243,
+    "measured_skill": -1.534855686262147,
+    "doubted_skill": -0.3108568478505614,
+    "drawdown": 1.6066898864509669,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.12557100188539333,
+    "measured_skill": -0.24978041694701522,
+    "doubted_skill": -0.05058843887534485,
+    "drawdown": 1.4435738504350297,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.16177322565225905,
+    "measured_skill": 0.10512949613559656,
+    "doubted_skill": 0.021292049850247404,
+    "drawdown": 0.1561745228655957,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-02-24",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.018794661640245996,
+    "measured_skill": -2.398401637367105,
+    "doubted_skill": -0.51554427719106,
+    "drawdown": 2.952156389016254,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.16794284415360922,
+    "measured_skill": 0.11663206411513595,
+    "doubted_skill": 0.02507044368830025,
+    "drawdown": 0.7768817261868792,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.029527013376874255,
+    "measured_skill": -0.7213319594859325,
+    "doubted_skill": -0.15505266418856495,
+    "drawdown": 1.189065754006233,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.39483423541507495,
+    "measured_skill": 0.8461022432380121,
+    "doubted_skill": 0.18187244480817083,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.015143933033979791,
+    "measured_skill": -2.3079261065900796,
+    "doubted_skill": -0.49609626590254047,
+    "drawdown": 2.6210244204514366,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.044352571669837866,
+    "measured_skill": -0.022393933419917682,
+    "doubted_skill": -0.00481364923979539,
+    "drawdown": 0.7239767776398467,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.03793044399750711,
+    "measured_skill": -0.1997260351155379,
+    "doubted_skill": -0.04293176455754553,
+    "drawdown": 0.9914977705471155,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.03945327608342709,
+    "measured_skill": -1.8927951389163715,
+    "doubted_skill": -0.40686250649604244,
+    "drawdown": 2.1236603548370643,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.09330174305492614,
+    "measured_skill": -0.5323528786813678,
+    "doubted_skill": -0.11443099261375196,
+    "drawdown": 1.8020429549647445,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.15871927757451754,
+    "measured_skill": 0.14243265546888964,
+    "doubted_skill": 0.030616365194247305,
+    "drawdown": 0.16514788394183955,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-03-31",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.03361923186413339,
+    "measured_skill": -1.5423779085746694,
+    "doubted_skill": -0.3546644388701111,
+    "drawdown": 2.1674322250240947,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1672822986402554,
+    "measured_skill": 0.12122425907025167,
+    "doubted_skill": 0.027875097005458937,
+    "drawdown": 0.7783777510393908,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.024604656557447185,
+    "measured_skill": -0.8704270487325644,
+    "doubted_skill": -0.20015167430748804,
+    "drawdown": 1.4524816124950413,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.3538112204813309,
+    "measured_skill": 0.6715320103731615,
+    "doubted_skill": 0.15441645158313336,
+    "drawdown": 0.19052391957226214,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.022665761128586655,
+    "measured_skill": -1.6556705349229655,
+    "doubted_skill": -0.38071568450100274,
+    "drawdown": 2.080939106063617,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.042682466579566536,
+    "measured_skill": -0.051167260030641044,
+    "doubted_skill": -0.0117657335899335,
+    "drawdown": 0.7787779719771448,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.03856672562557321,
+    "measured_skill": -0.15808762584753497,
+    "doubted_skill": -0.036351700061197874,
+    "drawdown": 0.9818974864096031,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.02526267375768697,
+    "measured_skill": -2.23907376114374,
+    "doubted_skill": -0.514867228498293,
+    "drawdown": 2.7289950077616654,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.06987046323383375,
+    "measured_skill": -0.7990820841266922,
+    "doubted_skill": -0.18374614768688644,
+    "drawdown": 2.2009238811904845,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.22163450213158603,
+    "measured_skill": 0.5137312101036686,
+    "doubted_skill": 0.11813070606661898,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-04-28",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.043029030506908574,
+    "measured_skill": -1.0539566735217905,
+    "doubted_skill": -0.2539654634992266,
+    "drawdown": 1.6502688739111786,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.17482619795724727,
+    "measured_skill": 0.21774538815245315,
+    "doubted_skill": 0.052468768229506774,
+    "drawdown": 0.6369403058119439,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.026485201547441363,
+    "measured_skill": -0.7241459391194573,
+    "doubted_skill": -0.17449299737818247,
+    "drawdown": 1.3382992883931772,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.26738648451272945,
+    "measured_skill": 0.37705254005746186,
+    "doubted_skill": 0.09085603374878598,
+    "drawdown": 0.5261124695360183,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.02970184216494641,
+    "measured_skill": -1.1419497293080687,
+    "doubted_skill": -0.27516860947182376,
+    "drawdown": 1.5726977488574272,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.05104604163076342,
+    "measured_skill": 0.1586994498698492,
+    "doubted_skill": 0.03824083129393956,
+    "drawdown": 0.5293910691869711,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.04290082394933708,
+    "measured_skill": -0.010196456574244495,
+    "doubted_skill": -0.0024569774877697577,
+    "drawdown": 0.8152748676168493,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.023003136510996024,
+    "measured_skill": -2.1774144145897973,
+    "doubted_skill": -0.5246781721903125,
+    "drawdown": 2.824001651154699,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.0769455067286679,
+    "measured_skill": -0.6098999774789241,
+    "doubted_skill": -0.14696384999492146,
+    "drawdown": 2.0093146739939267,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.26467573449096254,
+    "measured_skill": 0.7261560475397566,
+    "doubted_skill": 0.17497736085295337,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-05-26",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.0409190147942193,
+    "measured_skill": -1.0855992623330304,
+    "doubted_skill": -0.2720051683317704,
+    "drawdown": 1.7668168693949842,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.1455569049927366,
+    "measured_skill": -0.01527341575513694,
+    "doubted_skill": -0.003826870713368883,
+    "drawdown": 0.9420796828268547,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.028747370657815505,
+    "measured_skill": -0.6655913374135386,
+    "doubted_skill": -0.16676898193930295,
+    "drawdown": 1.3165564813589425,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.32291527039673745,
+    "measured_skill": 0.5014205427948655,
+    "doubted_skill": 0.12563473823187335,
+    "drawdown": 0.34915694112600093,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.024610387561363422,
+    "measured_skill": -1.330334722572639,
+    "doubted_skill": -0.33332550297916674,
+    "drawdown": 1.9074069186972702,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.05117774548363905,
+    "measured_skill": 0.10692104805456808,
+    "doubted_skill": 0.026789883415902927,
+    "drawdown": 0.5990475533011792,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.04304952958883866,
+    "measured_skill": -0.05540960828978364,
+    "doubted_skill": -0.013883299623536866,
+    "drawdown": 0.8889318430144798,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.02365873059136305,
+    "measured_skill": -2.094189492960959,
+    "doubted_skill": -0.5247151368980245,
+    "drawdown": 2.8631628553529973,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.07876738017095698,
+    "measured_skill": -0.6029236302429516,
+    "doubted_skill": -0.15106711032853135,
+    "drawdown": 2.048866806823428,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.24059766576232988,
+    "measured_skill": 0.5539692511269093,
+    "doubted_skill": 0.13880121756860106,
+    "drawdown": 0.2525527551826587,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-06-30",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.06567372891979407,
+    "measured_skill": -0.6046631338286901,
+    "doubted_skill": -0.1591218773233395,
+    "drawdown": 1.1786117034368082,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.17747407236145393,
+    "measured_skill": 0.0789190279460647,
+    "doubted_skill": 0.020768165248964392,
+    "drawdown": 0.825564189507696,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.0288528341387248,
+    "measured_skill": -0.721551853664603,
+    "doubted_skill": -0.18988206675384287,
+    "drawdown": 1.4651785741869003,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.28288100043900566,
+    "measured_skill": 0.2585958520354083,
+    "doubted_skill": 0.06805154000931797,
+    "drawdown": 0.6658674993067385,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.029079456935780745,
+    "measured_skill": -1.1752164503756226,
+    "doubted_skill": -0.3092674869409533,
+    "drawdown": 1.817744196271009,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.06158065346965439,
+    "measured_skill": 0.18005470508090982,
+    "doubted_skill": 0.04738281712655521,
+    "drawdown": 0.5006507593543426,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.04945396190375217,
+    "measured_skill": -0.00996038046379284,
+    "doubted_skill": -0.0026211527536296945,
+    "drawdown": 0.8403606690248011,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.02014162864449609,
+    "measured_skill": -2.2188983061112535,
+    "doubted_skill": -0.5839206068713825,
+    "drawdown": 3.2375155401956035,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.08601217393840327,
+    "measured_skill": -0.5865021403911773,
+    "doubted_skill": -0.15434266852399403,
+    "drawdown": 2.103216679301248,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.19885048924893506,
+    "measured_skill": 0.25161540025474394,
+    "doubted_skill": 0.06621457901440629,
+    "drawdown": 0.6516926140174993,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-07-28",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.035647868762707875,
+    "measured_skill": -1.0704838557839056,
+    "doubted_skill": -0.29307194898983,
+    "drawdown": 1.9335020239012517,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.11148133381716147,
+    "measured_skill": -0.3066348012917339,
+    "doubted_skill": -0.08394900899917787,
+    "drawdown": 1.406548779562856,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03345459163336913,
+    "measured_skill": -0.5240362218684379,
+    "doubted_skill": -0.14346812990634467,
+    "drawdown": 1.231475834552009,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.3704966611908255,
+    "measured_skill": 0.5309756204686812,
+    "doubted_skill": 0.14536796525799628,
+    "drawdown": 0.24555948603599106,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.020702378022754563,
+    "measured_skill": -1.408899432124611,
+    "doubted_skill": -0.3857217465470837,
+    "drawdown": 2.2695120445520125,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.07975886400795967,
+    "measured_skill": 0.4342558592580981,
+    "doubted_skill": 0.11888849172772138,
+    "drawdown": 0.11981914403795571,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.05244744930947423,
+    "measured_skill": 0.07459260604486301,
+    "doubted_skill": 0.02042160684225356,
+    "drawdown": 0.727857227107904,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.018344677914619443,
+    "measured_skill": -2.1656407757613834,
+    "doubted_skill": -0.5928987714620502,
+    "drawdown": 3.3377281856885133,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.06439833723542025,
+    "measured_skill": -0.8002930838691401,
+    "doubted_skill": -0.2191004120102833,
+    "drawdown": 2.495922685277658,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.21326783810570787,
+    "measured_skill": 0.34049234914737164,
+    "doubted_skill": 0.09321836648126888,
+    "drawdown": 0.5106410919333733,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-08-25",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.0376517879782297,
+    "measured_skill": -0.9547814526360973,
+    "doubted_skill": -0.27124473086252765,
+    "drawdown": 1.8413278224115306,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.10938532839773016,
+    "measured_skill": -0.29039722131843915,
+    "doubted_skill": -0.08249921060182931,
+    "drawdown": 1.4185816728225384,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.037302868895070965,
+    "measured_skill": -0.38132780235051233,
+    "doubted_skill": -0.10833176203139556,
+    "drawdown": 1.0519039507283883,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.3617082184245173,
+    "measured_skill": 0.5129882742933982,
+    "doubted_skill": 0.14573530519698813,
+    "drawdown": 0.24532971240766122,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.021463099361240308,
+    "measured_skill": -1.3136464311678255,
+    "doubted_skill": -0.3731950088544959,
+    "drawdown": 2.23427663437268,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.09297084586571656,
+    "measured_skill": 0.570361364455846,
+    "doubted_skill": 0.16203447853859262,
+    "drawdown": 0.0,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.05844089718005184,
+    "measured_skill": 0.1814944394452875,
+    "doubted_skill": 0.051560920296956685,
+    "drawdown": 0.5702672312271374,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.01953637415876271,
+    "measured_skill": -2.0105522852507627,
+    "doubted_skill": -0.571179626491694,
+    "drawdown": 3.26611577109558,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.05828709507645498,
+    "measured_skill": -0.846294163891385,
+    "doubted_skill": -0.24042447837823439,
+    "drawdown": 2.6616240274273877,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.20325348466222545,
+    "measured_skill": 0.3080705448570147,
+    "doubted_skill": 0.087520041152561,
+    "drawdown": 0.5491928200236778,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-09-28",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.034709492195089946,
+    "measured_skill": -0.9946856446189227,
+    "doubted_skill": -0.2945158612558822,
+    "drawdown": 2.008218593636571,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.10855363599283746,
+    "measured_skill": -0.2982215337666644,
+    "doubted_skill": -0.08830023066834197,
+    "drawdown": 1.4811890834256825,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03662166158598186,
+    "measured_skill": -0.3864662226089885,
+    "doubted_skill": -0.11442854635908599,
+    "drawdown": 1.1049521081729985,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.6646063096655145,
+    "doubted_skill": 0.19678287381157694,
+    "drawdown": 0.08651657537247057,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.021510788216012853,
+    "measured_skill": -1.2694885412788073,
+    "doubted_skill": -0.3758820820546189,
+    "drawdown": 2.291125386170146,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.09161087331297331,
+    "measured_skill": 0.5297321757328859,
+    "doubted_skill": 0.1568480743790109,
+    "drawdown": 0.1821469318477289,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.05673062280584279,
+    "measured_skill": 0.13760465182443016,
+    "doubted_skill": 0.040743276797177645,
+    "drawdown": 0.6452774342967705,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.013763550506714158,
+    "measured_skill": -2.2350863619553945,
+    "doubted_skill": -0.661785347394614,
+    "drawdown": 3.8388043622765595,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.048244676266199056,
+    "measured_skill": -0.98396640253522,
+    "doubted_skill": -0.2913420074545624,
+    "drawdown": 3.0022001825531586,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.18825469911834855,
+    "measured_skill": 0.221273685361111,
+    "doubted_skill": 0.06551678952032897,
+    "drawdown": 0.6858485534051735,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-10-27",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.036917899216691995,
+    "measured_skill": -1.024313109709759,
+    "doubted_skill": -0.31076258131484746,
+    "drawdown": 2.1243644630001497,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.09503203529195565,
+    "measured_skill": -0.5055867461186699,
+    "doubted_skill": -0.15338810058472432,
+    "drawdown": 1.8712238133735706,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.04053931885538434,
+    "measured_skill": -0.40034739346449805,
+    "doubted_skill": -0.12145992103034876,
+    "drawdown": 1.1585827603287704,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4000000000000001,
+    "measured_skill": 0.6631386768508952,
+    "doubted_skill": 0.20118720050970493,
+    "drawdown": 0.057612080259425436,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.02702122088600619,
+    "measured_skill": -1.156816017128311,
+    "doubted_skill": -0.35096215032434597,
+    "drawdown": 2.17402027251805,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.1004702292832453,
+    "measured_skill": 0.48803686345283964,
+    "doubted_skill": 0.14806370632743374,
+    "drawdown": 0.23529869764759073,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.062034132584273434,
+    "measured_skill": 0.10767118238474396,
+    "doubted_skill": 0.0326659634187302,
+    "drawdown": 0.69550369359387,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.014000089618758708,
+    "measured_skill": -2.257705337578912,
+    "doubted_skill": -0.6849569061486817,
+    "drawdown": 4.014708407404684,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.05055845162979059,
+    "measured_skill": -1.0247432462250006,
+    "doubted_skill": -0.310893078847806,
+    "drawdown": 3.1437013425787366,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.1734266226338938,
+    "measured_skill": 0.044334679395534766,
+    "doubted_skill": 0.013450535075770396,
+    "drawdown": 0.9917862367569662,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-11-24",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.03445673720523124,
+    "measured_skill": -1.0721623232589734,
+    "doubted_skill": -0.33546183120372786,
+    "drawdown": 2.300283384409415,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.09911606106640587,
+    "measured_skill": -0.47905212364806177,
+    "doubted_skill": -0.14988747427025245,
+    "drawdown": 1.8809198319164186,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03824085076664702,
+    "measured_skill": -0.4459509233177588,
+    "doubted_skill": -0.139530656988992,
+    "drawdown": 1.2782035719661273,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.7795818408057537,
+    "doubted_skill": 0.24391824466928486,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.0252921959290873,
+    "measured_skill": -1.196530339785415,
+    "doubted_skill": -0.3743745234911421,
+    "drawdown": 2.3428035828107343,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.09682793870111629,
+    "measured_skill": 0.42636402187624955,
+    "doubted_skill": 0.13340223997355047,
+    "drawdown": 0.32282875657264626,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.054277923288029196,
+    "measured_skill": -0.01965855050347536,
+    "doubted_skill": -0.006150834820105786,
+    "drawdown": 0.9307355626078961,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.011820476774232603,
+    "measured_skill": -2.3443045793937554,
+    "doubted_skill": -0.7334940708532608,
+    "drawdown": 4.354327506933613,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.05099082789993994,
+    "measured_skill": -1.010901952063885,
+    "doubted_skill": -0.3162944757991296,
+    "drawdown": 3.2263804594514007,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.18897698836931054,
+    "measured_skill": 0.09266609041952281,
+    "doubted_skill": 0.028993684732488728,
+    "drawdown": 0.9157481702752943,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2023-12-29",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.03338029264438701,
+    "measured_skill": -1.0690943019440502,
+    "doubted_skill": -0.34681075210517454,
+    "drawdown": 2.4093387465347846,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.10428185591006643,
+    "measured_skill": -0.4301838069634669,
+    "doubted_skill": -0.13955024300959654,
+    "drawdown": 1.8488452312331107,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.03879810734629975,
+    "measured_skill": -0.42502907002487805,
+    "doubted_skill": -0.1378780629303224,
+    "drawdown": 1.2898457303194424,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.7518965014179615,
+    "doubted_skill": 0.24391280609000898,
+    "drawdown": 0.12866694411304544,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.023448308046135565,
+    "measured_skill": -1.222963846053177,
+    "doubted_skill": -0.39672553719151327,
+    "drawdown": 2.518686995402915,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.10129932995325817,
+    "measured_skill": 0.4327292022766999,
+    "doubted_skill": 0.14037596106026998,
+    "drawdown": 0.290756662037613,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.061323629651166625,
+    "measured_skill": 0.06775836858191395,
+    "doubted_skill": 0.02198059677858335,
+    "drawdown": 0.7781399383793608,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.01361329060814955,
+    "measured_skill": -2.1413189798057544,
+    "doubted_skill": -0.6946369880871215,
+    "drawdown": 4.202429820856684,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.053121662988018944,
+    "measured_skill": -0.9600819979127774,
+    "doubted_skill": -0.3114475113872549,
+    "drawdown": 3.2619316225872534,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.170733522852518,
+    "measured_skill": 0.006694903816737804,
+    "doubted_skill": 0.002171805259585186,
+    "drawdown": 1.0838227795455555,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-01-26",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.026997317049880756,
+    "measured_skill": -1.0910269517938054,
+    "doubted_skill": -0.36319427978311325,
+    "drawdown": 2.540513286156949,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.08631289680819579,
+    "measured_skill": -0.4461511024150835,
+    "doubted_skill": -0.1485201882956896,
+    "drawdown": 1.9255733229529315,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.059980549422141594,
+    "measured_skill": 0.0533265820434668,
+    "doubted_skill": 0.01775199918455579,
+    "drawdown": 0.36432341523199435,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.7016350321546654,
+    "doubted_skill": 0.2335687764221024,
+    "drawdown": 0.2565381728206735,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.022766531704743756,
+    "measured_skill": -1.0997645889836696,
+    "doubted_skill": -0.3661029703896663,
+    "drawdown": 2.369457562514842,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.12632315345185938,
+    "measured_skill": 0.712856841495644,
+    "doubted_skill": 0.2373044283734672,
+    "drawdown": 0.0,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.08752755074188831,
+    "measured_skill": 0.4509810212608172,
+    "doubted_skill": 0.1501280302410265,
+    "drawdown": 0.01715436514708158,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.014044840068955629,
+    "measured_skill": -1.9311048616397444,
+    "doubted_skill": -0.6428495998708084,
+    "drawdown": 3.9486640734368215,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.048892142657390725,
+    "measured_skill": -0.8848355993767824,
+    "doubted_skill": -0.29455480243978927,
+    "drawdown": 3.2037851450850265,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.12715501809494412,
+    "measured_skill": -0.10027953731655435,
+    "doubted_skill": -0.03338226821325403,
+    "drawdown": 1.3108314913976384,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-02-23",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.027021146526720028,
+    "measured_skill": -1.0574934395491737,
+    "doubted_skill": -0.3585076119651953,
+    "drawdown": 2.5369052960687606,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.09891580462236858,
+    "measured_skill": -0.28453252828330544,
+    "doubted_skill": -0.09646119155571732,
+    "drawdown": 1.5852165828913864,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.06288158821297267,
+    "measured_skill": 0.15873575796565406,
+    "doubted_skill": 0.05381402417589715,
+    "drawdown": 0.6308106594993067,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.40000000000000013,
+    "measured_skill": 0.5705259948897863,
+    "doubted_skill": 0.19341766515279968,
+    "drawdown": 0.4259925607845486,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.022359574792329664,
+    "measured_skill": -1.0491777467101722,
+    "doubted_skill": -0.35568845576994035,
+    "drawdown": 2.3379379139483705,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.11791767974957365,
+    "measured_skill": 0.675497449185437,
+    "doubted_skill": 0.2290047090025383,
+    "drawdown": 0.2711254216955471,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.07895113449323277,
+    "measured_skill": 0.38516564914701373,
+    "doubted_skill": 0.13057746925180727,
+    "drawdown": 0.2148192325363822,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.013389482630706533,
+    "measured_skill": -1.9022765773574741,
+    "doubted_skill": -0.6449029445861076,
+    "drawdown": 4.000765536237061,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.045501890099639355,
+    "measured_skill": -0.9111781628190685,
+    "doubted_skill": -0.3089043345425957,
+    "drawdown": 3.3235039205521186,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.13306169887245675,
+    "measured_skill": -0.04606525101014558,
+    "doubted_skill": -0.015616875260488699,
+    "drawdown": 1.208258570847235,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-03-29",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.02858755639522704,
+    "measured_skill": -1.0516657084222512,
+    "doubted_skill": -0.36774375094507106,
+    "drawdown": 2.6370159712847796,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.11748336366253993,
+    "measured_skill": -0.21213358492559628,
+    "doubted_skill": -0.07417832453527302,
+    "drawdown": 1.4604624802022,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.058450331413510366,
+    "measured_skill": 0.07757577620471331,
+    "doubted_skill": 0.027126497227712654,
+    "drawdown": 0.7578700661630131,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.4779630720807116,
+    "doubted_skill": 0.167132893592094,
+    "drawdown": 0.5825159185227956,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.021820521680315185,
+    "measured_skill": -1.0992223169577484,
+    "doubted_skill": -0.384373223091032,
+    "drawdown": 2.5580833972274797,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.11988329168028122,
+    "measured_skill": 0.607420120171921,
+    "doubted_skill": 0.21240110008592336,
+    "drawdown": 0.3510350463366928,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.07986712215371712,
+    "measured_skill": 0.3226491677490472,
+    "doubted_skill": 0.11282312833547328,
+    "drawdown": 0.3137995030073832,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.013593884596799732,
+    "measured_skill": -1.895208178473645,
+    "doubted_skill": -0.6627115049888488,
+    "drawdown": 4.179041855307922,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.042431023340738214,
+    "measured_skill": -1.008393933952648,
+    "doubted_skill": -0.3526125885176356,
+    "drawdown": 3.6510545250043585,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.11788290507687113,
+    "measured_skill": -0.19306741877923886,
+    "doubted_skill": -0.06751131676022416,
+    "drawdown": 1.5346205366818633,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-04-30",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.031181074527749233,
+    "measured_skill": -0.99353952587942,
+    "doubted_skill": -0.3556491806014229,
+    "drawdown": 2.5963984153518678,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.09295065481191597,
+    "measured_skill": -0.40356632972000067,
+    "doubted_skill": -0.14446132312270088,
+    "drawdown": 1.9120961637004572,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.07374453972221612,
+    "measured_skill": 0.2295763089414802,
+    "doubted_skill": 0.08217954498414769,
+    "drawdown": 0.39729406738608397,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4000000000000001,
+    "measured_skill": 0.6699522005016414,
+    "doubted_skill": 0.23981728451077863,
+    "drawdown": 0.10943765196296941,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.019840712925434642,
+    "measured_skill": -1.1675968636879233,
+    "doubted_skill": -0.4179550556640846,
+    "drawdown": 2.8058423875685414,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.1292281358323105,
+    "measured_skill": 0.613177917957518,
+    "doubted_skill": 0.21949426107778666,
+    "drawdown": 0.3003806365352545,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.0797547974183962,
+    "measured_skill": 0.2832691285110502,
+    "doubted_skill": 0.10139952243516573,
+    "drawdown": 0.39620082192974193,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.012414091375339893,
+    "measured_skill": -1.9413075845628052,
+    "doubted_skill": -0.6949139251747111,
+    "drawdown": 4.436637960819571,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.04504968436493171,
+    "measured_skill": -0.9839737419372823,
+    "doubted_skill": -0.3522249955214985,
+    "drawdown": 3.700629285722804,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.11583630902170576,
+    "measured_skill": -0.2277903577404148,
+    "doubted_skill": -0.08154024270707842,
+    "drawdown": 1.6285915335934513,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-05-31",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.028869598123939015,
+    "measured_skill": -1.0258932844399096,
+    "doubted_skill": -0.3755156550591367,
+    "drawdown": 2.756090114681232,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.09140053330193533,
+    "measured_skill": -0.41229550173549484,
+    "doubted_skill": -0.1509157119560113,
+    "drawdown": 1.977076643729824,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.07461956357189817,
+    "measured_skill": 0.23114805341848715,
+    "doubted_skill": 0.08460891011921982,
+    "drawdown": 0.38269782734576074,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4000000000000001,
+    "measured_skill": 0.7355397600299297,
+    "doubted_skill": 0.2692353083883139,
+    "drawdown": 0.03641502215405925,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.01782562667879449,
+    "measured_skill": -1.2235431209808965,
+    "doubted_skill": -0.44786295371753565,
+    "drawdown": 3.032034933872698,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.14428206466067617,
+    "measured_skill": 0.6693178693379555,
+    "doubted_skill": 0.2449955974557799,
+    "drawdown": 0.14094358388322797,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.09229319429272288,
+    "measured_skill": 0.37090598908106714,
+    "doubted_skill": 0.13576558845608871,
+    "drawdown": 0.18403048085232612,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.01164652633776073,
+    "measured_skill": -1.9474470975082294,
+    "doubted_skill": -0.7128391262577292,
+    "drawdown": 4.6076472852303825,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.04215743822944644,
+    "measured_skill": -1.0154027484252826,
+    "doubted_skill": -0.3716757230084996,
+    "drawdown": 3.8725184711111824,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.09690545480282685,
+    "measured_skill": -0.3468690354407415,
+    "doubted_skill": -0.12696715636887518,
+    "drawdown": 1.9308087748264793,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-06-28",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.038453166587504646,
+    "measured_skill": -0.8486915936461892,
+    "doubted_skill": -0.3170066176391297,
+    "drawdown": 2.4158349577213656,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.07157107931044633,
+    "measured_skill": -0.6100687668860222,
+    "doubted_skill": -0.22787528209975097,
+    "drawdown": 2.4877360901763046,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.09011424174746176,
+    "measured_skill": 0.3156414501740531,
+    "doubted_skill": 0.11789963427881038,
+    "drawdown": 0.16622540045004422,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.4104566591113799,
+    "doubted_skill": 0.15331538354626434,
+    "drawdown": 0.7398370666061259,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.024684661584811435,
+    "measured_skill": -1.0246984620424053,
+    "doubted_skill": -0.3827493944608363,
+    "drawdown": 2.655040575122306,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.1529253214649475,
+    "measured_skill": 0.6552194320238717,
+    "doubted_skill": 0.24474013588958785,
+    "drawdown": 0.1292348758009557,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.09672744671692189,
+    "measured_skill": 0.3517156702543325,
+    "doubted_skill": 0.13137421865932492,
+    "drawdown": 0.2107360144808702,
+    "seat_size": 3,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.01030519877435533,
+    "measured_skill": -2.027960990960411,
+    "doubted_skill": -0.7574919549827264,
+    "drawdown": 4.95053085100842,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.042344819019257615,
+    "measured_skill": -1.040018844870458,
+    "doubted_skill": -0.38847192403178693,
+    "drawdown": 4.028447211128103,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.07287406479429345,
+    "measured_skill": -0.5715116196309831,
+    "doubted_skill": -0.21347326500821678,
+    "drawdown": 2.4992963557541694,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-07-26",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.023539860099297358,
+    "measured_skill": -0.9534788033962596,
+    "doubted_skill": -0.36348086980299393,
+    "drawdown": 2.747302039160588,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.05000587019622785,
+    "measured_skill": -0.6382893867113708,
+    "doubted_skill": -0.2433257883043347,
+    "drawdown": 2.612972255675802,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.23139770920721,
+    "measured_skill": 0.4022737550237248,
+    "doubted_skill": 0.1533529784344586,
+    "drawdown": 0.06528988677153126,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.3095509315039946,
+    "measured_skill": 0.41137420323474216,
+    "doubted_skill": 0.15682221007291275,
+    "drawdown": 0.6953102186741988,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.01713566332081186,
+    "measured_skill": -1.0436182002306797,
+    "doubted_skill": -0.3978434022978834,
+    "drawdown": 2.7909514584361186,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.1837710860841386,
+    "measured_skill": 0.6916253610710399,
+    "doubted_skill": 0.2636582868171367,
+    "drawdown": 0.12884184347852567,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.09256170907056765,
+    "measured_skill": 0.2409165599409157,
+    "doubted_skill": 0.0918411195354872,
+    "drawdown": 0.46743628751677146,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.006753688506041972,
+    "measured_skill": -2.0676822429336514,
+    "doubted_skill": -0.7882324572509499,
+    "drawdown": 5.213145998638118,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.035684406356303267,
+    "measured_skill": -0.940207189968134,
+    "doubted_skill": -0.3584215254574654,
+    "drawdown": 3.880774145603348,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.04959907565540686,
+    "measured_skill": -0.6142257485495035,
+    "doubted_skill": -0.23415235718185493,
+    "drawdown": 2.6531759139037083,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-08-30",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.02167704627034941,
+    "measured_skill": -0.9174896293591079,
+    "doubted_skill": -0.3583423824461812,
+    "drawdown": 2.7569304188123906,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.043208883331043405,
+    "measured_skill": -0.6587569864552446,
+    "doubted_skill": -0.2572896089782878,
+    "drawdown": 2.741937257591559,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.20709715262129677,
+    "measured_skill": 0.383794054367562,
+    "doubted_skill": 0.14989779874331624,
+    "drawdown": 0.1713252743459066,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.36019403260824284,
+    "measured_skill": 0.5597855104032309,
+    "doubted_skill": 0.21863448592532475,
+    "drawdown": 0.28516467666984047,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.012087559916259339,
+    "measured_skill": -1.1816552099693243,
+    "doubted_skill": -0.4615170892625051,
+    "drawdown": 3.256176472091266,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.18322936627475128,
+    "measured_skill": 0.7297308951578686,
+    "doubted_skill": 0.28500976920917964,
+    "drawdown": 0.14593728755574942,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.08370906910731334,
+    "measured_skill": 0.22466922029954492,
+    "doubted_skill": 0.08774867975423581,
+    "drawdown": 0.5033998887084221,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.006571133803730129,
+    "measured_skill": -1.9668463349645489,
+    "doubted_skill": -0.7681878672231551,
+    "drawdown": 5.16523462629486,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.03586634529809555,
+    "measured_skill": -0.8588818620095608,
+    "doubted_skill": -0.33545204525887323,
+    "drawdown": 3.788153112394283,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.04635941076891797,
+    "measured_skill": -0.5788690285806999,
+    "doubted_skill": -0.22608790354481992,
+    "drawdown": 2.6295622706452173,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-09-30",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.016225508336600844,
+    "measured_skill": -1.1204214847238803,
+    "doubted_skill": -0.4453558202877348,
+    "drawdown": 3.3675823833810883,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.04868179528476772,
+    "measured_skill": -0.6047188405812574,
+    "doubted_skill": -0.24036941362016503,
+    "drawdown": 2.6470810231011126,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.16114806401008758,
+    "measured_skill": 0.19070597830835434,
+    "doubted_skill": 0.07580363154516176,
+    "drawdown": 0.6446601189746787,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.5753082740979982,
+    "doubted_skill": 0.22867902108497837,
+    "drawdown": 0.21375402155385398,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.01013898020236782,
+    "measured_skill": -1.3100071808074019,
+    "doubted_skill": -0.5207141513669589,
+    "drawdown": 3.6906714727347123,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.17384042972189037,
+    "measured_skill": 0.6450346910164567,
+    "doubted_skill": 0.2563945424542401,
+    "drawdown": 0.32272588602275704,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.0798641058602938,
+    "measured_skill": 0.15321686582870558,
+    "doubted_skill": 0.06090210148002941,
+    "drawdown": 0.6799862939700694,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.007540269295753596,
+    "measured_skill": -1.885275564122544,
+    "doubted_skill": -0.7493773162830195,
+    "drawdown": 5.1013872401781,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.03429567301271305,
+    "measured_skill": -0.9120663528156556,
+    "doubted_skill": -0.362536834801202,
+    "drawdown": 4.00240819645752,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.06826517427552521,
+    "measured_skill": -0.3552645648899553,
+    "doubted_skill": -0.1412139483872207,
+    "drawdown": 2.077331563922049,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-10-25",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.024222513009081993,
+    "measured_skill": -0.9310682981178348,
+    "doubted_skill": -0.37474533160759327,
+    "drawdown": 2.9232601792921127,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.05722349851855677,
+    "measured_skill": -0.5389327428216191,
+    "doubted_skill": -0.2169148383970832,
+    "drawdown": 2.4641623455928046,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.13880715782342243,
+    "measured_skill": 0.04927094049383296,
+    "doubted_skill": 0.019831042439426544,
+    "drawdown": 0.9772070460786056,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4000000000000001,
+    "measured_skill": 0.6138403692809649,
+    "doubted_skill": 0.24706438099690287,
+    "drawdown": 0.10598381075019955,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.013536020802337564,
+    "measured_skill": -1.1903082475231452,
+    "doubted_skill": -0.4790867220321373,
+    "drawdown": 3.446470484274648,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.1772076833522932,
+    "measured_skill": 0.5821619453054567,
+    "doubted_skill": 0.23431414396111744,
+    "drawdown": 0.42694508872916503,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.08221845423337958,
+    "measured_skill": 0.09750167385866916,
+    "doubted_skill": 0.039243412299962276,
+    "drawdown": 0.8162903407383395,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.006321231576692931,
+    "measured_skill": -2.039798069603276,
+    "doubted_skill": -0.8209975632843061,
+    "drawdown": 5.627617624086762,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.035149306193779005,
+    "measured_skill": -0.963503451789796,
+    "doubted_skill": -0.38780014449630795,
+    "drawdown": 4.193077986896414,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.06531413449045653,
+    "measured_skill": -0.45802302537890355,
+    "doubted_skill": -0.1843495164388118,
+    "drawdown": 2.3786911042298393,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-11-29",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.02096296556824548,
+    "measured_skill": -1.053745254590752,
+    "doubted_skill": -0.43331580562610367,
+    "drawdown": 3.366053974361546,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.06895351271278907,
+    "measured_skill": -0.46530774193189595,
+    "doubted_skill": -0.1913415013551722,
+    "drawdown": 2.3182199992554406,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.12939025963981357,
+    "measured_skill": -0.028883023185239817,
+    "doubted_skill": -0.011877131029444411,
+    "drawdown": 1.176777310020731,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.7786384744771518,
+    "doubted_skill": 0.3201877838971466,
+    "drawdown": 0.0,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.012160585551401273,
+    "measured_skill": -1.272548708669436,
+    "doubted_skill": -0.5232910577706092,
+    "drawdown": 3.8068974593458615,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.18442562001653315,
+    "measured_skill": 0.554424278628234,
+    "doubted_skill": 0.2279875538284327,
+    "drawdown": 0.4220706783049325,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.06660246149322124,
+    "measured_skill": -0.07579840772241975,
+    "doubted_skill": -0.03116943868959317,
+    "drawdown": 1.2870375556766358,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.005623915231102651,
+    "measured_skill": -2.103125231554466,
+    "doubted_skill": -0.86483654381679,
+    "drawdown": 6.015388130799654,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.03741066132317881,
+    "measured_skill": -0.955860977618062,
+    "doubted_skill": -0.3930643272448106,
+    "drawdown": 4.271966762577126,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.07447001846371468,
+    "measured_skill": -0.4096421996208419,
+    "doubted_skill": -0.16845099797492566,
+    "drawdown": 2.281822685995229,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ },
+ {
+  "date": "2024-12-27",
+  "pods": [
+   {
+    "pod": "momentum",
+    "share": 0.021896267048812156,
+    "measured_skill": -1.0099900019551937,
+    "doubted_skill": -0.4221898160597923,
+    "drawdown": 3.3298381940143855,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "reversal",
+    "share": 0.05920080164289127,
+    "measured_skill": -0.5490477895788887,
+    "doubted_skill": -0.22950958409648695,
+    "drawdown": 2.604681435455653,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "low_vol",
+    "share": 0.14424393391338355,
+    "measured_skill": 0.0387498218339732,
+    "doubted_skill": 0.01619796247563314,
+    "drawdown": 0.9915525465379731,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "quiet",
+    "share": 0.4,
+    "measured_skill": 0.7715335367911378,
+    "doubted_skill": 0.32251170937458645,
+    "drawdown": 0.17727553752410216,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "trend",
+    "share": 0.010601909418326443,
+    "measured_skill": -1.3321839226361176,
+    "doubted_skill": -0.5568713394853055,
+    "drawdown": 4.0857573644755725,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "value",
+    "share": 0.1887786820390202,
+    "measured_skill": 0.5588814749497913,
+    "doubted_skill": 0.23362020084506288,
+    "drawdown": 0.3809727191991055,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "earnings_yield",
+    "share": 0.06734786011916986,
+    "measured_skill": -0.06625494358020691,
+    "doubted_skill": -0.027695484498885564,
+    "drawdown": 1.2725949768009701,
+    "seat_size": 2,
+    "status": "active"
+   },
+   {
+    "pod": "quality",
+    "share": 0.005563440914811009,
+    "measured_skill": -2.0723435010812175,
+    "doubted_skill": -0.8662682995281763,
+    "drawdown": 6.0976553295082265,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "growth",
+    "share": 0.03832036471294613,
+    "measured_skill": -0.9260262098910602,
+    "doubted_skill": -0.3870917875064247,
+    "drawdown": 4.27398697748353,
+    "seat_size": 1,
+    "status": "active"
+   },
+   {
+    "pod": "margin",
+    "share": 0.06404674019063936,
+    "measured_skill": -0.4943120846955176,
+    "doubted_skill": -0.2066293009928145,
+    "drawdown": 2.568703158144718,
+    "seat_size": 1,
+    "status": "active"
+   }
+  ]
+ }
+]

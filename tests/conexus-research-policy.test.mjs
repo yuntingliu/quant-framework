@@ -125,3 +125,20 @@ test('real host authenticates pending approval, rejects replay, and resumes the 
     assert.equal(executed.length, 1)
   } finally { await host.close(); await rm(root, { recursive: true, force: true }) }
 })
+
+test('the agent may read the fund freely but needs approval to run strategy code', async () => {
+  const { adapter, executed } = calls()
+  const policy = researchAuthorization(adapter, [tool])
+  assert.equal((await policy.adapter.executeTool(params('fund.evidence'))).success, true)
+  assert.equal((await policy.adapter.executeTool(params('fund.explain'))).success, true)
+  const work = policy.adapter.executeTool(params('fund.interview'))
+  assert.equal(executed.length, 2)
+  policy.answer('r1', policy.interaction('r1').id, 'Deny')
+  assert.equal((await work).success, false)
+  const build = policy.adapter.executeTool(params('fund.build'))
+  assert.equal(executed.length, 2)
+  policy.answer('r1', policy.interaction('r1').id, 'Deny')
+  assert.equal((await build).success, false)
+  assert.equal((await policy.adapter.executeTool(params('fund.move_money'))).success, false)
+  assert.equal(executed.length, 2)
+})

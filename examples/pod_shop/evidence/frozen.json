@@ -1,0 +1,66 @@
+{
+ "frozen_at": "2026-12-27T08:16:11+00:00",
+ "periods": {
+  "development": [
+   "2022-01-04",
+   "2024-12-31"
+  ],
+  "holdout": [
+   "2025-01-02",
+   "2026-07-10"
+  ]
+ },
+ "rules": {
+  "review_sessions": 21,
+  "lookback": 1008,
+  "min_history": 126,
+  "prior_skill": 0.5,
+  "conviction": 4.0,
+  "copycat_correlation": 0.7,
+  "warn_drawdown": 99.0,
+  "cut_drawdown": 99.0,
+  "bench_reviews": 6,
+  "max_share": 0.4
+ },
+ "costs": {
+  "commission": 0.00025,
+  "slippage": 0.001,
+  "stamp_duty_before": 0.001,
+  "stamp_duty_after": 0.0005
+ },
+ "files": {
+  "contracts.py": "4004ad587c9a7f563b8ad6644fd4a53cd8b7b65e2e4b894193ec3235acf40463",
+  "library.py": "f1f7bebaeaf2c976f1c2e0fcd17faea4cb5239136f0ea0957460ff86643e8285",
+  "market.py": "ed69e3e7f05e84f56859d42f91bc050504b0e56b0fe50d17920879a2ef481c16",
+  "book.py": "053a0c7569b3dc1d391045d04154d2569f6ff6c43c04ae74b78e11ff60ae4544",
+  "desk.py": "e7853289cf6503f6b824c52dd21d711ef49e9d772b4421b805e948aee3026d7f",
+  "planted.py": "4e1f77c40a0c59c6f6353338e7074925a89d02402c865ea0dac19bdd228c0ab2",
+  "tune.py": "b4fca140b3519840e863bffd2def9ebe883953da0ca87b713d0bec6750a22185",
+  "fund.py": "0399b90783bd980bd022d81d0f603bf3be75e99adef83a5b586f195317338451",
+  "lab.py": "d4398aed930c19f66838374a6b9e65192870d23065e8efe5b0e1365b94ea03ff",
+  "study.py": "52130d4c5b9ea54bd39d5da15f7f420a8ab3956b1fb86bc984399fd8bcf75844",
+  "rules.json": "62de76ff89c82e87ee3575053a3607fc30ca7cd141176bef137bb79a1fe227d4"
+ },
+ "predictions": [
+  {
+   "id": "crossing",
+   "claim": "Crossing opposite orders avoids between 10% and 23% of trading, as in 2022-2024."
+  },
+  {
+   "id": "saving",
+   "claim": "The shared book beats separate accounts, and the 95% range of the gain stays above zero."
+  },
+  {
+   "id": "copycats",
+   "claim": "Value and earnings yield still move together (correlation of at least 0.5 after removing the market)."
+  },
+  {
+   "id": "unproven",
+   "claim": "The desk's gain over an equal split is too uncertain to prove: its 95% range includes zero."
+  },
+  {
+   "id": "chasing",
+   "claim": "Backing last year's three winners swings more against the market than the desk does."
+  }
+ ]
+}

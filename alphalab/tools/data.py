@@ -14,6 +14,7 @@ from alphalab.dataio.quality import validate_dataset
 from alphalab.dataio.rq_templates import list_rq_sync_templates
 from alphalab.dataio.runtime import RuntimeStore
 from alphalab.dataio.sync import SyncJobManager, SyncRequest, build_sync_plan
+from alphalab.pods.tools import register_pod_tools
 
 
 class EmptyInput(BaseModel):
@@ -144,6 +145,7 @@ def create_data_tool_registry(root: str | Path | None = None) -> ToolRegistry:
             lambda value: _query(runtime, value),
         )
     )
+    register_pod_tools(registry)
     return registry
 
 

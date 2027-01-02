@@ -1,0 +1,203 @@
+{
+ "second_book": {
+  "sessions": 1093,
+  "largest_difference": 4.9941495383620804e-11
+ },
+ "second_desk": {
+  "meetings": 55,
+  "largest_share_difference": 3.552713678800501e-15
+ },
+ "changed_future": {
+  "trials": 12,
+  "earlier_results_that_moved": 0,
+  "later_results_that_moved": 12
+ },
+ "headlines": {
+  "desk_gain": -0.08807971292225825,
+  "crossing_gain": 0.00470085370452128,
+  "largest_gap": 5.728817420447285e-11
+ },
+ "alphalab_engine": [
+  {
+   "pod": "momentum",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 6.661338147750939e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.23350671215993013,
+   "book_total": -0.23350671215993113
+  },
+  {
+   "pod": "reversal",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": 0.0036561722631365257,
+   "book_total": 0.00365617226312831
+  },
+  {
+   "pod": "low_vol",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.1993791727621249,
+   "book_total": -0.19937917276211736
+  },
+  {
+   "pod": "quiet",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.08334363071392792,
+   "book_total": -0.08334363071392792
+  },
+  {
+   "pod": "trend",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.22374478027688816,
+   "book_total": -0.22374478027688638
+  },
+  {
+   "pod": "value",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": 0.19616652503147725,
+   "book_total": 0.19616652503147547
+  },
+  {
+   "pod": "earnings_yield",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": 0.014991503195459943,
+   "book_total": 0.014991503195464606
+  },
+  {
+   "pod": "quality",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.47179064825925165,
+   "book_total": -0.47179064825925443
+  },
+  {
+   "pod": "growth",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.29881571053637856,
+   "book_total": -0.29881571053636646
+  },
+  {
+   "pod": "margin",
+   "stocks": 266,
+   "complete_data": true,
+   "largest_daily_gap": 4.440892098500626e-16,
+   "days_that_differ": 0,
+   "engine_total": -0.4490894661593421,
+   "book_total": -0.4490894661593423
+  },
+  {
+   "pod": "momentum",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0032184099127970933,
+   "days_that_differ": 57,
+   "engine_total": -0.16498816888023848,
+   "book_total": -0.15802943771332567
+  },
+  {
+   "pod": "reversal",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.003260867058337058,
+   "days_that_differ": 37,
+   "engine_total": -0.02883904112558311,
+   "book_total": -0.025982953683609367
+  },
+  {
+   "pod": "low_vol",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0003061835758830789,
+   "days_that_differ": 21,
+   "engine_total": -0.23521851236320168,
+   "book_total": -0.23568576830419463
+  },
+  {
+   "pod": "quiet",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.006562613763846592,
+   "days_that_differ": 19,
+   "engine_total": -0.03171027985287178,
+   "book_total": -0.03815374287673501
+  },
+  {
+   "pod": "trend",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0047061873140850086,
+   "days_that_differ": 72,
+   "engine_total": -0.2792118755278543,
+   "book_total": -0.2753015562401244
+  },
+  {
+   "pod": "value",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0005599908496638495,
+   "days_that_differ": 18,
+   "engine_total": 0.1760850348601133,
+   "book_total": 0.1759504190572161
+  },
+  {
+   "pod": "earnings_yield",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0015416163862325138,
+   "days_that_differ": 38,
+   "engine_total": 0.04795446057981034,
+   "book_total": 0.04851050048530636
+  },
+  {
+   "pod": "quality",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0033410462269463093,
+   "days_that_differ": 35,
+   "engine_total": -0.48253972200124196,
+   "book_total": -0.48243710659086525
+  },
+  {
+   "pod": "growth",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.006472562062631582,
+   "days_that_differ": 61,
+   "engine_total": -0.2040290342393365,
+   "book_total": -0.21106623022151239
+  },
+  {
+   "pod": "margin",
+   "stocks": 300,
+   "complete_data": false,
+   "largest_daily_gap": 0.0008162228643168179,
+   "days_that_differ": 15,
+   "engine_total": -0.44003579153769967,
+   "book_total": -0.4394960048508961
+  }
+ ],
+ "passed": true
+}

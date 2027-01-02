@@ -838,6 +838,10 @@ def test_data_tool_registry_returns_bounded_structured_rows(tmp_path) -> None:
         "data.run_sync",
         "data.validate",
         "data.query",
+        "fund.evidence",
+        "fund.explain",
+        "fund.interview",
+        "fund.build",
     }
     result = registry.invoke(
         "data.query",

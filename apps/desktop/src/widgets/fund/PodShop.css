@@ -1,0 +1,4 @@
+.pod-shop { --pod-desk: hsl(var(--chart-1)); --pod-equal: hsl(var(--chart-3)); }
+.pod-shop .pod-share { background: hsl(var(--chart-1) / 0.85); }
+.pod-shop input[type="range"] { accent-color: hsl(var(--chart-1)); }
+.pod-shop .pod-card:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }

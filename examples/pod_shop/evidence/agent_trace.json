@@ -1,0 +1,1523 @@
+{
+  "model": "scripted/not-a-model",
+  "model_is_scripted": true,
+  "request": "Propose two new pods for the fund: one that buys bargains, and one that avoids companies with heavy debt. Put both through the hiring test, then explain in a short report whether either should get money.",
+  "status": "completed",
+  "approvals": [
+    {
+      "id": "a8a295e4-71e7-4394-81e0-23075341cfdb",
+      "question": "Approve this operation? It may execute local Python or change project data.\n{\n  \"command\": \"projects.create\",\n  \"args\": {\n    \"project_id\": \"agent-bargains\",\n    \"name\": \"Bargain hunter\",\n    \"description\": \"Cheap on both assets and profits.\",\n    \"factors\": [\n      {\n        \"template_id\": \"bp\"\n      },\n      {\n        \"template_id\": \"ep\"\n      }\n    ],\n    \"data_requirements\": {\n      \"fundament",
+      "answer": "Approve"
+    },
+    {
+      "id": "e8eae3a4-c516-48e7-a626-07a97f4a8c04",
+      "question": "Approve this operation? It may execute local Python or change project data.\n{\n  \"command\": \"fund.interview\",\n  \"args\": {\n    \"project_id\": \"agent-bargains\"\n  },\n  \"confirm_python_execution\": true\n}",
+      "answer": "Approve"
+    },
+    {
+      "id": "5219d755-77e6-4838-906b-2080cb7c7815",
+      "question": "Approve this operation? It may execute local Python or change project data.\n{\n  \"command\": \"projects.create\",\n  \"args\": {\n    \"project_id\": \"agent-low-debt\",\n    \"name\": \"Low debt\",\n    \"description\": \"Companies that owe the least.\",\n    \"factors\": [\n      {\n        \"template_id\": \"leverage\"\n      }\n    ],\n    \"data_requirements\": {\n      \"fundamentals\": [\n        \"leverage\"\n      ]\n    },\n    \"fu",
+      "answer": "Approve"
+    },
+    {
+      "id": "f5a981bc-9f1b-4b5c-9f2e-b0d37b5841ca",
+      "question": "Approve this operation? It may execute local Python or change project data.\n{\n  \"command\": \"fund.interview\",\n  \"args\": {\n    \"project_id\": \"agent-low-debt\"\n  },\n  \"confirm_python_execution\": true\n}",
+      "answer": "Approve"
+    }
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "received": null,
+      "call": {
+        "name": "use",
+        "arguments": {
+          "node_id": "alphalab-project-files",
+          "capability": "tool.invoke",
+          "input": {
+            "command": "projects.create",
+            "args": {
+              "project_id": "agent-bargains",
+              "name": "Bargain hunter",
+              "description": "Cheap on both assets and profits.",
+              "factors": [
+                {
+                  "template_id": "bp"
+                },
+                {
+                  "template_id": "ep"
+                }
+              ],
+              "data_requirements": {
+                "fundamentals": [
+                  "bp",
+                  "ep"
+                ]
+              },
+              "function_replacements": [
+                {
+                  "entrypoint_id": "monthly_momentum",
+                  "function_source": "@signal(id=\"monthly_momentum\", label=\"Bargain hunter\", schedule=Monthly.last_trading_day(at=\"close\"))\ndef monthly_momentum(context, state, *, top_n: int = 30):\n    \"\"\"Cheap on both assets and profits.\"\"\"\n    scores = context.combine_factors(weights={'bp': 1.0, 'ep': 1.0}, normalization=\"rank\").dropna().sort_index()\n    selected = list(scores.nlargest(top_n).index)\n    return SignalResult(selected=selected, scores=scores, state=state)\n"
+                },
+                {
+                  "entrypoint_id": "equal_weight",
+                  "function_source": "@portfolio(id=\"equal_weight\", label=\"Equal amounts, 2% cash\")\ndef equal_weight(context, signal, state, *, max_weight: float = 0.10):\n    \"\"\"Hold equal amounts and keep 2% in cash for trading costs.\"\"\"\n    selected = list(signal.selected)\n    weight = min(max_weight, 0.98 / len(selected)) if selected else 0.0\n    return PortfolioDecision(target_weights={symbol: weight for symbol in selected}, state=state)\n"
+                }
+              ],
+              "settings": {
+                "lookback_days": 130
+              }
+            },
+            "confirm_write": true,
+            "confirm_python_execution": true
+          }
+        }
+      }
+    },
+    {
+      "step": 2,
+      "received": {
+        "success": true,
+        "output": {
+          "status": "succeeded",
+          "project_id": "agent-bargains",
+          "revision": 1,
+          "strategy_id": "main",
+          "affected_strategies": [],
+          "changed_files": [
+            "recipe.py",
+            "strategy.py",
+            "factors/bp.py",
+            "factors/ep.py",
+            "validation.py"
+          ],
+          "validation": {
+            "valid": true,
+            "warnings_count": 0
+          },
+          "manifest": {
+            "entrypoints": [
+              {
+                "kind": "universe",
+                "id": "research_universe",
+                "event": null
+              },
+              {
+                "kind": "factor",
+                "id": "bp",
+                "event": null
+              },
+              {
+                "kind": "factor",
+                "id": "ep",
+                "event": null
+              },
+              {
+                "kind": "signal",
+                "id": "monthly_momentum",
+                "event": null
+              },
+              {
+                "kind": "portfolio",
+                "id": "equal_weight",
+                "event": null
+              },
+              {
+                "kind": "event",
+                "id": "holding_period_risk",
+                "event": "session_close"
+              },
+              {
+                "kind": "execution_data_fill",
+                "id": "fill_missing_market_state",
+                "event": null
+              },
+              {
+                "kind": "execution",
+                "id": "next_open",
+                "event": null
+              }
+            ],
+            "factor_ids": [
+              "bp",
+              "ep"
+            ],
+            "warnings_count": 0
+          }
+        }
+      },
+      "call": {
+        "name": "use",
+        "arguments": {
+          "node_id": "alphalab-project-run",
+          "capability": "tool.invoke",
+          "input": {
+            "command": "fund.interview",
+            "args": {
+              "project_id": "agent-bargains"
+            },
+            "confirm_python_execution": true
+          }
+        }
+      }
+    },
+    {
+      "step": 3,
+      "received": {
+        "success": true,
+        "output": {
+          "status": "succeeded",
+          "command": "fund.interview",
+          "result": {
+            "project_id": "agent-bargains",
+            "start": "2022-01-04",
+            "end": "2024-12-31",
+            "verdict": "reject",
+            "checks": [
+              {
+                "check": "trades enough",
+                "passed": true,
+                "found": "35 decisions",
+                "why": "Fewer than 20 decisions cannot be judged."
+              },
+              {
+                "check": "no borrowing or short selling",
+                "passed": true,
+                "found": "at most 98% invested",
+                "why": "The fund only buys shares, with its own money."
+              },
+              {
+                "check": "cannot see the future",
+                "passed": true,
+                "found": "0 of 23 earlier decisions changed",
+                "why": "Hiding later data must not change earlier decisions."
+              },
+              {
+                "check": "trading cost is bearable",
+                "passed": true,
+                "found": "0.4% a year",
+                "why": "Costs above 10% a year would eat any realistic skill."
+              },
+              {
+                "check": "not a copycat",
+                "passed": false,
+                "found": "0.88 with value",
+                "why": "A correlation of 0.7 or more is a bet the fund already has."
+              }
+            ],
+            "record": {
+              "years": 2.88,
+              "measured_skill": 0.694,
+              "doubted_skill": 0.29,
+              "trust": 0.419,
+              "yearly_gain_over_market": 0.0893,
+              "yearly_swing_against_market": 0.1287,
+              "yearly_trading_cost": 0.0035,
+              "correlations": {
+                "momentum": 0.007,
+                "reversal": -0.109,
+                "low_vol": 0.753,
+                "quiet": 0.15,
+                "trend": 0.155,
+                "value": 0.883,
+                "earnings_yield": 0.859,
+                "quality": 0.149,
+                "growth": -0.09,
+                "margin": -0.125
+              }
+            },
+            "money_given": 0,
+            "note": "Passing means the pod may start a paper record. The desk gives no money until that record exists, and this backtest is not proof of skill."
+          }
+        }
+      },
+      "call": {
+        "name": "use",
+        "arguments": {
+          "node_id": "alphalab-project-files",
+          "capability": "tool.invoke",
+          "input": {
+            "command": "projects.create",
+            "args": {
+              "project_id": "agent-low-debt",
+              "name": "Low debt",
+              "description": "Companies that owe the least.",
+              "factors": [
+                {
+                  "template_id": "leverage"
+                }
+              ],
+              "data_requirements": {
+                "fundamentals": [
+                  "leverage"
+                ]
+              },
+              "function_replacements": [
+                {
+                  "entrypoint_id": "monthly_momentum",
+                  "function_source": "@signal(id=\"monthly_momentum\", label=\"Low debt\", schedule=Monthly.last_trading_day(at=\"close\"))\ndef monthly_momentum(context, state, *, top_n: int = 30):\n    \"\"\"Companies that owe the least.\"\"\"\n    scores = context.combine_factors(weights={'leverage': -1.0}, normalization=\"rank\").dropna().sort_index()\n    selected = list(scores.nlargest(top_n).index)\n    return SignalResult(selected=selected, scores=scores, state=state)\n"
+                },
+                {
+                  "entrypoint_id": "equal_weight",
+                  "function_source": "@portfolio(id=\"equal_weight\", label=\"Equal amounts, 2% cash\")\ndef equal_weight(context, signal, state, *, max_weight: float = 0.10):\n    \"\"\"Hold equal amounts and keep 2% in cash for trading costs.\"\"\"\n    selected = list(signal.selected)\n    weight = min(max_weight, 0.98 / len(selected)) if selected else 0.0\n    return PortfolioDecision(target_weights={symbol: weight for symbol in selected}, state=state)\n"
+                }
+              ],
+              "settings": {
+                "lookback_days": 130
+              }
+            },
+            "confirm_write": true,
+            "confirm_python_execution": true
+          }
+        }
+      }
+    },
+    {
+      "step": 4,
+      "received": {
+        "success": true,
+        "output": {
+          "status": "succeeded",
+          "project_id": "agent-low-debt",
+          "revision": 1,
+          "strategy_id": "main",
+          "affected_strategies": [],
+          "changed_files": [
+            "recipe.py",
+            "strategy.py",
+            "factors/leverage.py",
+            "validation.py"
+          ],
+          "validation": {
+            "valid": true,
+            "warnings_count": 0
+          },
+          "manifest": {
+            "entrypoints": [
+              {
+                "kind": "universe",
+                "id": "research_universe",
+                "event": null
+              },
+              {
+                "kind": "factor",
+                "id": "leverage",
+                "event": null
+              },
+              {
+                "kind": "signal",
+                "id": "monthly_momentum",
+                "event": null
+              },
+              {
+                "kind": "portfolio",
+                "id": "equal_weight",
+                "event": null
+              },
+              {
+                "kind": "event",
+                "id": "holding_period_risk",
+                "event": "session_close"
+              },
+              {
+                "kind": "execution_data_fill",
+                "id": "fill_missing_market_state",
+                "event": null
+              },
+              {
+                "kind": "execution",
+                "id": "next_open",
+                "event": null
+              }
+            ],
+            "factor_ids": [
+              "leverage"
+            ],
+            "warnings_count": 0
+          }
+        }
+      },
+      "call": {
+        "name": "use",
+        "arguments": {
+          "node_id": "alphalab-project-run",
+          "capability": "tool.invoke",
+          "input": {
+            "command": "fund.interview",
+            "args": {
+              "project_id": "agent-low-debt"
+            },
+            "confirm_python_execution": true
+          }
+        }
+      }
+    },
+    {
+      "step": 5,
+      "received": {
+        "success": true,
+        "output": {
+          "status": "succeeded",
+          "command": "fund.interview",
+          "result": {
+            "project_id": "agent-low-debt",
+            "start": "2022-01-04",
+            "end": "2024-12-31",
+            "verdict": "waiting list",
+            "checks": [
+              {
+                "check": "trades enough",
+                "passed": true,
+                "found": "35 decisions",
+                "why": "Fewer than 20 decisions cannot be judged."
+              },
+              {
+                "check": "no borrowing or short selling",
+                "passed": true,
+                "found": "at most 98% invested",
+                "why": "The fund only buys shares, with its own money."
+              },
+              {
+                "check": "cannot see the future",
+                "passed": true,
+                "found": "0 of 23 earlier decisions changed",
+                "why": "Hiding later data must not change earlier decisions."
+              },
+              {
+                "check": "trading cost is bearable",
+                "passed": true,
+                "found": "0.3% a year",
+                "why": "Costs above 10% a year would eat any realistic skill."
+              },
+              {
+                "check": "not a copycat",
+                "passed": true,
+                "found": "0.35 with margin",
+                "why": "A correlation of 0.7 or more is a bet the fund already has."
+              }
+            ],
+            "record": {
+              "years": 2.88,
+              "measured_skill": 0.312,
+              "doubted_skill": 0.131,
+              "trust": 0.419,
+              "yearly_gain_over_market": 0.0271,
+              "yearly_swing_against_market": 0.0866,
+              "yearly_trading_cost": 0.0034,
+              "correlations": {
+                "momentum": 0.027,
+                "reversal": -0.038,
+                "low_vol": -0.197,
+                "quiet": 0.103,
+                "trend": 0.076,
+                "value": -0.259,
+                "earnings_yield": -0.373,
+                "quality": -0.238,
+                "growth": -0.299,
+                "margin": 0.354
+              }
+            },
+            "money_given": 0,
+            "note": "Passing means the pod may start a paper record. The desk gives no money until that record exists, and this backtest is not proof of skill."
+          }
+        }
+      },
+      "call": {
+        "name": "use",
+        "arguments": {
+          "node_id": "alphalab-project-run",
+          "capability": "tool.invoke",
+          "input": {
+            "command": "fund.evidence",
+            "args": {}
+          }
+        }
+      }
+    },
+    {
+      "step": 6,
+      "received": {
+        "success": true,
+        "output": {
+          "status": "succeeded",
+          "command": "fund.evidence",
+          "result": {
+            "warning": "Research results on 300 Chinese stocks, 2022-2026. Past results do not predict future ones, and here they pointed the wrong way.",
+            "frozen_at": "2026-12-27T08:16:11+00:00",
+            "rules": {
+              "review_sessions": 21,
+              "lookback": 1008,
+              "min_history": 126,
+              "prior_skill": 0.5,
+              "conviction": 4,
+              "copycat_correlation": 0.7,
+              "warn_drawdown": 99,
+              "cut_drawdown": 99,
+              "bench_reviews": 6,
+              "max_share": 0.4
+            },
+            "costs": {
+              "commission": 0.00025,
+              "slippage": 0.001,
+              "stamp_duty_before": 0.001,
+              "stamp_duty_after": 0.0005
+            },
+            "split": "2024-12-31",
+            "predictions": [
+              {
+                "id": "crossing",
+                "claim": "Crossing opposite orders avoids between 10% and 23% of trading, as in 2022-2024.",
+                "right": true,
+                "observed": "16.6% avoided"
+              },
+              {
+                "id": "saving",
+                "claim": "The shared book beats separate accounts, and the 95% range of the gain stays above zero.",
+                "right": true,
+                "observed": "0.47% a year (0.43% to 0.53%)"
+              },
+              {
+                "id": "copycats",
+                "claim": "Value and earnings yield still move together (correlation of at least 0.5 after removing the market).",
+                "right": true,
+                "observed": "correlation 0.78"
+              },
+              {
+                "id": "unproven",
+                "claim": "The desk's gain over an equal split is too uncertain to prove: its 95% range includes zero.",
+                "right": true,
+                "observed": "-8.81% a year (-16.17% to 0.71%)"
+              },
+              {
+                "id": "chasing",
+                "claim": "Backing last year's three winners swings more against the market than the desk does.",
+                "right": true,
+                "observed": "11.8% against 7.1% a year"
+              }
+            ],
+            "decisions_unchanged": {
+              "same": true,
+              "compared": 1510
+            },
+            "pods": [
+              {
+                "id": "momentum",
+                "name": "Momentum",
+                "idea": "Winners of the past six months keep winning.",
+                "seen": {
+                  "annual_return": -0.2001372865293929,
+                  "volatility": 0.26150259147114996,
+                  "max_drawdown": 0.5718360056355156,
+                  "active_return": -0.1543743325482816,
+                  "active_volatility": 0.14784578559216263,
+                  "skill": -1.0441578157265041
+                },
+                "unseen": {
+                  "annual_return": 0.36672484059913524,
+                  "volatility": 0.31783717666258776,
+                  "max_drawdown": 0.23249541430743337,
+                  "active_return": 0.16771863176405002,
+                  "active_volatility": 0.19536075416989734,
+                  "skill": 0.8585072906618282
+                }
+              },
+              {
+                "id": "reversal",
+                "name": "Reversal",
+                "idea": "Last week's losers bounce back.",
+                "seen": {
+                  "annual_return": -0.13322238862869096,
+                  "volatility": 0.27151636305479904,
+                  "max_drawdown": 0.5226548391671684,
+                  "active_return": -0.07154300450133923,
+                  "active_volatility": 0.11833243255730226,
+                  "skill": -0.6045933727145739
+                },
+                "unseen": {
+                  "annual_return": 0.1981230832852503,
+                  "volatility": 0.25077555255206896,
+                  "max_drawdown": 0.1889043647220583,
+                  "active_return": 0.016916673349151885,
+                  "active_volatility": 0.13978578246206705,
+                  "skill": 0.12101855461403935
+                }
+              },
+              {
+                "id": "low_vol",
+                "name": "Low volatility",
+                "idea": "Calm stocks beat exciting ones.",
+                "seen": {
+                  "annual_return": -0.03659542874792587,
+                  "volatility": 0.16529504120974242,
+                  "max_drawdown": 0.322296146717274,
+                  "active_return": 0.011145464762768422,
+                  "active_volatility": 0.12977366539766882,
+                  "skill": 0.08588387118923616
+                },
+                "unseen": {
+                  "annual_return": -0.105676804864273,
+                  "volatility": 0.12954062026016028,
+                  "max_drawdown": 0.2285711864757498,
+                  "active_return": -0.2987456886954887,
+                  "active_volatility": 0.15554286511122498,
+                  "skill": -1.9206646893244688
+                }
+              },
+              {
+                "id": "quiet",
+                "name": "Quiet stocks",
+                "idea": "Little-traded stocks pay for the trouble.",
+                "seen": {
+                  "annual_return": 0.004921114931877968,
+                  "volatility": 0.2443851308057746,
+                  "max_drawdown": 0.33772622044719613,
+                  "active_return": 0.06936182807457705,
+                  "active_volatility": 0.09062524932402628,
+                  "skill": 0.765369790339303
+                },
+                "unseen": {
+                  "annual_return": -0.03907416693090682,
+                  "volatility": 0.1760730977070537,
+                  "max_drawdown": 0.24192250689395134,
+                  "active_return": -0.21974605430448832,
+                  "active_volatility": 0.14005738300845988,
+                  "skill": -1.5689715856765296
+                }
+              },
+              {
+                "id": "trend",
+                "name": "Trend",
+                "idea": "Prices above their 60-day average keep rising.",
+                "seen": {
+                  "annual_return": -0.26541388029210056,
+                  "volatility": 0.26229187345638977,
+                  "max_drawdown": 0.6299833153067624,
+                  "active_return": -0.23916332422240524,
+                  "active_volatility": 0.17801435840097077,
+                  "skill": -1.3435058068950747
+                },
+                "unseen": {
+                  "annual_return": 0.4580071272111703,
+                  "volatility": 0.3487905298988041,
+                  "max_drawdown": 0.2309685601920034,
+                  "active_return": 0.24280839675546328,
+                  "active_volatility": 0.238050472962165,
+                  "skill": 1.0199870377659552
+                }
+              },
+              {
+                "id": "value",
+                "name": "Value",
+                "idea": "Cheap relative to what the company owns.",
+                "seen": {
+                  "annual_return": 0.011445713558568826,
+                  "volatility": 0.2093147567607108,
+                  "max_drawdown": 0.2713116983963134,
+                  "active_return": 0.06805195099364314,
+                  "active_volatility": 0.11806326617283389,
+                  "skill": 0.5764024086375966
+                },
+                "unseen": {
+                  "annual_return": 0.09050985545249857,
+                  "volatility": 0.17829898275320533,
+                  "max_drawdown": 0.20228424648961651,
+                  "active_return": -0.09282937633364793,
+                  "active_volatility": 0.10415240887981622,
+                  "skill": -0.8912840070820236
+                }
+              },
+              {
+                "id": "earnings_yield",
+                "name": "Earnings yield",
+                "idea": "Cheap relative to what the company earns.",
+                "seen": {
+                  "annual_return": -0.05947315905495976,
+                  "volatility": 0.21673188075796873,
+                  "max_drawdown": 0.33419963475365944,
+                  "active_return": -0.0031022649500452794,
+                  "active_volatility": 0.11645617876876183,
+                  "skill": -0.026638903859323864
+                },
+                "unseen": {
+                  "annual_return": 0.1627041785285117,
+                  "volatility": 0.17428400623644627,
+                  "max_drawdown": 0.22408180090162666,
+                  "active_return": -0.029434187732951155,
+                  "active_volatility": 0.125851124552581,
+                  "skill": -0.2338810069246021
+                }
+              },
+              {
+                "id": "quality",
+                "name": "Quality",
+                "idea": "High profit on shareholders' money.",
+                "seen": {
+                  "annual_return": -0.2305513806644861,
+                  "volatility": 0.24176162745468052,
+                  "max_drawdown": 0.6160292648581941,
+                  "active_return": -0.19808966187432658,
+                  "active_volatility": 0.09880830639305324,
+                  "skill": -2.004787543734819
+                },
+                "unseen": {
+                  "annual_return": 0.06767257437102558,
+                  "volatility": 0.1722380103890813,
+                  "max_drawdown": 0.12310840444163229,
+                  "active_return": -0.11512503138388705,
+                  "active_volatility": 0.11225827057548649,
+                  "skill": -1.025537190210612
+                }
+              },
+              {
+                "id": "growth",
+                "name": "Growth",
+                "idea": "Profits growing fastest.",
+                "seen": {
+                  "annual_return": -0.15126711308874097,
+                  "volatility": 0.26284100286305856,
+                  "max_drawdown": 0.5382799733616366,
+                  "active_return": -0.09475282659142664,
+                  "active_volatility": 0.09732373864989946,
+                  "skill": -0.9735839159681164
+                },
+                "unseen": {
+                  "annual_return": 0.1713253674457167,
+                  "volatility": 0.22721973908765197,
+                  "max_drawdown": 0.21286867360948614,
+                  "active_return": -0.01127930450872653,
+                  "active_volatility": 0.07468461721215394,
+                  "skill": -0.15102580597937337
+                }
+              },
+              {
+                "id": "margin",
+                "name": "Fat margins",
+                "idea": "Keeps the most from each sale.",
+                "seen": {
+                  "annual_return": -0.12305251075204338,
+                  "volatility": 0.2753462130949365,
+                  "max_drawdown": 0.4861219531308436,
+                  "active_return": -0.05900643935217197,
+                  "active_volatility": 0.1196502550733312,
+                  "skill": -0.4931576561705458
+                },
+                "unseen": {
+                  "annual_return": -0.1272172555178902,
+                  "volatility": 0.20590038101915495,
+                  "max_drawdown": 0.337527678102967,
+                  "active_return": -0.3102662289000196,
+                  "active_volatility": 0.1353366948887839,
+                  "skill": -2.2925506578610344
+                }
+              }
+            ],
+            "periods": {
+              "seen": {
+                "start": "2022-01-04",
+                "end": "2024-12-31",
+                "funds": {
+                  "equal": {
+                    "annual_return": -0.11305456833473249,
+                    "volatility": 0.2139629580059742,
+                    "max_drawdown": 0.4445299135056249,
+                    "active_return": -0.06238326211722272,
+                    "active_volatility": 0.044710416061892445,
+                    "skill": -1.3952735763153228
+                  },
+                  "calm": {
+                    "annual_return": -0.10894591446881874,
+                    "volatility": 0.21460644565014592,
+                    "max_drawdown": 0.441058253962313,
+                    "active_return": -0.05763123738192411,
+                    "active_volatility": 0.04352643590905955,
+                    "skill": -1.324051376555019
+                  },
+                  "chase": {
+                    "annual_return": -0.0329569961517302,
+                    "volatility": 0.2025503670670814,
+                    "max_drawdown": 0.3436628432115605,
+                    "active_return": 0.02169647691850545,
+                    "active_volatility": 0.08044991774018316,
+                    "skill": 0.2696892368314814
+                  },
+                  "desk": {
+                    "annual_return": -0.09531605298975787,
+                    "volatility": 0.21945419582541856,
+                    "max_drawdown": 0.44302380221797577,
+                    "active_return": -0.0414166631868407,
+                    "active_volatility": 0.049728484974525214,
+                    "skill": -0.8328559216726094
+                  },
+                  "separate": {
+                    "annual_return": -0.11771791214956628,
+                    "volatility": 0.21393947773127533,
+                    "max_drawdown": 0.4520509376625935,
+                    "active_return": -0.06765645623471432,
+                    "active_volatility": 0.04476125576258882,
+                    "skill": -1.5114959373249124
+                  }
+                },
+                "market": {
+                  "annual_return": -0.060339046896930926,
+                  "volatility": 0.23509162656098,
+                  "max_drawdown": 0.38927162565859397,
+                  "active_return": -0.03477540172734157,
+                  "active_volatility": 0.23509162656098,
+                  "skill": -0.1479227577606693
+                },
+                "versus_equal": {
+                  "desk": {
+                    "gain": 0.02096659893038202,
+                    "low": -0.02246117101330005,
+                    "high": 0.06299540513425037,
+                    "chance_positive": 0.8162
+                  },
+                  "chase": {
+                    "gain": 0.08407973903572817,
+                    "low": 0.025725925959528533,
+                    "high": 0.14121956221727844,
+                    "chance_positive": 0.9974
+                  },
+                  "calm": {
+                    "gain": 0.00475202473529861,
+                    "low": -0.005607908342088481,
+                    "high": 0.01480661202343823,
+                    "chance_positive": 0.8158
+                  }
+                },
+                "crossing": {
+                  "traded_alone_per_year": 19.620314044904713,
+                  "traded_market_per_year": 16.40294670900662,
+                  "trading_avoided": 0.1639814392641501,
+                  "saved_per_year": 0.005273419029533677,
+                  "versus_separate": {
+                    "gain": 0.0052731941174916095,
+                    "low": 0.0048509294513661375,
+                    "high": 0.005736227751301036,
+                    "chance_positive": 1
+                  }
+                },
+                "separate_bets": 7.389436589045705,
+                "sensitivity": {
+                  "count": 18,
+                  "head": [
+                    {
+                      "case": "base case",
+                      "desk_gain": 0.02096659893038202,
+                      "low": -0.02246117101330005,
+                      "high": 0.06299540513425037,
+                      "crossing_gain": 0.0052731941174916095
+                    },
+                    {
+                      "case": "half the trading cost",
+                      "desk_gain": 0.021111417208718408,
+                      "low": -0.022759590306920905,
+                      "high": 0.06440315218387892,
+                      "crossing_gain": 0.002862209523982066
+                    },
+                    {
+                      "case": "double the trading cost",
+                      "desk_gain": 0.02697151188128682,
+                      "low": -0.017527385573318937,
+                      "high": 0.06947068069225906,
+                      "crossing_gain": 0.009283310672218532
+                    }
+                  ],
+                  "tail": [
+                    {
+                      "case": "without quality",
+                      "desk_gain": 0.011528522469459172,
+                      "low": -0.03453153215632842,
+                      "high": 0.05361211429185643,
+                      "crossing_gain": 0.005631508442012608
+                    },
+                    {
+                      "case": "without growth",
+                      "desk_gain": 0.026156858675526244,
+                      "low": -0.018110680501223303,
+                      "high": 0.06912112591668998,
+                      "crossing_gain": 0.005583067268312542
+                    },
+                    {
+                      "case": "without margin",
+                      "desk_gain": 0.026439443814835956,
+                      "low": -0.017294257875510085,
+                      "high": 0.06869655785282311,
+                      "crossing_gain": 0.005740682275168035
+                    }
+                  ],
+                  "truncated": true
+                }
+              },
+              "unseen": {
+                "start": "2025-01-02",
+                "end": "2026-07-10",
+                "funds": {
+                  "equal": {
+                    "annual_return": 0.13099829010557063,
+                    "volatility": 0.1780429623883841,
+                    "max_drawdown": 0.12876511937548674,
+                    "active_return": -0.05639730965640734,
+                    "active_volatility": 0.042632936752200964,
+                    "skill": -1.3228577234594512
+                  },
+                  "calm": {
+                    "annual_return": 0.11111094340694394,
+                    "volatility": 0.17381449057320078,
+                    "max_drawdown": 0.13951154782582065,
+                    "active_return": -0.07488963868883258,
+                    "active_volatility": 0.046596175155272423,
+                    "skill": -1.6072057081783613
+                  },
+                  "chase": {
+                    "annual_return": 0.20754706037645132,
+                    "volatility": 0.22367117425740637,
+                    "max_drawdown": 0.16192069446819835,
+                    "active_return": 0.01822679336353584,
+                    "active_volatility": 0.11772402070172526,
+                    "skill": 0.1548264598413323
+                  },
+                  "desk": {
+                    "annual_return": 0.03834795179634298,
+                    "volatility": 0.16294545955090436,
+                    "max_drawdown": 0.17633492158304764,
+                    "active_return": -0.14447702256909084,
+                    "active_volatility": 0.07146443912344488,
+                    "skill": -2.021663142413066
+                  },
+                  "separate": {
+                    "annual_return": 0.12570562757634107,
+                    "volatility": 0.17799504226262058,
+                    "max_drawdown": 0.13014796326676548,
+                    "active_return": -0.06109816332289697,
+                    "active_volatility": 0.04272699922729818,
+                    "skill": -1.429966167244001
+                  }
+                },
+                "market": {
+                  "annual_return": 0.19279708586676114,
+                  "volatility": 0.19490336618504203,
+                  "max_drawdown": 0.13636449499985226,
+                  "active_return": 0.195490265827781,
+                  "active_volatility": 0.19490336618504203,
+                  "skill": 1.0030112339988102
+                },
+                "versus_equal": {
+                  "desk": {
+                    "gain": -0.08807971291268349,
+                    "low": -0.16168626281372886,
+                    "high": 0.007106872761935917,
+                    "chance_positive": 0.0372
+                  },
+                  "chase": {
+                    "gain": 0.07462410301994318,
+                    "low": -0.055122611012017014,
+                    "high": 0.27763133682045454,
+                    "chance_positive": 0.8906
+                  },
+                  "calm": {
+                    "gain": -0.01849232903242525,
+                    "low": -0.04547338932741872,
+                    "high": 0.001661577820913236,
+                    "chance_positive": 0.0362
+                  }
+                },
+                "crossing": {
+                  "traded_alone_per_year": 18.634722324435327,
+                  "traded_market_per_year": 15.534354401485933,
+                  "trading_avoided": 0.16637585840943514,
+                  "saved_per_year": 0.004650551884424085,
+                  "versus_separate": {
+                    "gain": 0.004700853666489631,
+                    "low": 0.004257047600195088,
+                    "high": 0.005331657777606305,
+                    "chance_positive": 1
+                  }
+                },
+                "separate_bets": 5.193081467401285,
+                "sensitivity": {
+                  "count": 18,
+                  "head": [
+                    {
+                      "case": "base case",
+                      "desk_gain": -0.08807971291268349,
+                      "low": -0.16168626281372886,
+                      "high": 0.007106872761935917,
+                      "crossing_gain": 0.004700853666489631
+                    },
+                    {
+                      "case": "half the trading cost",
+                      "desk_gain": -0.06646998070114628,
+                      "low": -0.12757482854450333,
+                      "high": 0.010301254824882276,
+                      "crossing_gain": 0.0023527535512404985
+                    },
+                    {
+                      "case": "double the trading cost",
+                      "desk_gain": -0.08972538078119129,
+                      "low": -0.18086987272835323,
+                      "high": 0.018562327543200585,
+                      "crossing_gain": 0.008605650803627815
+                    }
+                  ],
+                  "tail": [
+                    {
+                      "case": "without quality",
+                      "desk_gain": -0.09441402223344086,
+                      "low": -0.1781960431801267,
+                      "high": 0.009841330542603666,
+                      "crossing_gain": 0.005054564809668135
+                    },
+                    {
+                      "case": "without growth",
+                      "desk_gain": -0.08720430186956778,
+                      "low": -0.16500475888674165,
+                      "high": 0.012532723393732,
+                      "crossing_gain": 0.004831819413019725
+                    },
+                    {
+                      "case": "without margin",
+                      "desk_gain": -0.10664076328373824,
+                      "low": -0.18815727210404823,
+                      "high": -0.007044256933531207,
+                      "crossing_gain": 0.005132874912909957
+                    }
+                  ],
+                  "truncated": true
+                }
+              }
+            },
+            "crossing_example": {
+              "date": "2026-07-06",
+              "wanted": 0.4722,
+              "sent": 0.3879,
+              "stocks": [
+                {
+                  "stock": "002030.SZ",
+                  "orders": {
+                    "Reversal": -0.004991,
+                    "Quiet stocks": 0.005579,
+                    "Value": -7.5e-05
+                  },
+                  "crossed": 0.010131,
+                  "sent": 0.000514
+                },
+                {
+                  "stock": "000703.SZ",
+                  "orders": {
+                    "Momentum": -0.004791,
+                    "Reversal": 0.005175
+                  },
+                  "crossed": 0.009582,
+                  "sent": 0.000384
+                },
+                {
+                  "stock": "002185.SZ",
+                  "orders": {
+                    "Momentum": -0.000248,
+                    "Reversal": 0.005175,
+                    "Trend": -0.003804
+                  },
+                  "crossed": 0.008105,
+                  "sent": 0.001122
+                },
+                {
+                  "stock": "600549.SH",
+                  "orders": {
+                    "Momentum": 0.004335,
+                    "Reversal": 0.005175,
+                    "Trend": -0.003804
+                  },
+                  "crossed": 0.007608,
+                  "sent": 0.005706
+                },
+                {
+                  "stock": "601636.SH",
+                  "orders": {
+                    "Reversal": 0.005175,
+                    "Trend": -0.0038,
+                    "Value": 0.001038
+                  },
+                  "crossed": 0.0076,
+                  "sent": 0.002413
+                },
+                {
+                  "stock": "603005.SH",
+                  "orders": {
+                    "Momentum": 3.8e-05,
+                    "Reversal": 0.005175,
+                    "Trend": -0.003567
+                  },
+                  "crossed": 0.007134,
+                  "sent": 0.001645
+                },
+                {
+                  "stock": "600703.SH",
+                  "orders": {
+                    "Reversal": 0.005175,
+                    "Trend": -0.003551
+                  },
+                  "crossed": 0.007102,
+                  "sent": 0.001624
+                },
+                {
+                  "stock": "600596.SH",
+                  "orders": {
+                    "Reversal": 0.005175,
+                    "Trend": -0.003294
+                  },
+                  "crossed": 0.006588,
+                  "sent": 0.001881
+                }
+              ]
+            },
+            "simulated": {
+              "rules": {
+                "review_sessions": 21,
+                "lookback": 1008,
+                "min_history": 126,
+                "prior_skill": 0.5,
+                "conviction": 4,
+                "copycat_correlation": 0.7,
+                "warn_drawdown": 99,
+                "cut_drawdown": 99,
+                "bench_reviews": 6,
+                "max_share": 0.4
+              },
+              "seeds": {
+                "search": 101,
+                "select": 202,
+                "confirm": 303
+              },
+              "candidates": 270,
+              "confirmed": {
+                "gain": 0.008590662995365194,
+                "wins": 0.597,
+                "return_gain": 0.012695663087578473,
+                "gain_when_nobody_has_skill": -0.0018798364146964046,
+                "fall": 0.16200466032977973,
+                "fall_equal": 0.1650477892420478
+              },
+              "variants": {
+                "chosen": {
+                  "review_sessions": 21,
+                  "lookback": 1008,
+                  "min_history": 126,
+                  "prior_skill": 0.5,
+                  "conviction": 4,
+                  "copycat_correlation": 0.7,
+                  "warn_drawdown": 99,
+                  "cut_drawdown": 99,
+                  "bench_reviews": 6,
+                  "max_share": 0.4,
+                  "gain": 0.009340249889333792,
+                  "wins": 0.602,
+                  "return_gain": 0.013331392202139131,
+                  "gain_when_nobody_has_skill": -0.0027187433344730587,
+                  "fall": 0.1604656941145041,
+                  "fall_equal": 0.164114088833012
+                },
+                "never judge skill": {
+                  "review_sessions": 21,
+                  "lookback": 1008,
+                  "min_history": 126,
+                  "prior_skill": 0.5,
+                  "conviction": 0,
+                  "copycat_correlation": 0.7,
+                  "warn_drawdown": 99,
+                  "cut_drawdown": 99,
+                  "bench_reviews": 6,
+                  "max_share": 0.4,
+                  "gain": 0.0034291802590847536,
+                  "wins": 0.663,
+                  "return_gain": 0.0014153965572559193,
+                  "gain_when_nobody_has_skill": 0.004336296303418895,
+                  "fall": 0.14863342387481632,
+                  "fall_equal": 0.164114088833012
+                },
+                "allow copycats": {
+                  "review_sessions": 21,
+                  "lookback": 1008,
+                  "min_history": 126,
+                  "prior_skill": 0.5,
+                  "conviction": 4,
+                  "copycat_correlation": 1,
+                  "warn_drawdown": 99,
+                  "cut_drawdown": 99,
+                  "bench_reviews": 6,
+                  "max_share": 0.4,
+                  "gain": 0.009028803060851303,
+                  "wins": 0.6063333333333333,
+                  "return_gain": 0.013573781286241385,
+                  "gain_when_nobody_has_skill": -0.0031076160796596575,
+                  "fall": 0.1626426072647572,
+                  "fall_equal": 0.164114088833012
+                },
+                "split copycat seats": {
+                  "review_sessions": 21,
+                  "lookback": 1008,
+                  "min_history": 126,
+                  "prior_skill": 0.5,
+                  "conviction": 4,
+                  "copycat_correlation": 0.7,
+                  "warn_drawdown": 99,
+                  "cut_drawdown": 99,
+                  "bench_reviews": 6,
+                  "max_share": 0.4,
+                  "gain": 0.009340249889333792,
+                  "wins": 0.602,
+                  "return_gain": 0.013331392202139131,
+                  "gain_when_nobody_has_skill": -0.0027187433344730587,
+                  "fall": 0.1604656941145041,
+                  "fall_equal": 0.164114088833012
+                },
+                "never cut losers": {
+                  "review_sessions": 21,
+                  "lookback": 1008,
+                  "min_history": 126,
+                  "prior_skill": 0.5,
+                  "conviction": 4,
+                  "copycat_correlation": 0.7,
+                  "warn_drawdown": 99,
+                  "cut_drawdown": 99,
+                  "bench_reviews": 6,
+                  "max_share": 0.4,
+                  "gain": 0.009340249889333792,
+                  "wins": 0.602,
+                  "return_gain": 0.013331392202139131,
+                  "gain_when_nobody_has_skill": -0.0027187433344730587,
+                  "fall": 0.1604656941145041,
+                  "fall_equal": 0.164114088833012
+                },
+                "cut losers": {
+                  "review_sessions": 21,
+                  "lookback": 1008,
+                  "min_history": 126,
+                  "prior_skill": 0.5,
+                  "conviction": 4,
+                  "copycat_correlation": 0.7,
+                  "warn_drawdown": 1,
+                  "cut_drawdown": 1.5,
+                  "bench_reviews": 6,
+                  "max_share": 0.4,
+                  "gain": 0.006624364061418421,
+                  "wins": 0.5616666666666666,
+                  "return_gain": 0.012725431030019706,
+                  "gain_when_nobody_has_skill": -0.00769478887034977,
+                  "fall": 0.17227386915278245,
+                  "fall_equal": 0.164114088833012
+                }
+              }
+            },
+            "lab": {
+              "levels": {
+                "no skill": {
+                  "funds": 200,
+                  "best_after_one_year_is_skilled": 0.395,
+                  "skilled_pod_skill": -0.49030196059121,
+                  "lucky_pod_skill": -0.48058374597261855,
+                  "money_with_skill": {
+                    "equal": 0.375,
+                    "calm": 0.3749336456567448,
+                    "chase": 0.36958333333333326,
+                    "desk": 0.37298175197528743
+                  },
+                  "active_return": {
+                    "separate": -0.028533939418334202,
+                    "equal": -0.022873313065173827,
+                    "calm": -0.022959108663605825,
+                    "chase": -0.02445249214399584,
+                    "desk": -0.024520059029460136
+                  },
+                  "desk_beats_equal": 0.37,
+                  "desk_gain": -0.0016467459642863138,
+                  "desk_gain_error": 0.0005231163069712336
+                },
+                "faint skill": {
+                  "funds": 200,
+                  "best_after_one_year_is_skilled": 0.62,
+                  "skilled_pod_skill": 0.15217326188901947,
+                  "lucky_pod_skill": -0.48058374597261855,
+                  "money_with_skill": {
+                    "equal": 0.375,
+                    "calm": 0.37456220436654875,
+                    "chase": 0.5354166666666668,
+                    "desk": 0.5690368626382507
+                  },
+                  "active_return": {
+                    "separate": -0.014192277896121668,
+                    "equal": -0.008544436809498027,
+                    "calm": -0.008644538713767032,
+                    "chase": -0.006476486792246955,
+                    "desk": -0.006102825323478036
+                  },
+                  "desk_beats_equal": 0.58,
+                  "desk_gain": 0.0024416114860199897,
+                  "desk_gain_error": 0.0006209802902567664
+                },
+                "clear skill": {
+                  "funds": 200,
+                  "best_after_one_year_is_skilled": 0.855,
+                  "skilled_pod_skill": 0.7874860290268209,
+                  "lucky_pod_skill": -0.48058374597261855,
+                  "money_with_skill": {
+                    "equal": 0.375,
+                    "calm": 0.374183438834801,
+                    "chase": 0.6816666666666665,
+                    "desk": 0.7401064067815778
+                  },
+                  "active_return": {
+                    "separate": 8.099066311331466e-05,
+                    "equal": 0.005722870675704,
+                    "calm": 0.005569158382525941,
+                    "chase": 0.022639236798929936,
+                    "desk": 0.020456621654158864
+                  },
+                  "desk_beats_equal": 0.895,
+                  "desk_gain": 0.014733750978454864,
+                  "desk_gain_error": 0.0008405983004773917
+                }
+              },
+              "break_even": {
+                "count": 30,
+                "head": [
+                  {
+                    "years": 1,
+                    "skill": 0,
+                    "desk_gain": -0.0024384868201715593,
+                    "desk_wins": 0.3973333333333333
+                  },
+                  {
+                    "years": 1,
+                    "skill": 0.25,
+                    "desk_gain": -0.0017050382293652972,
+                    "desk_wins": 0.426
+                  },
+                  {
+                    "years": 1,
+                    "skill": 0.5,
+                    "desk_gain": -0.00075026234041435,
+                    "desk_wins": 0.44666666666666666
+                  }
+                ],
+                "tail": [
+                  {
+                    "years": 10,
+                    "skill": 1,
+                    "desk_gain": 0.030439978259966756,
+                    "desk_wins": 0.9586666666666667
+                  },
+                  {
+                    "years": 10,
+                    "skill": 1.5,
+                    "desk_gain": 0.06579594323533576,
+                    "desk_wins": 0.9993333333333333
+                  },
+                  {
+                    "years": 10,
+                    "skill": 2,
+                    "desk_gain": 0.10372905128036022,
+                    "desk_wins": 1
+                  }
+                ],
+                "truncated": true
+              }
+            },
+            "explore": {
+              "note": "Exploratory. Done after the holdout was opened.",
+              "swap": {
+                "order_kept": -0.5393939393939393,
+                "pods": {
+                  "momentum": {
+                    "before": -1.0441578159928775,
+                    "after": 0.8585072903884019
+                  },
+                  "reversal": {
+                    "before": -0.60459337280625,
+                    "after": 0.12101855441693783
+                  },
+                  "low_vol": {
+                    "before": 0.08588387117933839,
+                    "after": -1.9206646894262809
+                  },
+                  "quiet": {
+                    "before": 0.7653697902169043,
+                    "after": -1.5689715860304876
+                  },
+                  "trend": {
+                    "before": -1.3435058071161048,
+                    "after": 1.0199870373464095
+                  },
+                  "value": {
+                    "before": 0.5764024087366632,
+                    "after": -0.8912840074126513
+                  },
+                  "earnings_yield": {
+                    "before": -0.026638903844858564,
+                    "after": -0.23388100721350655
+                  },
+                  "quality": {
+                    "before": -2.0047875430951008,
+                    "after": -1.025537190907717
+                  },
+                  "growth": {
+                    "before": -0.9735839159865303,
+                    "after": -0.15102580645549343
+                  },
+                  "margin": {
+                    "before": -0.49315765611758555,
+                    "after": -2.2925506588166393
+                  }
+                }
+              },
+              "memory": [
+                {
+                  "memory": "1 month",
+                  "months": 51,
+                  "link": -0.020320855614973266
+                },
+                {
+                  "memory": "3 months",
+                  "months": 49,
+                  "link": 0.07680890538033394
+                },
+                {
+                  "memory": "6 months",
+                  "months": 46,
+                  "link": 0.11409749670619235
+                },
+                {
+                  "memory": "1 year",
+                  "months": 40,
+                  "link": 0.1296969696969697
+                },
+                {
+                  "memory": "2 years",
+                  "months": 28,
+                  "link": 0.08095238095238096
+                }
+              ],
+              "hidden_bet": {
+                "meeting": "2024-12-27",
+                "favourites": [
+                  "quiet",
+                  "value",
+                  "low_vol"
+                ],
+                "favourites_share": 0.7330226159524037,
+                "link_between_favourites": {
+                  "before": 0.40450821327946956,
+                  "after": 0.6821836569704546
+                },
+                "real_bets_desk": {
+                  "before": 3.0605865675653585,
+                  "after": 2.014258953228989
+                },
+                "real_bets_equal": {
+                  "before": 7.4283095110047626,
+                  "after": 10.994812676120235
+                },
+                "favourites_active_return_after": -0.20377370647064677,
+                "others_active_return_after": -0.005523007268979152
+              },
+              "rotation": [
+                {
+                  "skill_lasts_years": 0.5,
+                  "desk": 0.008875458189938122,
+                  "short_memory_desk": 0.009788352655239769,
+                  "chase": 0.016212224216666998
+                },
+                {
+                  "skill_lasts_years": 1,
+                  "desk": 0.01713513614151089,
+                  "short_memory_desk": 0.020417319415392345,
+                  "chase": 0.032620208412361344
+                },
+                {
+                  "skill_lasts_years": 2,
+                  "desk": 0.03209333071325905,
+                  "short_memory_desk": 0.031832733625218115,
+                  "chase": 0.05094729472666085
+                },
+                {
+                  "skill_lasts_years": 4,
+                  "desk": 0.0465063409287899,
+                  "short_memory_desk": 0.040375030888537874,
+                  "chase": 0.06447720226426801
+                },
+                {
+                  "skill_lasts_years": null,
+                  "desk": 0.07502801646614234,
+                  "short_memory_desk": 0.05267108741750585,
+                  "chase": 0.08331797623833946
+                }
+              ],
+              "proof": {
+                "gap_swing": 0.04071975959708029,
+                "promised_gain": 0.014733750978454864,
+                "years_for_95_percent": 29.34241820489984
+              }
+            }
+          }
+        }
+      },
+      "call": {
+        "name": "create",
+        "arguments": {
+          "nodes": [
+            {
+              "type": "note",
+              "label": "New pod proposals",
+              "description": "AlphaLab quantitative report",
+              "content": "# Two new pod ideas\n\n**Bargain hunter: reject.** Cheap on both assets and profits. Failed: not a copycat (0.88 with value). Measured skill +0.69, only +0.29 after doubting a short record.\n\n**Low debt: waiting list.** Companies that owe the least. Passed every check. Measured skill +0.31, only +0.13 after doubting a short record.\n\nNeither gets money. A pass earns a paper record, not a budget. The fund's own desk did 8.8% a year worse than an equal split on unseen data, so past skill is weak evidence here.\n"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": 7,
+      "received": {
+        "success": true,
+        "created_node_ids": [
+          "note-node_e5e93e18-4093-48e7-a1b1-c80490858992"
+        ]
+      },
+      "call": {
+        "name": "edit",
+        "arguments": {
+          "operations": [
+            {
+              "kind": "patch",
+              "node_id": "alphalab-workspace-commands-v1",
+              "set": {
+                "data": {
+                  "version": 1,
+                  "requestId": "pod-shop",
+                  "commands": []
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": 8,
+      "received": {
+        "success": true,
+        "edited": 1
+      },
+      "call": {
+        "name": "complete",
+        "arguments": {
+          "status": "done",
+          "summary": "Bargain hunter: reject; Low debt: waiting list. Neither pod gets money."
+        }
+      }
+    }
+  ],
+  "reports": [
+    "# Two new pod ideas\n\n**Bargain hunter: reject.** Cheap on both assets and profits. Failed: not a copycat (0.88 with value). Measured skill +0.69, only +0.29 after doubting a short record.\n\n**Low debt: waiting list.** Companies that owe the least. Passed every check. Measured skill +0.31, only +0.13 after doubting a short record.\n\nNeither gets money. A pass earns a paper record, not a budget. The fund's own desk did 8.8% a year worse than an equal split on unseen data, so past skill is weak evidence here.\n"
+  ]
+}

@@ -3,6 +3,7 @@ import {
   Database,
   FileText,
   FlaskConical,
+  Landmark,
   Code2,
   FolderKanban,
   type LucideIcon,
@@ -17,11 +18,12 @@ export const MODE_CONFIG: Record<WorkspaceMode, { icon: LucideIcon; labelKey: Tr
   project: { icon: FolderKanban, labelKey: "mode.project", detailKey: "mode.project.long" },
   strategy: { icon: Code2, labelKey: "mode.strategy", detailKey: "mode.strategy.long" },
   validation: { icon: BadgeCheck, labelKey: "mode.validation", detailKey: "mode.validation.long" },
+  fund: { icon: Landmark, labelKey: "mode.fund", detailKey: "mode.fund.long" },
   report: { icon: FileText, labelKey: "mode.report", detailKey: "mode.report.long" },
 }
 
 export const WORKSPACE_MODES: WorkspaceMode[] = [
-  "project", "data", "factor", "strategy", "validation", "report",
+  "project", "data", "factor", "strategy", "validation", "fund", "report",
 ]
 
 export const MODE_SHORTCUTS: Record<WorkspaceMode, string[]> = {
@@ -30,5 +32,6 @@ export const MODE_SHORTCUTS: Record<WorkspaceMode, string[]> = {
   project: ["project.workbench"],
   strategy: ["strategy.workbench"],
   validation: ["validation.workbench"],
+  fund: ["fund.pod-shop"],
   report: ["report.workbench"],
 }

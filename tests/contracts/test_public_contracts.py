@@ -37,9 +37,11 @@ def test_frontend_has_six_views_over_one_sdk_source():
         encoding="utf-8"
     )
     assert (
-        'export type WorkspaceMode = "project" | "data" | "factor" | "strategy" | "validation" | "report"'
+        'export type WorkspaceMode = "project" | "data" | "factor" | "strategy" | "validation" | "fund" | "report"'
         in presets
     )
+    # Fund shows many saved strategies together. It is not a seventh editor of one source.
+    assert 'PROJECT_FREE_MODES: ReadonlySet<WorkspaceMode> = new Set<WorkspaceMode>(["project", "fund"])' in presets
     for mode in MODES:
         assert f'{mode}: createWorkbenchPreset("{mode}"' in presets
         assert f'{mode}: ["{mode}.workbench"]' in modes
